@@ -1,0 +1,172 @@
+import { useSyncExternalStore } from "react";
+import { makeColumnKey, readProjects } from "./projectStoreHelpers";
+export { resolveProjectEmails } from "./projectStoreHelpers";
+export interface ProjectColumn { key: string; label: string; hidden?: boolean; }
+export interface ProjectTableRow {
+  id: string;
+  emailId?: string;
+  cells: Record<string, string>;
+  highlight?: "emerald" | "amber" | "none";
+  manuallyEditedCells?: string[];
+}
+export interface TrackedProject {
+  id: string;
+  name: string;
+  description: string;
+  linkedRuleIds: string[];
+  keywordFilters: string[];
+  includedEmailIds: string[];
+  excludedEmailIds: string[];
+  columns: ProjectColumn[];
+  rows: ProjectTableRow[];
+  sortBy: { columnKey: string; direction: "asc" | "desc" } | null;
+  updatedAt: number;
+}
+export interface NewProjectInput {
+  name: string;
+  description?: string;
+  linkedRuleIds?: string[];
+  keywordFilters?: string[];
+  columns?: ProjectColumn[];
+  rows?: ProjectTableRow[];
+}
+type Listener = () => void;
+const STORAGE_KEY = "ci.projects";
+const IMPORT_EVENT = "ci:workspace-imported";
+const LISTENERS = new Set<Listener>();
+let counter = 0;
+let projects: TrackedProject[] = readProjects(STORAGE_KEY);
+function persist(): void {
+  try { if (typeof localStorage === "undefined") return; localStorage.setItem(STORAGE_KEY, JSON.stringify(projects)); } catch { return; }
+}
+function emit(): void { for (const listener of LISTENERS) listener(); }
+function subscribe(listener: Listener): () => void { LISTENERS.add(listener); return () => { LISTENERS.delete(listener); }; }
+function commit(next: TrackedProject[]): void { projects = next; persist(); emit(); }
+function nextId(prefix: string): string { counter += 1; return `${prefix}_${Date.now()}_${counter}`; }
+function mutateProject(projectId: string, mutator: (project: TrackedProject) => TrackedProject): TrackedProject | null {
+  const current = projects.find((project) => project.id === projectId);
+  if (current === undefined) return null;
+  const updated = { ...mutator(current), id: current.id, updatedAt: Date.now() };
+  commit(projects.map((project) => (project.id === projectId ? updated : project)));
+  return updated;
+}
+function createProject(input: NewProjectInput | string): TrackedProject {
+  const source: NewProjectInput = typeof input === "string" ? { name: input } : input;
+  const project: TrackedProject = {
+    id: nextId("project"),
+    name: source.name.trim() || source.name,
+    description: source.description ?? "",
+    linkedRuleIds: [...(source.linkedRuleIds ?? [])],
+    keywordFilters: [...(source.keywordFilters ?? [])],
+    includedEmailIds: [],
+    excludedEmailIds: [],
+    columns: [...(source.columns ?? [])],
+    rows: [...(source.rows ?? [])],
+    sortBy: null,
+    updatedAt: Date.now(),
+  };
+  commit([...projects, project]);
+  return project;
+}
+function updateProject(projectId: string, changes: Partial<Omit<TrackedProject, "id">>): TrackedProject | null {
+  return mutateProject(projectId, (project) => ({ ...project, ...changes }));
+}
+function deleteProject(projectId: string): void {
+  commit(projects.filter((project) => project.id !== projectId));
+}
+function restoreProjectSnapshot(snapshot: TrackedProject | null): void {
+  if (snapshot === null) return;
+  const exists = projects.some((project) => project.id === snapshot.id);
+  commit(exists ? projects.map((project) => (project.id === snapshot.id ? snapshot : project)) : [...projects, snapshot]);
+}
+function includeEmail(projectId: string, emailId: string): void {
+  mutateProject(projectId, (project) => ({
+    ...project,
+    includedEmailIds: [...new Set([...project.includedEmailIds, emailId])],
+    excludedEmailIds: project.excludedEmailIds.filter((id) => id !== emailId),
+  }));
+}
+function excludeEmail(projectId: string, emailId: string): void {
+  mutateProject(projectId, (project) => ({
+    ...project,
+    excludedEmailIds: [...new Set([...project.excludedEmailIds, emailId])],
+    includedEmailIds: project.includedEmailIds.filter((id) => id !== emailId),
+  }));
+}
+function updateCell(projectId: string, rowId: string, colKey: string, value: string): void {
+  mutateProject(projectId, (project) => ({
+    ...project,
+    rows: project.rows.map((row) => row.id !== rowId ? row : {
+      ...row,
+      cells: { ...row.cells, [colKey]: value },
+      manuallyEditedCells: [...new Set([...(row.manuallyEditedCells ?? []), colKey])],
+    }),
+  }));
+}
+function addColumn(projectId: string, label: string): void {
+  mutateProject(projectId, (project) => {
+    const resolved = label.trim() || `Column ${project.columns.length + 1}`;
+    return { ...project, columns: [...project.columns, { key: makeColumnKey(resolved, project.columns), label: resolved }] };
+  });
+}
+function toggleColumnHidden(projectId: string, colKey: string): void {
+  mutateProject(projectId, (project) => ({
+    ...project,
+    columns: project.columns.map((column) => column.key === colKey ? { ...column, hidden: column.hidden !== true } : column),
+  }));
+}
+function moveColumn(projectId: string, colKey: string, dir: -1 | 1): void {
+  mutateProject(projectId, (project) => {
+    const index = project.columns.findIndex((column) => column.key === colKey);
+    const target = index + dir;
+    if (index < 0 || target < 0 || target >= project.columns.length) return project;
+    const columns = [...project.columns];
+    const moved = columns[index];
+    if (moved === undefined) return project;
+    columns.splice(index, 1);
+    columns.splice(target, 0, moved);
+    return { ...project, columns };
+  });
+}
+function addRow(projectId: string): void {
+  mutateProject(projectId, (project) => {
+    const cells: Record<string, string> = {};
+    for (const column of project.columns) cells[column.key] = "";
+    return { ...project, rows: [...project.rows, { id: nextId("row"), cells }] };
+  });
+}
+function setSort(projectId: string, sortBy: TrackedProject["sortBy"]): void {
+  mutateProject(projectId, (project) => ({ ...project, sortBy }));
+}
+function applyAiTable(projectId: string, payload: { columns: ProjectColumn[]; rows: ProjectTableRow[] }): TrackedProject | null {
+  const current = projects.find((project) => project.id === projectId);
+  if (current === undefined) return null;
+  const existingRows = new Map<string, ProjectTableRow>();
+  for (const row of current.rows) {
+    existingRows.set(row.id, row);
+    if (row.emailId !== undefined) existingRows.set(row.emailId, row);
+  }
+  const rows = payload.rows.map((row) => {
+    const existing = (row.emailId === undefined ? undefined : existingRows.get(row.emailId)) ?? existingRows.get(row.id);
+    if (existing === undefined) return row;
+    const manual = existing.manuallyEditedCells ?? [];
+    const cells = { ...row.cells };
+    for (const key of manual) { const kept = existing.cells[key]; if (kept !== undefined) cells[key] = kept; }
+    return { ...row, cells, manuallyEditedCells: manual.length > 0 ? manual : row.manuallyEditedCells };
+  });
+  commit(projects.map((project) => project.id === projectId
+    ? { ...project, columns: payload.columns, rows, updatedAt: Date.now() } : project));
+  return current;
+}
+export function getProjectsSnapshot(): readonly TrackedProject[] { return projects; }
+export const projectActions = Object.freeze({
+  createProject, updateProject, deleteProject, restoreProjectSnapshot,
+  includeEmail, excludeEmail, updateCell, addColumn, toggleColumnHidden,
+  moveColumn, addRow, setSort, applyAiTable,
+});
+export function useProjectState(): readonly TrackedProject[] {
+  return useSyncExternalStore(subscribe, getProjectsSnapshot, getProjectsSnapshot);
+}
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener(IMPORT_EVENT, () => { projects = readProjects(STORAGE_KEY); emit(); });
+}

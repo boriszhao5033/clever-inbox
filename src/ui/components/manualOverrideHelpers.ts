@@ -1,4 +1,5 @@
 import type { ExtractedItem, Rule } from "../../index";
+import { memoryActions } from "../state/memoryStore";
 import type { EmailManualOverride } from "../state/manualOverrideStore";
 
 export interface FieldRow {
@@ -40,15 +41,5 @@ export function senderPattern(sender: string): string {
 }
 
 export function appendMemory(text: string): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    const raw = localStorage.getItem("ci.memories");
-    if (raw === null) return;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return;
-    parsed.push({ text, createdAt: Date.now() });
-    localStorage.setItem("ci.memories", JSON.stringify(parsed));
-  } catch {
-    return;
-  }
+  memoryActions.upsertNote({ title: text, content: text, scope: "global", pinned: false });
 }

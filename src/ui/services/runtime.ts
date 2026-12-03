@@ -1,14 +1,15 @@
-import { useSyncExternalStore } from "react";
+﻿import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, CoreEngineError, MockAdapter, PatchValidationError, ThunderbirdAdapter,
   callTextLLM, createCoreEngine, createCoreQueries, resolveLocale, t, uiT,
 } from "../../index";
 import type {
-  CoreEngineAPI, EmailCursor, EmailMeta, GenerateReportParams, GlobalConfig, LLMClientOptions, LocaleCode,
-  MailAdapter, ModelSlotConfig, RawEmail, RulesConfig, StoredReport, SyncProgressEvent, UiKey,
+  ChatMessage, CoreEngineAPI, EmailCursor, EmailMeta, GenerateReportParams, GlobalConfig, LLMClientOptions, LocaleCode,
+  MailAdapter, ModelSlotConfig, RawEmail, RulesConfig, SlotName, StoredReport, SyncProgressEvent, UiKey,
 } from "../../index";
 import { getTokenSnapshot, tokenActions } from "../state/tokenStore";
-import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
+import { buildScopedBackgroundMemory } from "../state/memoryStore";
+import { monitoredFetch } from "./llmMonitor";
 
 export const DETECTED_BROWSER_LOCALE = resolveLocale(
   typeof navigator !== "undefined" && navigator.language ? navigator.language : "en-US",
@@ -47,35 +48,6 @@ export const adapter: MailAdapter = windowedAdapter;
 let activeController: AbortController | null = null;
 let activeJobTimeout: ReturnType<typeof setTimeout> | null = null;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-function usageTokens(payload: unknown): number {
-  if (!isRecord(payload) || !isRecord(payload["usage"])) return 0;
-  const usage = payload["usage"];
-  const total = usage["total_tokens"];
-  if (typeof total === "number" && Number.isFinite(total) && total > 0) return Math.round(total);
-  const prompt = usage["prompt_tokens"];
-  const completion = usage["completion_tokens"];
-  if (typeof prompt !== "number" || !Number.isFinite(prompt) || typeof completion !== "number" || !Number.isFinite(completion)) return 0;
-  const sum = prompt + completion;
-  return sum > 0 ? Math.round(sum) : 0;
-}
-async function recordResponseUsage(response: Response, requestBody: BodyInit | null | undefined): Promise<void> {
-  const text = await response.text();
-  let tokens = 0;
-  try { tokens = usageTokens(JSON.parse(text) as unknown); } catch { tokens = 0; }
-  if (tokens <= 0) {
-    const requestChars = typeof requestBody === "string" ? requestBody.length : 0;
-    tokens = Math.ceil((requestChars + text.length) / 4);
-  }
-  if (tokens > 0) tokenActions.recordTokens(tokens);
-}
-async function monitoredFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const response = isDemoEndpoint(input) ? await handleDemoFetch(input, init) : await globalThis.fetch(input, init);
-  if (response.ok) void recordResponseUsage(response.clone(), init?.body).catch(() => undefined);
-  return response;
-}
 const llmOptions: LLMClientOptions = { fetchImpl: monitoredFetch, timeoutMs: 65_000 };
 Object.defineProperty(llmOptions, "signal", { enumerable: true, get: () => activeController?.signal });
 
@@ -187,6 +159,13 @@ export async function testModelConnection(slotConfig: ModelSlotConfig, signal: A
     fetchImpl: monitoredFetch, signal, maxRetries: 0, timeoutMs: 25_000, temperature: 0,
   });
 }
+export async function invokeCopilotSlot(slot: SlotName, messages: readonly ChatMessage[], signal: AbortSignal): Promise<string> {
+  const config = (await store.resolveSlotConfig(slot)) ?? (await store.resolveSlotConfig("tier1"));
+  if (config === undefined) throw new Error("No model key configured for this slot");
+  return callTextLLM(config, messages, {
+    fetchImpl: monitoredFetch, signal, timeoutMs: 60_000, maxRetries: 0, temperature: 0.2,
+  });
+}
 export async function updateGlobalPreferences(changes: Partial<GlobalConfig>, summary?: string): Promise<RulesConfig> {
   const patch = {
     patch_version: 1, summary: summary ?? "Update global preferences",
@@ -217,7 +196,11 @@ export async function runReportJob(params: GenerateReportParams): Promise<Stored
   if (jobState.running) return null;
   const controller = beginJob();
   try {
-    const report = await engine.generateReport(params);
+    const scopeMemory = buildScopedBackgroundMemory({ ruleId: params.filters?.ruleIds?.[0] });
+    const enriched = scopeMemory.trim().length > 0
+      ? { ...params, customInstruction: [params.customInstruction, `Background memory:\n${scopeMemory}`].filter((part) => typeof part === "string" && part.length > 0).join("\n\n") }
+      : params;
+    const report = await engine.generateReport(enriched);
     if (activeController !== controller) return null;
     setJobState({ running: false, phaseKey: "status.syncDone", cancelled: false, errorMessage: null });
     return report;
@@ -236,3 +219,5 @@ export async function openEmailInClient(platformMessageId: string | undefined): 
 }
 
 export { loadOfflineDemoWorkspace } from "./demoWorkspace";
+
+

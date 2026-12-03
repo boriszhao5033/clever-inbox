@@ -1,0 +1,157 @@
+﻿import { useSyncExternalStore } from "react";
+import { CHAT_STORAGE_KEY, makeSession, nextId, readInitialSnapshot } from "./chatStoreHelpers";
+
+export type ToolName =
+  | "propose_rule_patch"
+  | "generate_custom_report"
+  | "organize_project_table"
+  | "write_memory"
+  | "read_memory"
+  | "read_manual"
+  | "propose_purge";
+
+export type StateChangingTool =
+  | "propose_rule_patch"
+  | "generate_custom_report"
+  | "organize_project_table"
+  | "write_memory"
+  | "propose_purge";
+
+export interface ReadToolTrace {
+  tool: "read_manual" | "read_memory";
+  detail: string;
+}
+
+export interface ToolProposal {
+  id: string;
+  tool: StateChangingTool;
+  status: "pending" | "applied" | "undone" | "dismissed";
+  summary: string;
+  payload: Record<string, unknown>;
+  undoData?: Record<string, unknown>;
+  resultNote?: string;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+  traces?: ReadToolTrace[];
+  proposals?: ToolProposal[];
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  compressedSummary: string;
+  turns: ChatTurn[];
+  createdAt: number;
+}
+
+export interface ChatSnapshot {
+  sessions: ChatSession[];
+  activeSessionId: string;
+}
+
+const SESSION_WINDOW_CHARS = 12_000;
+type Listener = () => void;
+const listeners = new Set<Listener>();
+const stored = readInitialSnapshot();
+let state: ChatSnapshot = stored ?? (() => {
+  const session = makeSession(1);
+  return { sessions: [session], activeSessionId: session.id };
+})();
+
+function persist(): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    return;
+  }
+}
+function emit(): void {
+  for (const listener of listeners) listener();
+}
+function commit(next: ChatSnapshot): void {
+  state = next;
+  persist();
+  emit();
+}
+function subscribe(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function updateSession(sessionId: string, mutator: (session: ChatSession) => ChatSession): void {
+  commit({
+    ...state,
+    sessions: state.sessions.map((session) => (session.id === sessionId ? mutator(session) : session)),
+  });
+}
+function createSession(title?: string): ChatSession {
+  const session = makeSession(state.sessions.length + 1);
+  if (title !== undefined && title.trim().length > 0) session.title = title.trim();
+  commit({ sessions: [...state.sessions, session], activeSessionId: session.id });
+  return session;
+}
+function switchSession(sessionId: string): void {
+  if (state.activeSessionId === sessionId || !state.sessions.some((session) => session.id === sessionId)) return;
+  commit({ ...state, activeSessionId: sessionId });
+}
+function deleteSession(sessionId: string): void {
+  const remaining = state.sessions.filter((session) => session.id !== sessionId);
+  if (remaining.length === 0) {
+    const session = makeSession(1);
+    commit({ sessions: [session], activeSessionId: session.id });
+    return;
+  }
+  const activeSessionId = state.activeSessionId === sessionId ? remaining[0]?.id ?? "" : state.activeSessionId;
+  commit({ sessions: remaining, activeSessionId });
+}
+function appendTurn(sessionId: string, turn: ChatTurn): void {
+  updateSession(sessionId, (session) => {
+    const autoTitle = /^Session \d+$/.test(session.title);
+    const title = turn.role === "user" && session.turns.length === 0 && autoTitle
+      ? turn.content.trim().slice(0, 42) || session.title
+      : session.title;
+    return { ...session, title, turns: [...session.turns, turn] };
+  });
+}
+function updateProposal(sessionId: string, turnId: string, proposalId: string, patch: Partial<ToolProposal>): void {
+  updateSession(sessionId, (session) => ({
+    ...session,
+    turns: session.turns.map((turn) => turn.id !== turnId ? turn : {
+      ...turn,
+      proposals: (turn.proposals ?? []).map((proposal) => proposal.id === proposalId ? { ...proposal, ...patch } : proposal),
+    }),
+  }));
+}
+function applyCompression(sessionId: string, summaryText: string): void {
+  updateSession(sessionId, (session) => ({
+    ...session,
+    compressedSummary: summaryText.trim().length > 0 ? summaryText.trim() : session.compressedSummary,
+    turns: session.turns.slice(-2),
+  }));
+}
+export function computeSessionContextPercent(session: ChatSession, extraChars = 800): number {
+  let chars = session.compressedSummary.length + Math.max(0, extraChars);
+  for (const turn of session.turns) chars += turn.content.length;
+  return Math.max(0, Math.min(100, Math.round((chars / SESSION_WINDOW_CHARS) * 100)));
+}
+export function createTurn(role: "user" | "assistant", content: string): ChatTurn {
+  return { id: nextId("turn"), role, content, createdAt: Date.now() };
+}
+export function getChatSnapshot(): ChatSnapshot {
+  return state;
+}
+export function findSession(sessionId: string): ChatSession | null {
+  return state.sessions.find((session) => session.id === sessionId) ?? null;
+}
+export const chatActions = Object.freeze({
+  createSession, switchSession, deleteSession, appendTurn, updateProposal, applyCompression,
+});
+export function useChatState(): ChatSnapshot {
+  return useSyncExternalStore(subscribe, getChatSnapshot, getChatSnapshot);
+}
+

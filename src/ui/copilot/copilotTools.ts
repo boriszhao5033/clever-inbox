@@ -1,0 +1,184 @@
+﻿import { extractDirtyJson, uiT } from "../../index";
+import type { ChatMessage, ExtractedItem, LocaleCode, RulesConfig, StoredEmail } from "../../index";
+import { callSlotText, hasLiveSlotKey } from "../services/copilotRuntime";
+import { queries } from "../services/runtime";
+import { chatActions, createTurn, findSession, type ChatTurn, type ReadToolTrace, type ToolName, type ToolProposal } from "../state/chatStore";
+import { getMemorySnapshot } from "../state/memoryStore";
+import { getProjectsSnapshot } from "../state/projectStore";
+import { getUiSnapshot } from "../state/uiStore";
+import { buildCopilotContext } from "./copilotContext";
+import { buildDemoStep } from "./copilotDemoResponder";
+import { executeToolCall } from "./copilotToolRunner";
+import type { PlannedToolCall, ToolCallEnvelope } from "./copilotTypes";
+
+export const MAX_TOOL_CALLS_PER_TURN = 5;
+export const COPILOT_TIMEOUT_MS = 65_000;
+const TOOL_NAMES: readonly ToolName[] = [
+  "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory",
+  "read_memory", "read_manual", "propose_purge",
+];
+interface TimedSignal { signal: AbortSignal; dispose: () => void; }
+function createTimedSignal(signal: AbortSignal): TimedSignal {
+  const controller = new AbortController();
+  const onAbort = (): void => controller.abort();
+  if (signal.aborted) controller.abort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), COPILOT_TIMEOUT_MS);
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    },
+  };
+}
+function asToolName(value: unknown): ToolName | null {
+  return typeof value === "string" && TOOL_NAMES.includes(value as ToolName) ? value as ToolName : null;
+}
+function recordOf(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+}
+function argsOf(value: unknown): Record<string, unknown> {
+  if (typeof value !== "string") return recordOf(value);
+  try {
+    return recordOf(extractDirtyJson(value));
+  } catch {
+    return {};
+  }
+}
+function parseEnvelope(text: string): ToolCallEnvelope {
+  const trimmed = text.trim();
+  if (!trimmed.includes("{")) return { calls: [], reply: trimmed };
+  let parsed: unknown;
+  try {
+    parsed = extractDirtyJson(trimmed);
+  } catch {
+    return { calls: [], reply: trimmed };
+  }
+  if (typeof parsed !== "object" || parsed === null) return { calls: [], reply: trimmed };
+  const record = parsed as Record<string, unknown>;
+  const rawCalls = Array.isArray(record["tool_calls"]) ? record["tool_calls"] : [];
+  const calls: PlannedToolCall[] = [];
+  for (const entry of rawCalls) {
+    const call = recordOf(entry);
+    const nested = recordOf(call["function"]);
+    const tool = asToolName(call["tool"] ?? call["name"] ?? nested["name"]);
+    if (tool === null) continue;
+    calls.push({ tool, args: argsOf(call["args"] ?? call["arguments"] ?? call["input"] ?? nested["arguments"]) });
+  }
+  const single = asToolName(record["tool"]);
+  if (calls.length === 0 && single !== null) calls.push({ tool: single, args: argsOf(record["args"]) });
+  const reply = typeof record["reply"] === "string" ? record["reply"] : null;
+  return { calls, reply: reply ?? (calls.length === 0 ? trimmed : null) };
+}
+function buildLiveMessages(systemPrompt: string, session: ChatTurn[] | null, summary: string, local: readonly ChatMessage[]): ChatMessage[] {
+  const messages: ChatMessage[] = [{ role: "system", content: systemPrompt }];
+  if (summary.trim().length > 0) messages.push({ role: "system", content: `Earlier conversation summary:\n${summary}` });
+  for (const turn of session === null ? [] : session.slice(-10)) messages.push({ role: turn.role, content: turn.content });
+  messages.push(...local);
+  return messages;
+}
+function selectedEmail(emails: readonly StoredEmail[]): StoredEmail | null {
+  const id = getUiSnapshot().viewportContext.selected_email_id;
+  if (id === null) return null;
+  return emails.find((email) => email.id === id) ?? null;
+}
+function assembleTurn(reply: string, traces: readonly ReadToolTrace[], proposals: readonly ToolProposal[]): ChatTurn {
+  const turn = createTurn("assistant", reply);
+  if (traces.length > 0) turn.traces = [...traces];
+  if (proposals.length > 0) turn.proposals = [...proposals];
+  return turn;
+}
+export async function runCopilotTurn(params: {
+  sessionId: string;
+  userPrompt: string;
+  locale: LocaleCode;
+  signal: AbortSignal;
+}): Promise<void> {
+  const { sessionId, userPrompt, locale, signal } = params;
+  if (findSession(sessionId) === null || userPrompt.trim().length === 0) return;
+  chatActions.appendTurn(sessionId, createTurn("user", userPrompt.trim()));
+  const [emails, items, config] = await Promise.all([
+    queries.listEmails({ filters: { excludeIgnored: false } }),
+    queries.listItems({ filters: { excludeIgnored: false } }),
+    queries.getConfig(),
+  ]);
+  const emailList: readonly StoredEmail[] = emails;
+  const itemList: readonly ExtractedItem[] = items;
+  const rulesConfig: RulesConfig = config;
+  const context = buildCopilotContext(locale, selectedEmail(emailList));
+  const live = await hasLiveSlotKey("chat");
+  const local: ChatMessage[] = [];
+  const traces: ReadToolTrace[] = [];
+  const proposals: ToolProposal[] = [];
+  let lastResult: { tool: ToolName; content: string } | null = null;
+  let reply = "";
+  let executed = 0;
+  let breaker = false;
+  for (let step = 0; step <= MAX_TOOL_CALLS_PER_TURN; step += 1) {
+    if (signal.aborted) return;
+    let envelope: ToolCallEnvelope;
+    if (live) {
+      const current = findSession(sessionId);
+      const timed = createTimedSignal(signal);
+      try {
+        const text = await callSlotText("chat", buildLiveMessages(context.systemPrompt, current?.turns ?? null, current?.compressedSummary ?? "", local), timed.signal);
+        envelope = parseEnvelope(text);
+      } finally {
+        timed.dispose();
+      }
+    } else {
+      const demo = buildDemoStep({
+        userPrompt, locale, viewport: context.viewport, context, config: rulesConfig,
+        emails: emailList, items: itemList, projects: getProjectsSnapshot(), memory: getMemorySnapshot(),
+        priorTraces: traces, proposalCount: proposals.length, lastResult,
+      });
+      envelope = { calls: demo.calls, reply: demo.reply };
+    }
+    if (envelope.reply !== null && envelope.reply.trim().length > 0) reply = envelope.reply.trim();
+    if (envelope.calls.length === 0) break;
+    for (const call of envelope.calls) {
+      if (executed >= MAX_TOOL_CALLS_PER_TURN || signal.aborted) { breaker = executed >= MAX_TOOL_CALLS_PER_TURN; break; }
+      const result = await executeToolCall(call, locale);
+      executed += 1;
+      if (result.trace !== undefined) traces.push(result.trace);
+      if (result.proposal !== undefined) proposals.push(result.proposal);
+      lastResult = { tool: call.tool, content: result.content };
+      local.push({ role: "assistant", content: JSON.stringify({ tool_call: { tool: call.tool, args: call.args } }) });
+      local.push({ role: "user", content: `Tool result (${call.tool}):\n${result.content}` });
+    }
+    if (breaker) break;
+    if (executed >= MAX_TOOL_CALLS_PER_TURN) { breaker = true; break; }
+  }
+  chatActions.appendTurn(sessionId, assembleTurn(reply, traces, proposals));
+  if (breaker) chatActions.appendTurn(sessionId, createTurn("assistant", uiT(locale, "copilot.circuitBreakerNotice")));
+}
+export async function compressCopilotSession(sessionId: string, locale: LocaleCode, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  const session = findSession(sessionId);
+  if (session === null) return;
+  const older = session.turns.slice(0, Math.max(0, session.turns.length - 2));
+  if (older.length === 0 && session.compressedSummary.length === 0) return;
+  const configureSlot = await hasLiveSlotKey("config_optimize") ? "config_optimize" : null;
+  const chatSlot = configureSlot === null && await hasLiveSlotKey("chat") ? "chat" : null;
+  const slot = configureSlot ?? chatSlot;
+  const transcript = older.map((turn) => `${turn.role}: ${turn.content}`).join("\n").slice(0, 6_000);
+  if (slot !== null) {
+    const timed = createTimedSignal(signal);
+    try {
+      const summary = await callSlotText(slot, [
+        { role: "system", content: "Summarize the earlier conversation into a compact context note. Keep names, decisions, and pending confirmations." },
+        { role: "user", content: transcript },
+      ], timed.signal);
+      chatActions.applyCompression(sessionId, summary);
+    } finally {
+      timed.dispose();
+    }
+    return;
+  }
+  const fallback = `${uiT(locale, "copilot.compressedNote")}\n\n${older.map((turn) => `${turn.role}: ${turn.content}`).join("\n").slice(0, 600)}`;
+  chatActions.applyCompression(sessionId, fallback);
+}
+
+
+

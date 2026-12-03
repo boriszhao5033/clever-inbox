@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   BookOpen,
@@ -18,6 +18,7 @@ import {
 import { t, uiT, type LocaleCode, type UiKey } from "../index";
 import { CopilotSidebar } from "./copilot/CopilotSidebar";
 import { ManualModal } from "./components/ManualModal";
+import { MemoryToast } from "./components/MemoryToast";
 import { ResizablePane } from "./components/ResizablePane";
 import { StatusBar } from "./components/StatusBar";
 import { DataCenterPage } from "./pages/DataCenterPage";
@@ -222,6 +223,7 @@ export default function App() {
         </ResizablePane>
       </div>
       <StatusBar locale={locale} />
+      <MemoryToast locale={locale} />
       <ManualModal open={uiState.manualOpen} locale={locale} onClose={() => uiActions.setManualOpen(false)} />
     </div>
   );

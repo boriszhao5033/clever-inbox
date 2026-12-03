@@ -115,6 +115,8 @@ describe("Phase 4A static compliance", () => {
       "src/i18n/uiSettingsZh.ts",
       "src/i18n/uiWorkspaceEn.ts",
       "src/i18n/uiWorkspaceZh.ts",
+      "src/i18n/uiCopilotEn.ts",
+      "src/i18n/uiCopilotZh.ts",
       "src/docs/MANUAL.zh-CN.md",
       "src/docs/MANUAL.en-US.md",
     ];

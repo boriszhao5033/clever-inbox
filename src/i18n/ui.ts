@@ -1,4 +1,6 @@
 import type { LocaleCode } from "../types/i18n";
+import { uiCopilotEn } from "./uiCopilotEn";
+import { uiCopilotZh } from "./uiCopilotZh";
 import { uiShellEn } from "./uiShellEn";
 import { uiShellZh } from "./uiShellZh";
 import { uiSettingsEn } from "./uiSettingsEn";
@@ -10,6 +12,7 @@ export const UI_EN_US = {
   ...uiShellEn,
   ...uiSettingsEn,
   ...uiWorkspaceEn,
+  ...uiCopilotEn,
 } as const;
 
 export type UiKey = keyof typeof UI_EN_US;
@@ -18,6 +21,7 @@ const UI_ZH_CN: Record<UiKey, string> = {
   ...uiShellZh,
   ...uiSettingsZh,
   ...uiWorkspaceZh,
+  ...uiCopilotZh,
 };
 
 function isChineseLocale(locale: LocaleCode): boolean {
