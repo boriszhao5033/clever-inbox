@@ -1,0 +1,185 @@
+# Clever Inbox (智件箱) — Frontend & AI Copilot Specification (`UI_SPEC.md`)
+
+> **Prerequisite / 前置契约**：严格遵循已生成的 `UI_CONTRACT.md`。`src/core/` 已封箱冻结，前端不得破坏或绕过其 6 命令黑盒契约。  
+> **Workflow / 协作分工**：首轮视觉令牌、基础组件与布局由 **Gemini 4 Carbon** 定调；后续页面逻辑、表单联动与单测由 **DeepSeek V4.1 Flash** 子代理按模块填充。
+
+---
+
+## 1. Visual Design System & Product Philosophy / 视觉规范与产品红线
+
+1. **Sharp, Serious Editorial Workspace (Zero "AI Slop") / 锐利正经的工具感（去 AI 味）**：
+   - **Minimal Border Radius / 极小圆角**：Global radius strictly `0px` to `4px` (`rounded-none` for panes/tables, `rounded-sm` / `2px–4px` max for buttons, inputs, badges). NEVER use large rounded cards (`rounded-xl`/`rounded-2xl`), glassmorphism, heavy drop shadows, or decorative gradients.
+   - **Hairline Borders / 细实线分层**：Use `1px solid` hairline borders (`border-neutral-200` / `dark:border-neutral-800`) and crisp typography spacing to separate zones. Support Light & Dark themes.
+   - **Neutral Base, AI-Owned Color / 黑白灰底座，配色交权给 AI**：The platform itself stays monochrome. All tag names, tag colors (`Rule.color`), and priority visuals are driven by user/AI configuration. Only semantic status indicators use fixed colors: `✓ Verified` (emerald), `⚠ Mismatch` (red), `Urgent DDL` (amber/red).
+2. **Zero Tech Jargon / 零专业术语外露**：
+   - UI copy MUST NEVER expose `JSON`, `Schema`, `Tier 1/2/3`, `IndexedDB`, `Patch`, `Cron`, or `Adapter`. Use plain language via `src/i18n/` (`zh-CN` & `en-US`, extensible).
+   - Exception: "Token" estimation is allowed ONLY in the One-Click History Organizer cost preview dialog, paired with plain-language explanation.
+3. **Human-in-the-Loop Data Safety / 人工硬兜底**：
+   - Never assume the user's BYOK model is frontier-grade. Manual editing of tags, priorities, extracted fields, and project membership MUST always be available (collapsed by default to keep UI clean).
+   - Any manually edited item sets `item.ext.user_locked = true`; `rerunAI` MUST respect this flag in UI/merge logic and never overwrite human-corrected fields.
+4. **Outlook-Style Resizable & Collapsible Panes / 类 Outlook 自由分栏**：
+   - Every vertical pane divider (Left Nav | List Pane | Main Workspace | Right AI Copilot) MUST support smooth mouse drag-to-resize and 1-click collapse/expand, persisting widths in `localStorage`.
+
+---
+
+## 2. Tech Stack & Directory Additions / 前端技术栈与目录扩展
+
+- **UI Stack**: React 18+, Tailwind CSS, `lucide-react`, `react-markdown` (for rendering Tier 3 reports & built-in manuals), `dexie-react-hooks` (`useLiveQuery`).
+- **Build Target**: Vite builds `dashboard.html` into `dist/` alongside existing `background.js` and `manifest.json` (Thunderbird `.xpi` ready). In `npm run dev`, automatically boot with `MockAdapter` so full UI development runs in a standard browser tab.
+- **Directory Structure (New Files Only — DO NOT alter `src/core/` core logic)**:
+
+    src/
+    ├── docs/
+    │   ├── MANUAL.zh-CN.md             # Built-in user manual (readable by both user & AI)
+    │   └── MANUAL.en-US.md             # Built-in English user manual
+    └── ui/
+        ├── main.tsx
+        ├── App.tsx                     # Resizable 3-pane shell + 5-page router + Global AI Sidebar
+        ├── state/
+        │   ├── uiStore.ts              # Pane widths, theme, active page, ViewportContext
+        │   ├── memoryStore.ts          # Local AI Long-Term Memory Notepad (IndexedDB / localStorage)
+        │   ├── chatStore.ts            # Multi-session Kilo-style chat tabs & context compression
+        │   └── projectStore.ts         # Project Tracking definitions & AI-generated table schemas
+        ├── copilot/
+        │   ├── CopilotSidebar.tsx      # Single global right-hand AI window (multi-session + compress)
+        │   ├── MemoryNotepadModal.tsx  # Transparent user-editable AI memory notepad
+        │   ├── ToolConfirmCard.tsx     # Inline confirmation card (Apply / Undo) for AI actions
+        │   └── copilotTools.ts         # Tool bridge: rules, tags/colors, reports, tables, memory, manual
+        ├── components/
+        │   ├── ResizablePane.tsx       # Drag-handle + collapse wrapper
+        │   ├── TagBadgeGroup.tsx       # Shows top 2-3 tags by priority/habit, collapses rest to "+N"
+        │   ├── VerifiedFieldPill.tsx   # Emerald verified copyable pill / Red mismatch warning
+        │   ├── ManualOverrideDrawer.tsx# Collapsed manual editor for tags/priority/fields (user_locked)
+        │   ├── OnboardingWizard.tsx    # 3-step zero-state guide + One-Click History Organizer w/ estimator
+        │   └── KeyFileDropzone.tsx     # Export blank keys template -> local edit -> drag-drop import
+        └── pages/
+            ├── HomePage.tsx            # Inbox + Today's Report + High-Priority Widget + 50/50 Detail
+            ├── RulesPage.tsx           # Manual filter + Manual rule/tag CRUD (collapsed forms)
+            ├── ProjectsPage.tsx        # Project Tracking: Timeline vs AI Comparison Table
+            ├── DataCenterPage.tsx      # History stats, 5 AI-friendly exports, Archive & Purge
+            └── SettingsPage.tsx        # 8-slot model config (soft warnings), i18n, cache rerun
+
+---
+
+## 3. Global Single-Entry AI Copilot & Memory Architecture / 全局唯一 AI 侧边栏与长期记忆
+
+### 3.1 Single Right-Hand Copilot (`CopilotSidebar.tsx`)
+- **One Window Everywhere**: The exact same collapsible, resizable right-hand panel persists across all 5 pages. Do NOT build separate AI prompt boxes inside RulesPage, HomePage, or ProjectsPage.
+- **Multi-Session & Context Compression (Kilo-style)**:
+  - Top bar supports creating new task tabs (e.g., "Setup Rental Tracking", "Exam Schedule"), switching/deleting sessions, and a 1-click **"Compress Context"** button (summarizes older turns via `config_optimize` or `chat` slot to free context).
+- **Live `ViewportContext` Injection**: Every message automatically attaches a compact JSON snapshot (~100 tokens) of what the user is currently looking at: `current_page`, `active_account`, `selected_email_id`, `active_project_id`, `active_filters`.
+- **Tool Execution & Safety**: The chat AI invokes tools (`propose_rule_patch`, `generate_custom_report`, `organize_project_table`, `write_memory`, `read_memory`, `read_manual`, `propose_purge`). Any state-mutating tool renders an inline `ToolConfirmCard` requiring 1-click user approval (with Undo/Rollback).
+
+### 3.2 Local Long-Term Memory Notepad (`memoryStore.ts`)
+- Stored locally as transparent, user-editable Markdown notes: `{ id, title, content, scope, pinned, updatedAt }`.
+- **Scopes**: `"global"` | `"project:<id>"` | `"rule:<id>"` | `"chat_only"`.
+- **Selective Token-Safe Reading**:
+  - Chat AI receives ONLY the index of all note titles + `pinned` contents; calls `read_memory(id)` on demand.
+  - Background email/report calls inject ONLY `global` (capped < 300 chars) + matching `rule:<id>` or `project:<id>` notes.
+- Clicking "Less like this" / "Prioritize" on any email writes directly to a `global` memory note so users can inspect or delete it anytime.
+
+---
+
+## 4. Five Core Pages Specification / 五大页面详细规范
+
+### 4.1 Home Page (`HomePage.tsx`)
+- **High-Priority Radar Widget**: Pinned compact box showing top-priority items (verified OTPs, assignment query IDs with 1-click copy, imminent DDLs, direct jump to original email).
+- **Today's Report Panel**:
+  - Configurable in Settings: auto-generate on startup OR manual trigger.
+  - **3-State Fallback**: Today's report exists -> show it; No report today -> show previous report with subtle banner ("Showing last report · Refresh"); No history at all -> render `OnboardingWizard`.
+- **Multi-Account Inbox List**:
+  - Account switcher tabs (All / School / Gmail / 163).
+  - View toggle: **AI Cleaned View** (extracted title, top 2–3 tags + `+N` overflow, 1-sentence reason) vs **Original Mail View**.
+  - Direct button on every row to jump to original Thunderbird email (`openInClient`).
+  - Ignored emails setting: toggle between **Collapsed at bottom** or **Completely hidden**.
+- **Email Detail Split View (50/50 Resizable)**:
+  - **Left Pane**: Cleaned email content (with toggle for raw view / open in Thunderbird).
+  - **Right Top**: AI summary, verified/mismatch field pills, matched rules, and collapsed `ManualOverrideDrawer` (edit tags, priority, ignore status, field values -> sets `user_locked`).
+  - **Right Bottom (Related Sub-List)**: Defaults to **same sender/contact** history; dropdown switches to **same matched rule**.
+
+### 4.2 Rules & Filters Page (`RulesPage.tsx`)
+- **Manual Filtering**: Filter emails by keyword, sender, account, or tag without calling AI.
+- **Manual Rule & Tag Manager**: Form-based CRUD for rules, tag names, tag colors, `override_spam`, `exact_verify` checkboxes, and preset template imports. No raw JSON exposed (all AI-driven rule changes happen via the right-hand Copilot + Diff confirmation card).
+
+### 4.3 Project Tracking Page (`ProjectsPage.tsx`)
+- **Project-Centric Workspace**: Left sub-list of user projects (e.g., "Kingsford Rental", "2027 Internships", "COMP2521").
+- **Dual View Toggle**:
+  1. **Project Timeline**: Chronological feed of emails linked to this project.
+  2. **AI Comparison Table**: Dynamic table whose columns, sorting, and highlights are generated/updated by the right-hand AI Copilot (using `table_organize` slot).
+- **Lightweight Manual Fallback** (collapsed "Manual Adjust" bar): Add/remove emails from project, click-to-edit a cell if a weak model made an error, hide/reorder columns, or jump to Rules & Filters for manual screening.
+
+### 4.4 Data Export & Lifecycle Center (`DataCenterPage.tsx`)
+- **Storage Overview**: Total cached emails, extracted items, reports, and approximate local size.
+- **5 AI-Friendly Export Cards**: Highlight **"External AI Knowledge Bundle (.md)"** (`llm_knowledge_bundle`), plus `cleaned_md`, `ai_processed_md`, `ai_processed_json`, and `report_md`. Includes time/account/tag/sender slice filters.
+- **Lifecycle & Shrinking (User Choice)**:
+  - Simple cleanup presets (e.g., "Remind to archive low-priority promos older than 30/90 days") or AI-assisted cleanup via Copilot.
+  - **Archive & Purge**: Export selected historical range as a downloadable bundle for the user to compress locally, then purge local cache after confirmation.
+
+### 4.5 Settings Page (`SettingsPage.tsx`)
+- **8-Slot Task Model Mapping**:
+  - Mail Pipeline: Fast Screening (`tier1`), Deep Extraction (`tier2`), Executive Report (`tier3`), Image Reading (`vision`).
+  - Copilot & Workspace: Table Organization (`table_organize`), Rule Planning (`rule_plan`), Config Optimization (`config_optimize`), Sidebar Chat (`chat`).
+  - Includes a **"Use Primary Model for All"** simple-mode switch.
+  - **Soft Warning, Never Blocking**: If a task selects a model without a configured API key, show a clear inline warning badge on that row, but NEVER block saving or applying other configured slots.
+- **Local Key File Workflow (`KeyFileDropzone.tsx`)**: Button to download blank `clever-inbox.keys.json` template -> user fills keys in local notepad -> drag-and-drop to load into `secrets` table (plus masked manual input fallback).
+- **General Preferences**: UI language (`zh-CN` / `en-US`), AI output language, timezone, startup auto-report toggle, ignored emails display mode, blocked senders tag input, and **"Rerun Local Cache (Last N Days)"** tool.
+
+---
+
+## 5. Zero-State Onboarding & One-Click History Organizer / 首次启动引导与一键历史整理
+
+When local DB has 0 emails and 0 reports, show `OnboardingWizard.tsx`:
+1. **Step 1 — Connect Your AI**: Guide user through Key File dropzone or quick API key entry + "Test Connection".
+2. **Step 2 — Built-in Manual**: Point to the top-right Manual button (`MANUAL.zh-CN.md` / `MANUAL.en-US.md`) and remind user that the right-hand AI can read the manual to answer any setup question.
+3. **Step 3 — One-Click History Organize (Zero-Cost Estimator First)**:
+   - User picks time range (`7 Days` / `30 Days` / `3 Months` / `1 Year` / `All`).
+   - Clicking **"Estimate Cost"** runs local deterministic fetch + clean ONLY (zero AI spend), counts exact emails and cleaned characters, calculates an estimated Token range for screening + extraction, and shows a confirmation dialog before starting the AI pipeline.
+
+---
+
+## 6. Phased UI Execution Plan / 前端分阶段执行计划
+
+Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `npm run build` after each phase and wait for user confirmation before proceeding.
+
+### Phase 4A: UI Scaffold, Design System, Resizable Shell, Settings & Onboarding
+- Install React, Tailwind, `lucide-react`, `react-markdown`, `dexie-react-hooks`; configure Vite to emit `dist/dashboard.html` alongside `dist/background.js`.
+- Build sharp monochrome design tokens (`0–4px` radius, 1px borders, Light/Dark mode), `ResizablePane`, 5-page navigation shell, `SettingsPage` (8-slot soft-warning forms + `KeyFileDropzone`), built-in bilingual `MANUAL.zh-CN.md` & `MANUAL.en-US.md`, and `OnboardingWizard` (with local clean-first token estimator).
+- **DoD**: `npm run dev` renders the crisp shell in browser with `MockAdapter`, language switching works across `zh-CN`/`en-US`, key file template export/import works, and `npm run build` succeeds.
+
+### Phase 4B: Home, Inbox, 50/50 Detail + Manual Override, Rules & Data Center
+- Build `HomePage` (High-Priority Radar, 3-state Today's Report, Multi-Account Inbox with AI/Original toggle, `TagBadgeGroup` overflow, Ignored collapse/hide, 50/50 Detail Split View with `ManualOverrideDrawer` and Contact/Rule related sub-list).
+- Build `RulesPage` (manual filter + form CRUD for rules/tags/colors) and `DataCenterPage` (5 export cards, slice filters, Archive & Purge flow).
+- **DoD**: Full end-to-end interactive flow works in browser using `MockAdapter`, including manual tag/field override (`user_locked`), export file downloads, and `npm test` + `npm run build` pass.
+
+### Phase 4C: Global AI Copilot Sidebar, Memory Notepad & Project Tracking
+- Build `CopilotSidebar` (multi-session tabs, context compression, live `ViewportContext`, `ToolConfirmCard`, `read_manual` & tool bridge), `MemoryNotepadModal` (scoped transparent notepad), and `ProjectsPage` (Timeline + AI Comparison Table + collapsed Manual Adjust).
+- **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
+
+### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.0.xpi`.
+- Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
+
+---
+
+## 7. Security, Guardrails & Risk Controls (Mandatory Addendum) / 安全风控与防呆硬约束
+
+1. **Anti-Hang & Abort Controls / 防卡死与强制中断**：
+   - Every AI-triggering action (Copilot chat, Sync, Rerun, One-Click Organizer) MUST expose a visible **Stop / Cancel** button wired to `AbortController` + a hard client timeout (default 60–90s) that immediately unlocks the UI on hang.
+   - **Tool-Call Circuit Breaker**: Copilot is strictly capped at **max 5 consecutive tool calls per user turn** to prevent weak/local models from looping infinitely.
+2. **Anti-Prompt-Injection & XSS / 防注入与防跨站**：
+   - Any email body injected into Copilot via `ViewportContext` MUST be wrapped in randomized untrusted delimiters (`<<<UNTRUSTED_EMAIL_xxxxxx>>>`), never mixed with system instructions.
+   - **Zero Silent Mutations**: All state-changing tools (rule edits, tag changes, data purge) require explicit user click on `ToolConfirmCard`. Purge cards MUST show exact item counts and filter criteria.
+   - **Memory Write Transparency**: Whenever Copilot writes to the Long-Term Memory Notepad, show a non-blocking toast with a 1-click **Undo** button.
+   - **Safe Markdown**: `react-markdown` MUST disable raw HTML rendering and restrict links strictly to `http:`, `https:`, and `mailto:` protocols.
+3. **Token Telemetry & Daily Soft Cap / Token 监控与每日熔断**：
+   - Track local token usage (`today` / `thisMonth`) from API responses (fallback to char-based estimation).
+   - Provide a configurable **Daily Token Soft Cap** in Settings (default `200,000`). Reaching the cap pauses auto-sync and shows an alert banner requiring manual override to continue.
+4. **Copilot Context Watermark / 上下文水位线**：
+   - Display a compact context usage indicator in the Copilot header; highlight amber above 75% with a 1-click **Compress Context** nudge.
+5. **Failed Queue Drawer & Explicit Retry / 失败队列显式重试**：
+   - Surface failed emails (from Phase 3.5 non-auto-retry policy) in a compact status bar indicator (`N failed · Review & Retry`) showing plain-language error reasons and a 1-click `rerunAI` button.
+6. **Onboarding Step 0 & Workspace Backup / 首屏语言切换与配置备份**：
+   - `OnboardingWizard` MUST start with a prominent **Step 0 Language Switcher** (auto-detected from `navigator.language`, synced to `initialLocale`) before Step 1 AI setup.
+   - `DataCenterPage` includes a 1-click **Export / Import Workspace Profile (.json)** covering rules, memory notes, and projects (strictly excluding `secrets`).
+7. **Execution Boundary / 运行边界**：
+   - `dashboard.html` invokes `CoreEngineAPI` directly (shared IndexedDB with MV3 extension origin, 100% dev-mode parity with `MockAdapter`). Attach a `beforeunload` confirmation guard whenever a sync/rerun job is actively running.

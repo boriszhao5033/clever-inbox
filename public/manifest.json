@@ -9,10 +9,24 @@
       "strict_min_version": "128.0"
     }
   },
-  "permissions": ["accountsRead", "messagesRead", "storage", "tabs"],
-  "host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "permissions": [
+    "accountsRead",
+    "messagesRead",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
   "background": {
-    "scripts": ["background.js"],
+    "scripts": [
+      "background.js"
+    ],
     "type": "module"
+  },
+  "action": {
+    "default_title": "Clever Inbox (智件箱)"
   }
 }

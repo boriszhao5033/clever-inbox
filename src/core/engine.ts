@@ -1,5 +1,5 @@
 import type { MailAdapter } from "../types/adapter";
-import type { ConfigSnapshot, RulesConfig } from "../types/config";
+import type { ConfigSnapshot, NamedKeySummary, RulesConfig } from "../types/config";
 import type {
   CoreEngineAPI,
   ExtractedItem,
@@ -46,6 +46,7 @@ export interface CoreReadQueries {
   getConfig(): Promise<RulesConfig>;
   listSnapshots(): Promise<ConfigSnapshot[]>;
   listMaskedSlots(): Promise<MaskedSlotSummary[]>;
+  listNamedKeys(): Promise<NamedKeySummary[]>;
   listEmails(opts?: {
     timeScope?: ReportTimeScope;
     filters?: ReportFilters;
@@ -67,6 +68,7 @@ export function createCoreQueries(store: CleverInboxStore, initialLocale?: Local
     getConfig: () => store.getConfig(initialLocale),
     listSnapshots: () => store.listSnapshots(),
     listMaskedSlots: () => store.listMaskedSlots(),
+    listNamedKeys: () => store.listNamedKeys(),
     listEmails: async (opts) => {
       const selection = await selectScopedData(store, opts?.timeScope, opts?.filters);
       return [...selection.emails].sort((left, right) => right.receivedAt - left.receivedAt);

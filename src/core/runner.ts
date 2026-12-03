@@ -1,4 +1,4 @@
-﻿import type { MailAdapter } from "../types/adapter";
+import type { MailAdapter } from "../types/adapter";
 import type { ModelSlotConfig, Rule, RulesConfig, SlotName } from "../types/config";
 import type { ExtractedItem, GenerateReportParams, StoredEmail, StoredReport, SyncProgressEvent, VerifyStatus } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
@@ -74,11 +74,10 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
     return;
   }
   if (email.specialType === "otp_fasttrack") {
-    const rule = config.rules.find((candidate) => candidate.id === "rule_bills_otp" && candidate.enabled) ?? null;
     const otpCode = email.otpCode;
     const otpLine = email.otpSentence ?? email.cleanMarkdown;
     const item = makeItem(email, batchId, "otp", {
-      ruleId: rule?.id ?? null, summary: restoreLinksInText(otpLine, email.linkMap),
+      ruleId: null, summary: restoreLinksInText(otpLine, email.linkMap),
       reason: t(config.global.ui_locale, "email.otp_fasttrack_reason"), importanceScore: 9,
       fields: otpCode ? { otp_or_ref: otpCode } : {},
       verifyMap: otpCode ? { otp_or_ref: verifyFieldValue(otpCode, email.rawPlainText) } : {},

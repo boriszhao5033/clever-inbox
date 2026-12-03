@@ -45,9 +45,11 @@ export {
   getRegisteredLocales,
   t,
 } from "./i18n";
-export { getPresetRules, createDefaultConfig } from "./presets/defaultRules";
+export { createDefaultConfig, getBootstrapPrompt } from "./presets/defaultRules";
 
 export * from "./types/adapter";
 export * from "./types/config";
+export type { NamedKeyMeta, NamedKeySummary, NamedKeySecretRow, SlotBinding } from "./types/config";
 export * from "./types/email";
 export * from "./types/i18n";
+export { uiT, type UiKey } from "./i18n";

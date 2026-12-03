@@ -6,7 +6,7 @@ import {
 import {
   RulesConfigSchema, type ConfigPatch, type Rule, type RulesConfig, type SlotName,
 } from "../src/types/config";
-import { createDefaultConfig, getPresetRules } from "../src/presets/defaultRules";
+import { createDefaultConfig } from "../src/presets/defaultRules";
 import { t } from "../src/i18n";
 
 let dbCounter = 0;
@@ -23,8 +23,28 @@ afterEach(async () => {
   for (const store of openStores.splice(0)) await store.delete();
 });
 
+function sampleRule(id: string, name: string, overrideSpam = false): Rule {
+  return {
+    id, name, enabled: true, override_spam: overrideSpam, priority: "medium",
+    match_hint: `${name} emails`, display_mode: "alert_card", custom_fields: [], color: "#2563EB",
+  };
+}
+
+function sampleRules(): Rule[] {
+  return [
+    sampleRule("rule_course_hw", "Course & Homework"),
+    sampleRule("rule_rental", "Rental Listings", true),
+    sampleRule("rule_internship", "Internships & Career", true),
+    sampleRule("rule_bills_otp", "Bills & Security OTP"),
+  ];
+}
+
 function presetConfig(): RulesConfig {
-  return createDefaultConfig({ uiLocale: "en-US" });
+  return { ...createDefaultConfig({ uiLocale: "en-US" }), rules: sampleRules() };
+}
+
+async function seedConfig(store: CleverInboxStore): Promise<void> {
+  await store.config.put({ key: "active", config: presetConfig(), updatedAt: Date.now() });
 }
 
 function addedRule(): Rule {
@@ -64,25 +84,11 @@ function extractSection(pack: string, heading: string): string {
   return pack.slice(contentStart, pack.indexOf("```", contentStart)).trim();
 }
 
-describe("localized presets", () => {
-  it("localizes the four preset rules and falls back to en-US", () => {
-    const ids = ["rule_course_hw", "rule_rental", "rule_internship", "rule_bills_otp"];
-    const en = getPresetRules("en-US");
-    const zh = getPresetRules("zh-CN");
-    expect(en.map((rule) => rule.id)).toEqual(ids);
-    expect(zh.map((rule) => rule.id)).toEqual(ids);
-    for (const rule of [...en, ...zh]) {
-      expect(rule.color).toBeDefined();
-      expect(rule.name.length).toBeGreaterThan(0);
-      expect(rule.match_hint.length).toBeGreaterThan(0);
-    }
-    expect(en[0]?.name).toBe("Course & Homework");
-    expect(zh[0]?.name).toBe("课程与作业通知");
-    expect(en.find((rule) => rule.id === "rule_rental")?.override_spam).toBe(true);
-    expect(zh.find((rule) => rule.id === "rule_internship")?.override_spam).toBe(true);
-    expect(getPresetRules("fr-FR")).toEqual(en);
-    expect(createDefaultConfig({ uiLocale: "en-US" }).rules).toHaveLength(4);
+describe("first-run config", () => {
+  it("starts with no preset rules and honors the requested locale", () => {
+    expect(createDefaultConfig({ uiLocale: "zh-CN" }).rules).toEqual([]);
     expect(createDefaultConfig({ uiLocale: "zh-CN" }).global.ui_locale).toBe("zh-CN");
+    expect(createDefaultConfig({ uiLocale: "en-US" }).rules).toEqual([]);
   });
 });
 
@@ -118,6 +124,7 @@ describe("patch operations, diffs, and selective apply", () => {
 
   it("applies only selected indices and records a rollback snapshot", async () => {
     const store = createStore();
+    await seedConfig(store);
     const before = await store.getConfig();
     const result = await applyPatch(store, multiOpPatch(), [0, 2]);
     expect(result.appliedCount).toBe(2);
@@ -155,6 +162,7 @@ async function expectAtomicReject(
 describe("invalid patches are rejected atomically", () => {
   it("rejects bad JSON, bad schema, out-of-range values, duplicates, and missing rules", async () => {
     const store = createStore();
+    await seedConfig(store);
     const existingRule = (await store.getConfig()).rules[0];
     if (!existingRule) throw new Error("expected a preset rule");
     await expectAtomicReject(store, "this is not json", "patch.error.invalid_json");
@@ -177,6 +185,7 @@ describe("invalid patches are rejected atomically", () => {
 describe("buildExternalAIPack physical secret isolation", () => {
   it("never leaks secrets, gateway URLs, or rogue runtime properties", async () => {
     const store = createStore();
+    await seedConfig(store);
     const slots: readonly SlotName[] = [
       "tier1", "tier2", "tier3", "vision", "table_organize", "rule_plan", "config_optimize", "chat",
     ];

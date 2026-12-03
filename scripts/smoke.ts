@@ -1,4 +1,4 @@
-﻿import "fake-indexeddb/auto";
+import "fake-indexeddb/auto";
 import { strict as assert } from "node:assert";
 import { JSDOM } from "jsdom";
 import type { EmailCursor, EmailMeta, MailAdapter, RawEmail } from "../src/types/adapter";
@@ -135,6 +135,15 @@ for (const slot of ["tier2", "tier3", "vision"] as const) {
   await store.saveSecret({ slot, baseUrl, apiKey: "", model, usePrimarySlot: true });
 }
 log("secrets", live ? "tier1 + shared tier2/tier3/vision (live BYOK)" : "tier1 + shared tier2/tier3/vision (offline mock responder)");
+
+const baseConfig = core.createDefaultConfig({ uiLocale: "en-US" });
+await store.config.put({ key: "active", config: { ...baseConfig, rules: [
+  { id: "rule_course_hw", name: "Course & Homework", enabled: true, override_spam: false, priority: "high", match_hint: "course", display_mode: "alert_card", custom_fields: [] },
+  { id: "rule_rental", name: "Rental Listings", enabled: true, override_spam: true, priority: "medium", match_hint: "rental", display_mode: "table_row", custom_fields: [] },
+  { id: "rule_internship", name: "Internships & Career", enabled: true, override_spam: true, priority: "medium", match_hint: "career", display_mode: "table_row", custom_fields: [] },
+  { id: "rule_bills_otp", name: "Bills & Security OTP", enabled: true, override_spam: false, priority: "high", match_hint: "bills", display_mode: "alert_card", custom_fields: [] },
+] }, updatedAt: Date.now() });
+log("rules", "seeded course/rental/internship/bills for the mock responder");
 
 const sync = await engine.syncNew();
 assert.equal(sync.processedCount, 6);

@@ -10,7 +10,8 @@ import {
 import { createCoreEngine, createCoreQueries } from "../src/core/engine";
 import { CleverInboxStore } from "../src/core/store";
 import { t } from "../src/i18n";
-import type { SlotName } from "../src/types/config";
+import type { Rule, SlotName } from "../src/types/config";
+import { createDefaultConfig } from "../src/presets/defaultRules";
 import type { ExtractedItem, StoredEmail, StoredReport } from "../src/types/email";
 
 const DAY = 86_400_000;
@@ -52,6 +53,12 @@ function item(id: string, emailId: string, ruleId: string | null, receivedAt: nu
 }
 
 async function seedData(store: CleverInboxStore): Promise<void> {
+  const rules: Rule[] = [
+    { id: "rule_course_hw", name: "Course & Homework", enabled: true, override_spam: false, priority: "high", match_hint: "course", display_mode: "alert_card", custom_fields: [] },
+    { id: "rule_rental", name: "Rental Listings", enabled: true, override_spam: true, priority: "medium", match_hint: "rental", display_mode: "table_row", custom_fields: [] },
+    { id: "rule_internship", name: "Internships & Career", enabled: true, override_spam: true, priority: "medium", match_hint: "career", display_mode: "table_row", custom_fields: [] },
+  ];
+  await store.config.put({ key: "active", config: { ...createDefaultConfig({ uiLocale: "en-US" }), rules }, updatedAt: Date.now() });
   await store.emails.bulkPut([
     email("e1", BASE, "b1", "alice@corp.com"),
     email("e2", BASE + DAY, "b1", "bob@rental.com"),

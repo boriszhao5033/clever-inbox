@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import type { I18nKey, I18nParams } from "./i18n";
 
 export const CustomFieldTypeSchema = z.enum([
@@ -128,3 +128,8 @@ export interface PatchDiffEntry {
   before?: unknown;
   after?: unknown;
 }
+
+export interface NamedKeyMeta { id: string; name: string; baseUrl: string; createdAt: number; }
+export interface NamedKeySummary { id: string; name: string; baseUrl: string; hasApiKey: boolean; }
+export interface NamedKeySecretRow { id: string; apiKey: string; }
+export interface SlotBinding { slot: SlotName; keyId: string; model: string; usePrimarySlot?: boolean; }

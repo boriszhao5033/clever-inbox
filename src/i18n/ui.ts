@@ -1,0 +1,43 @@
+import type { LocaleCode } from "../types/i18n";
+import { uiShellEn } from "./uiShellEn";
+import { uiShellZh } from "./uiShellZh";
+import { uiSettingsEn } from "./uiSettingsEn";
+import { uiSettingsZh } from "./uiSettingsZh";
+
+export const UI_EN_US = {
+  ...uiShellEn,
+  ...uiSettingsEn,
+} as const;
+
+export type UiKey = keyof typeof UI_EN_US;
+
+const UI_ZH_CN: Record<UiKey, string> = {
+  ...uiShellZh,
+  ...uiSettingsZh,
+};
+
+function isChineseLocale(locale: LocaleCode): boolean {
+  return locale.trim().toLowerCase().startsWith("zh");
+}
+
+function interpolate(
+  template: string,
+  params?: Record<string, string | number>,
+): string {
+  if (params === undefined) {
+    return template;
+  }
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, token: string) => {
+    const value = params[token];
+    return value === undefined ? match : String(value);
+  });
+}
+
+export function uiT(
+  locale: LocaleCode,
+  key: UiKey,
+  params?: Record<string, string | number>,
+): string {
+  const dictionary = isChineseLocale(locale) ? UI_ZH_CN : UI_EN_US;
+  return interpolate(dictionary[key], params);
+}

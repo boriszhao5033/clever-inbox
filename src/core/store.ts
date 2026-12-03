@@ -1,42 +1,42 @@
-﻿import Dexie, { type Table } from "dexie";
+import Dexie, { type Table } from "dexie";
 import {
   ModelSlotConfigSchema, RulesConfigSchema,
-  type ConfigSnapshot, type ModelSlotConfig, type RulePriority,
-  type RulesConfig, type SlotName,
+  type ConfigSnapshot, type ModelSlotConfig, type NamedKeyMeta, type NamedKeySecretRow,
+  type NamedKeySummary, type RulePriority, type RulesConfig, type SlotBinding, type SlotName,
 } from "../types/config";
 import type { EmailCursor } from "../types/adapter";
 import type { ExtractedItem, StoredEmail, StoredReport } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
-
+import {
+  deleteNamedKeyImpl, deleteSlotBindingImpl, listMaskedSlotsImpl, listNamedKeysImpl,
+  resolveSlotConfigImpl, saveNamedKeyImpl, saveSlotBindingImpl, type SaveNamedKeyInput,
+} from "./namedKeys";
 export const MAX_CONFIG_SNAPSHOTS = 10;
-
 export interface ActiveConfigRow {
   key: "active";
   config: RulesConfig;
   updatedAt: number;
 }
-
 export interface MaskedSlotSummary {
   slot: SlotName;
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
   usePrimarySlot: boolean;
+  keyId?: string;
+  keyName?: string;
 }
-
 export interface PurgeFilter {
   beforeTs?: number;
   ruleIds?: ReadonlyArray<string | null>;
   priorities?: readonly RulePriority[];
   onlyIgnored?: boolean;
 }
-
 export interface PurgeResult {
   deletedEmails: number;
   deletedItems: number;
 }
-
 export class CleverInboxStore extends Dexie {
   secrets!: Table<ModelSlotConfig, SlotName>;
   emails!: Table<StoredEmail, string>;
@@ -44,7 +44,9 @@ export class CleverInboxStore extends Dexie {
   reports!: Table<StoredReport, string>;
   config!: Table<ActiveConfigRow, "active">;
   config_history!: Table<ConfigSnapshot, number>;
-
+  named_keys!: Table<NamedKeyMeta, string>;
+  named_secrets!: Table<NamedKeySecretRow, string>;
+  slot_bindings!: Table<SlotBinding, SlotName>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -55,37 +57,50 @@ export class CleverInboxStore extends Dexie {
       config: "&key",
       config_history: "++id, createdAt",
     });
+    this.version(2).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+    });
   }
-
   async saveSecret(slotConfig: ModelSlotConfig): Promise<void> {
     await this.secrets.put(ModelSlotConfigSchema.parse(slotConfig));
+    await this.slot_bindings.delete(slotConfig.slot);
   }
   async getSecret(slot: SlotName): Promise<ModelSlotConfig | undefined> {
     return this.secrets.get(slot);
   }
   async deleteSecret(slot: SlotName): Promise<void> {
     await this.secrets.delete(slot);
+    await this.slot_bindings.delete(slot);
   }
   async resolveSlotConfig(slot: SlotName): Promise<ModelSlotConfig | undefined> {
-    if (slot === "tier1") return this.secrets.get("tier1");
-    const record = await this.secrets.get(slot);
-    if (!record) return undefined;
-    if (!record.usePrimarySlot) return record;
-    const primary = await this.secrets.get("tier1");
-    if (!primary) return undefined;
-    return {
-      slot, baseUrl: primary.baseUrl, apiKey: primary.apiKey,
-      model: record.model.trim() || primary.model, usePrimarySlot: true,
-    };
+    return resolveSlotConfigImpl(this, slot);
   }
   async listMaskedSlots(): Promise<MaskedSlotSummary[]> {
-    const rows = await this.secrets.toArray();
-    return rows.map((row) => ({
-      slot: row.slot, baseUrl: row.baseUrl, model: row.model,
-      hasApiKey: row.apiKey.trim().length > 0, usePrimarySlot: Boolean(row.usePrimarySlot),
-    }));
+    return listMaskedSlotsImpl(this);
   }
-
+  async listNamedKeys(): Promise<NamedKeySummary[]> {
+    return listNamedKeysImpl(this);
+  }
+  async saveNamedKey(input: SaveNamedKeyInput): Promise<NamedKeySummary> {
+    return saveNamedKeyImpl(this, input);
+  }
+  async deleteNamedKey(id: string): Promise<void> {
+    return deleteNamedKeyImpl(this, id);
+  }
+  async saveSlotBinding(binding: SlotBinding): Promise<void> {
+    return saveSlotBindingImpl(this, binding);
+  }
+  async deleteSlotBinding(slot: SlotName): Promise<void> {
+    return deleteSlotBindingImpl(this, slot);
+  }
   async getConfig(initialLocale: LocaleCode = "en-US"): Promise<RulesConfig> {
     const row = await this.config.get("active");
     if (row) return row.config;
@@ -122,7 +137,6 @@ export class CleverInboxStore extends Dexie {
       return restored;
     });
   }
-
   async listAccountCursors(): Promise<EmailCursor[]> {
     const cursors = new Map<string, EmailCursor>();
     for (const email of await this.emails.toArray()) {
@@ -163,7 +177,6 @@ export class CleverInboxStore extends Dexie {
       }
     });
   }
-
   async purgeByFilter(filter: PurgeFilter): Promise<PurgeResult> {
     const beforeTs = filter.beforeTs;
     const ruleIds = filter.ruleIds;
@@ -176,7 +189,6 @@ export class CleverInboxStore extends Dexie {
       return { deletedEmails: 0, deletedItems: 0 };
     }
     const isBefore = (ts: number): boolean => beforeTs === undefined || ts < beforeTs;
-
     return this.transaction("rw", this.emails, this.items, this.config, async () => {
       let deletedEmails = 0;
       let deletedItems = 0;
@@ -198,7 +210,6 @@ export class CleverInboxStore extends Dexie {
         }
         return { deletedEmails, deletedItems };
       }
-
       const priorityRuleIds = new Set<string>();
       if (hasPriorities) {
         const config = (await this.config.get("active"))?.config ?? createDefaultConfig();

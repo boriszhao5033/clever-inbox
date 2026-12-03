@@ -48,12 +48,12 @@ describe("initial locale", () => {
     const queries = createCoreQueries(queryStore, "zh-CN");
     const queried = await queries.getConfig();
     expect(queried.global.ui_locale).toBe("zh-CN");
-    expect(queried.rules[0]?.name).toBe("课程与作业通知");
+    expect(queried.rules).toEqual([]);
     const engineStore = createStore();
     const engine = createCoreEngine({ store: engineStore, adapter: new MockAdapter([]), initialLocale: "zh-CN" });
     const applied = await engine.applyPatch({ patch_version: 1, summary: "init", operations: [] });
     expect(applied.newConfig.global.ui_locale).toBe("zh-CN");
-    expect(applied.newConfig.rules[0]?.name).toBe("课程与作业通知");
+    expect(applied.newConfig.rules).toEqual([]);
   });
 });
 

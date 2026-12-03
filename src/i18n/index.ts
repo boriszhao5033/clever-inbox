@@ -108,3 +108,4 @@ export function t(
   const template = dict?.[key] ?? builtinEnUS[key];
   return interpolate(template, params);
 }
+export { uiT, type UiKey } from "./ui";

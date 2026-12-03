@@ -1,11 +1,12 @@
-﻿import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_MOCK_EMAILS, MockAdapter } from "../src/adapters/mock";
 import { callStructuredLLM } from "../src/core/llmClient";
 import { Tier1OutputSchema } from "../src/core/prompts";
 import { runRerunAI, runSyncNew } from "../src/core/runner";
 import { CleverInboxStore } from "../src/core/store";
+import { createDefaultConfig } from "../src/presets/defaultRules";
 import type { EmailCursor, EmailMeta, MailAdapter, RawEmail } from "../src/types/adapter";
-import type { ModelSlotConfig } from "../src/types/config";
+import type { ModelSlotConfig, Rule } from "../src/types/config";
 import type { StoredEmail } from "../src/types/email";
 
 interface CapturedCall { messages: readonly unknown[]; hasResponseFormat: boolean; }
@@ -80,9 +81,23 @@ function fixture(index: number): RawEmail {
   if (!raw) throw new Error(`missing mock fixture ${index}`);
   return raw;
 }
+const RENTAL_FIELDS: Rule["custom_fields"] = [
+  { key: "address", label: "Address", type: "string", required: true, exact_verify: true, hint: "Full address" },
+  { key: "weekly_rent", label: "Weekly Rent", type: "string", required: false, exact_verify: true, hint: "Weekly rent" },
+];
+
+function sampleRule(id: string, name: string, overrideSpam: boolean, customFields: Rule["custom_fields"] = []): Rule {
+  return { id, name, enabled: true, override_spam: overrideSpam, priority: "medium", match_hint: name, display_mode: "table_row", custom_fields: customFields };
+}
+
 async function seedSlots(store: CleverInboxStore): Promise<void> {
   await store.saveSecret(SLOT);
   await store.saveSecret({ ...SLOT, slot: "tier2" });
+  const rules = [
+    sampleRule("rule_rental", "Rental Listings", true, RENTAL_FIELDS),
+    sampleRule("rule_bills_otp", "Bills & Security OTP", false),
+  ];
+  await store.config.put({ key: "active", config: { ...createDefaultConfig({ uiLocale: "en-US" }), rules }, updatedAt: Date.now() });
 }
 class CountingAdapter implements MailAdapter {
   public getRawCount = 0;

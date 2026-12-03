@@ -1,0 +1,181 @@
+import { useSyncExternalStore } from "react";
+export type ActivePage = "home" | "rules" | "projects" | "data" | "settings";
+export type IgnoredDisplayMode = "collapsed" | "hidden";
+export type UiTheme = "light" | "dark";
+export interface ViewportContext {
+  current_page: ActivePage;
+  active_account: string | null;
+  selected_email_id: string | null;
+  active_project_id: string | null;
+}
+export interface UiState {
+  theme: UiTheme;
+  activePage: ActivePage;
+  manualOpen: boolean;
+  failedDrawerOpen: boolean;
+  onboardingCompleted: boolean;
+  onboardingForceOpen: boolean;
+  bootstrapPrompt: string;
+  autoReportOnStartup: boolean;
+  ignoredDisplayMode: IgnoredDisplayMode;
+  viewportContext: ViewportContext;
+}
+type ViewportPatch = Partial<ViewportContext>;
+type Listener = () => void;
+const THEME_KEY = "ci.theme";
+const AUTO_REPORT_KEY = "ci.autoReportOnStartup";
+const IGNORED_MODE_KEY = "ci.ignoredDisplayMode";
+const ONBOARDING_KEY = "ci.onboardingCompleted";
+const BOOTSTRAP_KEY = "ci.bootstrapPrompt";
+const listeners = new Set<Listener>();
+function readStorage(key: string): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(key, value);
+  } catch {
+    return;
+  }
+}
+function readTheme(): UiTheme {
+  return readStorage(THEME_KEY) === "dark" ? "dark" : "light";
+}
+function readAutoReport(): boolean {
+  return readStorage(AUTO_REPORT_KEY) === "true";
+}
+function readOnboardingCompleted(): boolean {
+  return readStorage(ONBOARDING_KEY) === "true";
+}
+function readBootstrapPrompt(): string {
+  return readStorage(BOOTSTRAP_KEY) ?? "";
+}
+function readIgnoredMode(): IgnoredDisplayMode {
+  return readStorage(IGNORED_MODE_KEY) === "hidden" ? "hidden" : "collapsed";
+}
+function applyTheme(theme: UiTheme): void {
+  try {
+    if (typeof document === "undefined" || document.documentElement === null) return;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  } catch {
+    return;
+  }
+}
+let state: UiState = {
+  theme: readTheme(),
+  activePage: "home",
+  manualOpen: false,
+  failedDrawerOpen: false,
+  onboardingCompleted: readOnboardingCompleted(),
+  onboardingForceOpen: false,
+  bootstrapPrompt: readBootstrapPrompt(),
+  autoReportOnStartup: readAutoReport(),
+  ignoredDisplayMode: readIgnoredMode(),
+  viewportContext: {
+    current_page: "home",
+    active_account: null,
+    selected_email_id: null,
+    active_project_id: null,
+  },
+};
+applyTheme(state.theme);
+function emit(): void {
+  for (const listener of listeners) listener();
+}
+function subscribe(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+export function getUiSnapshot(): UiState {
+  return state;
+}
+function commit(next: UiState): void {
+  state = next;
+  emit();
+}
+function setTheme(theme: UiTheme): void {
+  writeStorage(THEME_KEY, theme);
+  applyTheme(theme);
+  if (state.theme === theme) return;
+  commit({ ...state, theme });
+}
+function toggleTheme(): void {
+  setTheme(state.theme === "dark" ? "light" : "dark");
+}
+function setActivePage(activePage: ActivePage): void {
+  if (state.activePage === activePage) return;
+  commit({
+    ...state,
+    activePage,
+    viewportContext: { ...state.viewportContext, current_page: activePage },
+  });
+}
+function setManualOpen(manualOpen: boolean): void {
+  if (state.manualOpen === manualOpen) return;
+  commit({ ...state, manualOpen });
+}
+function setFailedDrawerOpen(failedDrawerOpen: boolean): void {
+  if (state.failedDrawerOpen === failedDrawerOpen) return;
+  commit({ ...state, failedDrawerOpen });
+}
+function setOnboardingCompleted(onboardingCompleted: boolean): void {
+  writeStorage(ONBOARDING_KEY, onboardingCompleted ? "true" : "false");
+  if (state.onboardingCompleted === onboardingCompleted) return;
+  commit({ ...state, onboardingCompleted });
+}
+function setOnboardingForceOpen(onboardingForceOpen: boolean): void {
+  if (state.onboardingForceOpen === onboardingForceOpen) return;
+  commit({ ...state, onboardingForceOpen });
+}
+function dismissOnboarding(): void {
+  writeStorage(ONBOARDING_KEY, "true");
+  if (state.onboardingCompleted && !state.onboardingForceOpen) return;
+  commit({ ...state, onboardingCompleted: true, onboardingForceOpen: false });
+}
+function setBootstrapPrompt(bootstrapPrompt: string): void {
+  writeStorage(BOOTSTRAP_KEY, bootstrapPrompt);
+  if (state.bootstrapPrompt === bootstrapPrompt) return;
+  commit({ ...state, bootstrapPrompt });
+}
+function setAutoReportOnStartup(autoReportOnStartup: boolean): void {
+  writeStorage(AUTO_REPORT_KEY, autoReportOnStartup ? "true" : "false");
+  if (state.autoReportOnStartup === autoReportOnStartup) return;
+  commit({ ...state, autoReportOnStartup });
+}
+function setIgnoredDisplayMode(ignoredDisplayMode: IgnoredDisplayMode): void {
+  writeStorage(IGNORED_MODE_KEY, ignoredDisplayMode);
+  if (state.ignoredDisplayMode === ignoredDisplayMode) return;
+  commit({ ...state, ignoredDisplayMode });
+}
+function setViewportContext(changes: ViewportPatch): void {
+  commit({
+    ...state,
+    viewportContext: { ...state.viewportContext, ...changes, current_page: state.activePage },
+  });
+}
+export const uiActions = Object.freeze({
+  setTheme,
+  toggleTheme,
+  setActivePage,
+  setManualOpen,
+  setFailedDrawerOpen,
+  setOnboardingCompleted,
+  setOnboardingForceOpen,
+  dismissOnboarding,
+  setBootstrapPrompt,
+  setAutoReportOnStartup,
+  setIgnoredDisplayMode,
+  setViewportContext,
+});
+export function useUiState(): UiState {
+  return useSyncExternalStore(subscribe, getUiSnapshot, getUiSnapshot);
+}
+

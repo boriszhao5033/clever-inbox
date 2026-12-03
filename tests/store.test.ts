@@ -1,7 +1,8 @@
-﻿import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { CleverInboxStore } from "../src/core/store";
-import type { ModelSlotConfig, RulesConfig, SlotName } from "../src/types/config";
+import type { ModelSlotConfig, Rule, RulesConfig, SlotName } from "../src/types/config";
 import type { ExtractedItem, StoredEmail } from "../src/types/email";
+import { createDefaultConfig } from "../src/presets/defaultRules";
 
 const DAY = 86_400_000;
 const BASE = 1_700_000_000_000;
@@ -45,6 +46,11 @@ function makeItem(
 }
 
 async function seedCore(store: CleverInboxStore): Promise<void> {
+  const rules: Rule[] = [
+    { id: "rule_course_hw", name: "Course & Homework", enabled: true, override_spam: false, priority: "high", match_hint: "course", display_mode: "alert_card", custom_fields: [] },
+    { id: "rule_rental", name: "Rental Listings", enabled: true, override_spam: true, priority: "medium", match_hint: "rental", display_mode: "table_row", custom_fields: [] },
+  ];
+  await store.config.put({ key: "active", config: { ...createDefaultConfig({ uiLocale: "en-US" }), rules }, updatedAt: Date.now() });
   await store.saveSecret({
     slot: "tier1", baseUrl: "https://api.openai.com/v1", apiKey: PRIMARY_KEY, model: "gpt-4o-mini",
   });
