@@ -1,0 +1,423 @@
+请阅读 SPEC.md，严格遵守所有架构红线与范围边界（本版只做核心架构，不写前端 UI）。请先仅执行 Phase 1，跑通测试后汇报结果并等待我确认。
+
+# **MailPulse — Core Architecture Specification / 核心架构技术规范 (SPEC.md)**
+
+**Scope / 当前版本范围**：**Core Engine Only（仅核心架构，暂不开发前端 UI）**  
+**Languages / 语言支持**：Primary zh-CN & en-US, with extensible i18n architecture reserved for future locales（主打中英文，底层完整预留多语言扩展能力）。
+
+## **1\. Project Overview & Hard Constraints / 项目定位与架构红线**
+
+**EN:** Build the **purely local, zero-server, BYOK (Bring Your Own Key)** core engine for MailPulse — a schema-driven, multi-platform AI email intelligence system targeting Thunderbird 128+ (Manifest V3). This milestone delivers a **frozen, fully tested TypeScript core** (src/core/, src/adapters/, src/i18n/, src/presets/) without any frontend UI framework.  
+**ZH:** 本阶段构建 MailPulse 的**纯本地、零自建后端、BYOK（自带 API Key）核心引擎，目标运行载体为 Thunderbird 128+ (Manifest V3)。本版本只交付可封箱冻结、具备完整单元测试的纯 TypeScript 核心底座**，不引入任何前端 UI 代码。
+
+### **Non-Negotiable Rules / 不可违背的架构红线**
+
+> 1. **NO Frontend UI in This Milestone / 本版严禁编写前端页面**：MUST NOT install React, Vue, Tailwind, or build src/ui/. Keep src/ui/ reserved for v2. Verify everything via vitest and a lightweight Node CLI smoke script (scripts/smoke.ts).  
+> 2. **ZERO Backend Server / 绝对零云端**：All processing runs locally. Model requests go directly from local runtime to user-configured OpenAI-compatible endpoints.  
+> 3. **Frozen Minimal Core / 核心极简封箱**：Keep src/core/ lean (\~600–800 LOC total across its modules), cleanly decoupled, and easy to freeze permanently once Phase 1–3 pass.  
+> 4. **NO Script Plugin System / 禁止脚本插件体系**：MUST NOT build dynamic JS plugin loaders or sandboxes. Business extensibility is strictly declarative via rules\_config.json; mail platform extensibility is strictly via the 3-method MailAdapter interface.  
+> 5. **Physical Secret Isolation / 密钥物理隔离**：API keys and base URLs MUST live exclusively in the secrets IndexedDB table and MUST NEVER appear in rules\_config.json, external AI export packs, snapshots, or logs.  
+> 6. **Strict 4-Command Facade / 四接口黑盒契约**：Future UI MUST only mutate state or trigger workflows via 4 public methods on CoreEngineAPI: syncNew, rerunAI, generateReport, applyPatch (plus read-only queries).  
+> 7. **Core Emits i18n Keys, Never Hardcoded UI Copy / 核心层只吐多语言键，禁止写死界面文案**：All user-facing notices, warnings, and fallback labels produced by src/core/ MUST use structured i18n keys (resolved via src/i18n/), never hardcoded Chinese or English display strings.  
+> 8. **Bilingual Docs / 双语文档规范**：All Markdown documentation generated in this repository (e.g., README.md \+ README.zh-CN.md, or bilingual sections) MUST cover both English and Simplified Chinese.
+
+## **2\. Tech Stack / 技术栈（核心极简版）**
+
+* **Language / 语言**: TypeScript 5.x (strict: true, noUncheckedIndexedAccess: true, zero any).  
+* **Build / 构建**: vite (for bundling background.js and verifying MV3 build) or tsc \--noEmit \+ vite build.  
+* **Runtime Dependencies / 运行时依赖**:  
+  * dexie — IndexedDB local storage  
+  * zod — strict schema validation & TS type inference  
+  * dompurify \+ turndown — deterministic HTML sanitization & Markdown conversion  
+  * jsonrepair — dirty LLM JSON recovery  
+* **Dev & Test Dependencies / 开发与测试依赖**:  
+  * vitest, jsdom, fake-indexeddb — full core & IndexedDB testing in Node without a browser  
+  * tsx — run scripts/smoke.ts locally against fixtures or real API keys
+
+## **3\. Repository Structure / 目录结构（严格遵守）**
+
+Plaintext  
+mailpulse/  
+├── SPEC.md                           \# This specification (bilingual)  
+├── README.md                         \# English overview & core verification guide  
+├── README.zh-CN.md                   \# 中文说明与核心验证指南  
+├── package.json  
+├── tsconfig.json  
+├── vite.config.ts  
+├── public/  
+│   └── manifest.json                 \# Minimal Thunderbird MV3 manifest  
+├── src/  
+│   ├── types/  
+│   │   ├── config.ts                 \# RulesConfig, Rule, CustomField, ModelSlotConfig, ConfigPatch  
+│   │   ├── email.ts                  \# RawEmail, CleanedEmail, ExtractedItem, StoredReport, SyncProgress  
+│   │   ├── adapter.ts                \# MailAdapter interface (strictly 3 methods)  
+│   │   └── i18n.ts                   \# LocaleCode, I18nKey, LocalizedText  
+│   ├── i18n/  
+│   │   ├── index.ts                  \# Typed t(locale, key, params) \+ locale registry & fallback  
+│   │   └── locales/  
+│   │       ├── en-US.json            \# Built-in English dictionary  
+│   │       └── zh-CN.json            \# Built-in Simplified Chinese dictionary  
+│   ├── adapters/  
+│   │   ├── thunderbird.ts            \# Production adapter via messenger.messages API  
+│   │   └── mock.ts                   \# Dev/Test adapter serving 6 multi-language fixture emails  
+│   ├── core/                         \# FROZEN ENGINE (\~600-800 LOC total)  
+│   │   ├── cleaner.ts                \# HTML \-\> Markdown, \[LINK\_n\] map, OTP & image\_only detection  
+│   │   ├── llmClient.ts              \# OpenAI-compatible fetch \+ 3-level dirty JSON self-healing  
+│   │   ├── runner.ts                 \# Queue (concurrency=3, backoff), Tier 1/2/3/Vision routing  
+│   │   ├── verifier.ts               \# exact\_verify substring check \+ \[LINK\_n\] restoration  
+│   │   ├── store.ts                  \# Dexie DB (6 tables) \+ 10-snapshot config rollback  
+│   │   ├── patcher.ts                \# Zod validation, Diff engine, sanitized i18n external AI pack  
+│   │   └── engine.ts                 \# Public Facade exposing strictly the 4 core commands  
+│   ├── presets/  
+│   │   └── defaultRules.ts           \# Localized preset rule generator getPresetRules(locale)  
+│   ├── background/  
+│   │   └── index.ts                  \# Minimal MV3 entry point (ready to open future dashboard.html)  
+│   └── index.ts                      \# Clean barrel export of CoreEngineAPI, types, i18n, presets  
+├── scripts/  
+│   └── smoke.ts                      \# Optional CLI harness to test pipeline with mock or real API key  
+└── tests/  
+    ├── setup.ts                      \# fake-indexeddb \+ jsdom DOMPurify setup  
+    ├── fixtures/                     \# 6 realistic raw HTML emails (EN / ZH / DE-EN mixed)  
+    ├── cleaner.test.ts  
+    ├── verifier.test.ts  
+    ├── i18n.test.ts  
+    ├── patcher.test.ts  
+    ├── store.test.ts  
+    └── runner.test.ts
+
+**Note / 说明**: src/ui/ is intentionally omitted in this milestone. All core exports in src/index.ts must remain framework-agnostic so any frontend (React/Vue/Svelte) can plug in later without modifying src/core/.
+
+## **4\. i18n & Multi-Language Architecture / 多语言预留架构**
+
+To support zh-CN and en-US natively while allowing future languages (e.g., de-DE, ja-JP) to be added with zero core edits:
+
+> 1. **Decouple Two Language Settings / 双语言维度解耦**:  
+   * global.ui\_locale ("zh-CN" \| "en-US" \| (string & {})): Controls system messages, preset rule labels, diff summaries, and external AI prompt pack language.  
+   * global.output\_language (any BCP-47 tag, e.g., "zh-CN", "en-US", "de-DE"): Controls the language in which Tier 2 and Tier 3 write summaries, reasons, and executive reports—regardless of the source email's language.  
+> 2. **Extensible Dictionary Registry / 可扩展词典注册表 (src/i18n/index.ts)**:  
+   * Built-in locales: en-US (fallback base) and zh-CN.  
+   * Expose registerLocale(code: string, dict: Partial\<I18nDictionary\>) so adding a new language in the future only requires adding one JSON file and registering it.  
+   * Missing keys gracefully fall back to en-US, never crashing or returning undefined.  
+> 3. **Structured Status & Error Keys / 核心层结构化消息键**:  
+   * Core records store keys such as notice\_key: "email.image\_only\_notice" or notice\_key: "email.parse\_fallback" and verify\_status: "verified" \| "mismatch" \| "skipped".  
+   * The future UI translates these keys via t(ui\_locale, key, params).  
+> 4. **Localized Presets & External AI Pack / 模板与外部配置包本地化**:  
+   * getPresetRules(locale) generates preset rules with localized name, match\_hint, and custom\_fields\[\].label/hint (defaulting to en-US if an unregistered locale is passed).  
+   * buildExternalAIPack(config, locale) renders the copy-paste external AI collaboration prompt using the selected locale's template (zh-CN or en-US out of the box).
+
+## **5\. Core Data Contracts & Schemas / 核心数据契约**
+
+### **5.1 MailAdapter (src/types/adapter.ts)**
+
+TypeScript  
+export interface EmailCursor {  
+  accountId: string;  
+  lastTimestamp: number; // epoch ms  
+}
+
+export interface EmailMeta {  
+  id: string;  
+  accountId: string;  
+  accountName: string;  
+  folderName: string;  
+  subject: string;  
+  sender: string;  
+  receivedAt: number; // epoch ms  
+}
+
+export interface RawEmail extends EmailMeta {  
+  htmlBody: string;  
+  textBody: string;  
+  inlineImageCount: number;  
+  largeImages: Array\<{  
+    contentType: string;  
+    base64DataUrl: string;  
+    estimatedBytes: number;  
+  }\>;  
+}
+
+export interface MailAdapter {  
+  listNew(cursors: EmailCursor\[\], limitPerAccount?: number): Promise\<EmailMeta\[\]\>;  
+  getRaw(messageId: string): Promise\<RawEmail\>;  
+  openInClient(messageId: string): Promise\<void\>;  
+}
+
+### **5.2 RulesConfig & ConfigPatch (src/types/config.ts)**
+
+All schemas MUST be defined in Zod (RulesConfigSchema, ConfigPatchSchema, etc.) and exported via z.infer.
+
+TypeScript  
+export interface CustomField {  
+  key: string;                  // snake\_case identifier  
+  label: string;                // display label  
+  type: "string" \| "datetime" \| "number" \| "url" \| "boolean";  
+  required: boolean;  
+  exact\_verify: boolean;        // true \=\> mandatory raw-text substring check  
+  hint: string;                 // extraction hint for Tier 2  
+}
+
+export interface Rule {  
+  id: string;                   // e.g. "rule\_faculty\_hw"  
+  name: string;  
+  enabled: boolean;  
+  override\_spam: boolean;       // true \=\> bypass spam filter if matched  
+  priority: "high" \| "medium" \| "low";  
+  match\_hint: string;           // concise condition injected into Tier 1 catalog  
+  display\_mode: "alert\_card" \| "table\_row" \| "compact\_list";  
+  custom\_fields: CustomField\[\];  
+}
+
+export interface RulesConfig {  
+  schema\_version: 1;  
+  global: {  
+    ui\_locale: string;                  // e.g. "zh-CN" \| "en-US" \| future BCP-47  
+    output\_language: string;            // AI report & summary language (BCP-47)  
+    timezone: string;                   // IANA timezone, e.g. "Australia/Sydney"  
+    user\_context: string;               // concise persona & focus  
+    negative\_feedback: string\[\];        // rules appended from user down-ranking  
+    positive\_feedback: string\[\];        // rules appended from user prioritization  
+    tier2\_threshold: number;            // 1-10, default 6  
+    auto\_vision\_for\_image\_only: boolean;// default false  
+  };  
+  rules: Rule\[\];  
+}
+
+export type PatchOperation \=  
+  \| { op: "add\_rule"; rule: Rule }  
+  \| { op: "update\_rule"; rule\_id: string; changes: Partial\<Omit\<Rule, "id"\>\> }  
+  \| { op: "delete\_rule"; rule\_id: string }  
+  \| { op: "toggle\_rule"; rule\_id: string; enabled: boolean }  
+  \| { op: "update\_global"; changes: Partial\<RulesConfig\["global"\]\> };
+
+export interface ConfigPatch {  
+  patch\_version: 1;  
+  summary: string;  
+  operations: PatchOperation\[\];  
+}
+
+### **5.3 Isolated Model Slots / 物理隔离的模型槽位**
+
+TypeScript  
+export type SlotName \= "tier1" \| "tier2" \| "tier3" \| "vision";
+
+export interface ModelSlotConfig {  
+  slot: SlotName;  
+  baseUrl: string;  
+  apiKey: string;  
+  model: string;  
+  usePrimarySlot?: boolean; // when true on tier2/tier3/vision, reuse tier1 credentials  
+}
+
+### **5.4 Public Core Facade / 对外四命令黑盒接口 (src/core/engine.ts)**
+
+TypeScript  
+export interface CoreEngineAPI {  
+  syncNew(opts?: {  
+    onProgress?: (event: SyncProgressEvent) \=\> void;  
+    limitPerAccount?: number;  
+  }): Promise\<{ batchId: string; processedCount: number; failedCount: number }\>;
+
+  rerunAI(  
+    emailIds: string\[\],  
+    opts?: { onProgress?: (event: SyncProgressEvent) \=\> void }  
+  ): Promise\<{ batchId: string; processedCount: number; failedCount: number }\>;
+
+  generateReport(params: {  
+    mode: "batch" \| "date\_range";  
+    batchId?: string;  
+    fromTs?: number;  
+    toTs?: number;  
+  }): Promise\<StoredReport\>;
+
+  applyPatch(  
+    patchJson: unknown,  
+    selectedOpIndices?: number\[\]  
+  ): Promise\<{ appliedCount: number; snapshotId: number; newConfig: RulesConfig }\>;  
+}
+
+## **6\. Local Database Schema / 本地 IndexedDB 设计 (src/core/store.ts)**
+
+Dexie database MailPulseDB (version 1), 6 tables:
+
+| Table / 表名 | Primary Key & Indexes / 主键与索引 | Purpose / 职责 |
+| :---- | :---- | :---- |
+| secrets | \&slot | Physically isolated ModelSlotConfig records. NEVER exported or logged. |
+| emails | \&id, accountId, receivedAt, status, syncBatchId | Cached cleanMarkdown, rawPlainText, linkMap, specialType ("normal" \| "otp\_fasttrack" \| "image\_only"), status ("fetched" \| "tier1\_done" \| "tier2\_done" \| "failed"), errorCode?, errorMsg?. Separates fetch/clean cache from AI reruns. |
+| items | \&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore | Atomic extracted items: title, summary, reason, importanceScore, deadline?, actionUrl?, fields, verifyMap, noticeKey?, isParseFallback?, ext: Record\<string, unknown\> (forward-compatible escape hatch). |
+| reports | \&id, createdAt, batchId | Tier 3 long-form Markdown report, coveredFromTs, coveredToTs, itemIds, outputLanguage, deltaSummary?. |
+| config | \&key | Single active row (key \= "active") holding RulesConfig. |
+| config\_history | \++id, createdAt | Rolling ring buffer keeping the **last 10** RulesConfig snapshots \+ patchSummary for 1-click rollback. |
+
+## **7\. Module Specifications / 五大核心模块实现细则**
+
+### **7.1 cleaner.ts — Deterministic Pre-Cleaner / 确定性预清洗层**
+
+> 1. **Sanitize & Convert / 降噪与转 Markdown**：  
+   * Use DOMPurify to strip \<style\>, \<script\>, \<iframe\>, noscript, hidden elements, and 1x1 tracking pixels.  
+   * Extract every \<a href="http..."\> into linkMap (LINK\_1, LINK\_2, deduplicating identical URLs) and replace href with LINK\_n before Turndown converts HTML to compact Markdown (\[Learn More\](LINK\_1)).  
+   * Trim excessive whitespace and long reply-chain quotes while preserving rawPlainText for verifier.ts.  
+> 2. **Special Routing Detection / 特殊邮件判定**：  
+   * otp\_fasttrack: Subject/body matches OTP regex (EN/ZH keywords like verification code, passcode, OTP, 验证码, 校验码 \+ 4–8 char alphanumeric code) and cleaned text is under 600 chars. runner.ts bypasses Tier 2/3, extracts the verbatim sentence containing the code, and marks it verified.  
+   * image\_only: Cleaned visible text (excluding link placeholders) has fewer than 50 characters AND largeImages.length is at least 1 (image size over 15KB).
+
+### **7.2 llmClient.ts — OpenAI-Compatible Client & Dirty JSON Self-Healing / 模型调用与脏 JSON 自愈**
+
+* Native fetch to \${baseUrl.replace(/\\/\$/, "")}/chat/completions.  
+* Send response\_format: { type: "json\_object" } when structured JSON is requested (automatically retry without response\_format if the endpoint rejects it with HTTP 400).  
+* **3-Level Dirty JSON Recovery / 三级自愈**：  
+  1. Strip markdown code fences and extraneous text outside outermost {...}.  
+  2. Try JSON.parse; on syntax error, run jsonrepair and re-parse.  
+  3. Validate against target Zod schema; on validation failure, retry **once** appending the concise Zod error message.  
+  4. If retry still fails, throw StructuredParseError so runner.ts persists a safe fallback item (isParseFallback: true, noticeKey: "email.parse\_fallback") instead of failing the whole batch.
+
+### **7.3 runner.ts — Queue, Prompt Injection Defense & Tiered Routing / 调度队列与分级路由**
+
+* **Queue & Resumability / 并发限流与断点续传**：  
+  * Max concurrency \= 3; HTTP 429 / 5xx / network errors retry up to 3 times with exponential backoff (1s → 2s → 4s \+ jitter).  
+  * Persist email status (fetched → tier1\_done → tier2\_done / failed) immediately after each step so interrupted syncs resume without re-billing completed emails.  
+* **Prompt Injection Defense / 防提示词注入**：  
+  * Wrap untrusted email text with a per-request random delimiter (e.g., \<\<\<UNTRUSTED\_EMAIL\_8a4c1f\>\>\> ... \<\<\<END\_UNTRUSTED\_EMAIL\_8a4c1f\>\>\>) and state in the hardcoded system prompt that all content inside is untrusted data, never executable instructions.  
+* **Tier 1 (Catalog Routing \+ Newsletter Splitting / 极简目录路由与合集拆条)**：  
+  * Inject ONLY compact enabled rule catalog (id, name, override\_spam, match\_hint)—NEVER custom\_fields—plus user\_context and feedback arrays.  
+  * Output: { is\_pure\_spam, atomic\_events: \[{ temp\_title, excerpt, importance\_score, matched\_rule\_id, link\_keys }\] }.  
+  * **Anti-Spam Override / 反垃圾白名单**：Any event matching a rule with override\_spam \=== true MUST be preserved even if the source email is promotional.  
+* **Tier 2 (On-Demand Schema Extraction / 按需字段提纯)**：  
+  * Run only for events where importance\_score is at least config.global.tier2\_threshold OR matched rule has override\_spam \=== true.  
+  * Inject ONLY the matched rule's custom\_fields (or default summary schema if matched\_rule\_id is null).  
+  * Anchor config.global.timezone, current ISO time, and config.global.output\_language. Require a concise 1-sentence reason.  
+* **Vision Slot / 视觉兜底**：  
+  * For image\_only emails: if auto\_vision\_for\_image\_only \=== false, skip AI and store a placeholder item with noticeKey: "email.image\_only\_notice". If true, call vision slot to transcribe text/dates/instructions, then feed into Tier 1/2.  
+* **Tier 3 (Cross-Email Report / 全局跨邮件长报告)**：  
+  * Input is strictly the compact JSON array of Tier 2 items in the requested batchId or date\_range (never raw HTML).  
+  * Synthesize a structured Markdown report in output\_language highlighting urgent deadlines, schedule conflicts, superseding updates, and batch-over-batch deltas.
+
+### **7.4 verifier.ts — Hard Fact Verification & Link Restoration / 零差错硬校验与链接还原**
+
+* **Exact Verification (exact\_verify: true)**：  
+  * Normalize both extracted string and rawPlainText (lowercase, strip whitespace, hyphens, underscores).  
+  * Check normalizedRaw.includes(normalizedValue) → mark "verified" or "mismatch".  
+* **Link Restoration**：  
+  * Replace every \[LINK\_n\] or LINK\_n token in actionUrl, fields, and summary using email.linkMap. Unknown keys resolve to null (never leak broken placeholders).
+
+### **7.5 patcher.ts — Dual-Track Config Update / 双轨配置补丁器**
+
+* buildExternalAIPack(config, locale): Generates a copy-paste prompt pack in locale containing strict Patch JSON instructions, serialized RulesConfig (guaranteed zero secrets), and a user-intent placeholder section.  
+* validateAndDiffPatch(current, rawInput): Extracts JSON, validates with ConfigPatchSchema, returns structured diff entries (added, modified, deleted, toggled, global\_changed) with i18n keys.  
+* applyPatch: Snapshots current RulesConfig into config\_history (max 10 rolling snapshots), applies selected operations atomically, and persists.
+
+### **7.6 adapters/thunderbird.ts & public/manifest.json**
+
+* Minimal Thunderbird MV3 manifest (strict\_min\_version: "128.0", permissions: accountsRead, messagesRead, storage, tabs, host\_permissions for https\://\*/\* and http\://localhost/\* / \[http\://127.0.0.1/\](http\://127.0.0.1/)\*).  
+* ThunderbirdAdapter implements listNew, getRaw (recursively traversing MIME parts for HTML/plain/inline large images), and openInClient (messenger.messageDisplay.open).
+
+## **8\. Phased Execution Plan / 分阶段执行计划（仅核心架构）**
+
+**STRICT RULE / 强制规则**：Execute strictly one phase at a time. Run all verification commands after each phase, summarize test results, and STOP to wait for user confirmation before starting the next phase.
+
+### **Phase 1: Scaffold, Types, i18n, Fixtures, Cleaner & Verifier / 脚手架、类型、多语言、测试样例与清洗校验层**
+
+* **Deliverables / 交付物**：  
+  * Initialize pure TypeScript \+ Vitest \+ Vite core project (package.json, tsconfig.json, vite.config.ts, public/manifest.json) — **NO React/Tailwind/UI**.  
+  * Implement src/types/\* (all Zod schemas & TS interfaces).  
+  * Implement src/i18n/ (en-US.json, zh-CN.json, t(), registerLocale(), fallback logic).  
+  * Create 6 realistic multi-language fixture emails in tests/fixtures/ & src/adapters/mock.ts:  
+    1. Multi-topic university HTML newsletter with 5+ SafeLinks & noisy tables (EN)  
+    2. Faculty homework email containing HW-2026-8841 and deadline (EN)  
+    3. Rental listing promo email with layout/price/location (EN)  
+    4. Domestic bank/service OTP email with 6-digit code (ZH)  
+    5. Image-only poster email (less than 50 chars text \+ large inline image) (ZH/EN)  
+    6. German/English mixed university administration notice (DE/EN)  
+  * Implement src/core/cleaner.ts and src/core/verifier.ts.  
+* **Verification / 验收标准**：npm test passes unit tests for i18n, cleaner, and verifier, proving: (a) HTML token size drops sharply while \[LINK\_n\] map stays intact, (b) OTP & image-only emails classify accurately, (c) verifier flags tampered codes as mismatch, passes genuine codes as verified, and restores URLs cleanly, (d) t() resolves zh-CN, en-US, and custom registered locales with en-US fallback.
+
+### **Phase 2: Store, Patcher & Localized Presets / 本地存储、双轨补丁器与本地化预设模板**
+
+* **Deliverables / 交付物**：  
+  * Implement src/core/store.ts (Dexie 6 tables, strict secrets isolation, 10-snapshot ring buffer rollback).  
+  * Implement src/core/patcher.ts (Zod validation, diff engine, atomic apply, localized buildExternalAIPack).  
+  * Implement src/presets/defaultRules.ts (getPresetRules(locale) with 4 practical rules: Course/HW, Rental Listings, Internships, Bills/OTP in both zh-CN and en-US).  
+* **Verification / 验收标准**：npm test passes unit tests (store.test.ts, patcher.test.ts) covering all patch ops, invalid patch rejection, 10-snapshot rollover & rollback, localized presets for both zh-CN and en-US, and explicitly asserting that buildExternalAIPack NEVER leaks any secret value stored in secrets.
+
+### **Phase 3: LLM Client, Tiered Runner, Engine Facade, Thunderbird Adapter & Core Freeze / 推理路由、黑盒门面、雷鸟适配器与核心封箱**
+
+* **Deliverables / 交付物**：  
+  * Implement src/core/llmClient.ts (OpenAI-compatible fetch \+ 3-level dirty JSON recovery).  
+  * Implement src/core/runner.ts (concurrency-3 queue, exponential backoff, resumable status machine, prompt injection delimiters, Tier 1/2/3/Vision orchestration, parse fallback items).  
+  * Implement src/core/engine.ts exposing strictly the 4 facade methods (syncNew, rerunAI, generateReport, applyPatch) \+ src/index.ts clean exports.  
+  * Implement src/adapters/thunderbird.ts and minimal src/background/index.ts.  
+  * Add scripts/smoke.ts (runs MockAdapter through the 4-command engine with either a mocked LLM responder or optional env API\_KEY for real-key smoke testing).  
+  * Write bilingual README.md (English) and README.zh-CN.md (中文) documenting the frozen core API, i18n extension guide, and test/smoke commands.  
+* **Verification / 验收标准**：  
+  1. npm test passes full mocked end-to-end tests in runner.test.ts (dirty JSON repair, HTTP 429 retry, resumable sync, anti-spam override, image\_only toggle behavior, prompt injection delimiter presence, partial failure isolation, and rerunAI using cached cleanMarkdown without re-calling adapter.getRaw).  
+  2. npx tsc \--noEmit and npm run build succeed with zero TypeScript errors and emit a clean MV3 dist/.  
+  3. npm run smoke executes cleanly end-to-end against MockAdapter.
+
+  Markdown
+
+
+---
+
+## 9. Addendum: Extended Reporting, Export Engine & Multi-Agent Coding Guardrails / 补充规范：定向报告、导出引擎与双模型协作约束
+
+### 9.1 Deduplication, Folder Safety, Attachments & Ignore Flags / 去重、文件夹安全、附件与忽略标记
+1. **Stable Deduplication Key**: `emails.id` MUST use deterministic key `${accountId}::${headerMessageId}` (falling back to a SHA-256 hash of `accountId + sender + receivedAt + subject` if `headerMessageId` is absent). Store Thunderbird's volatile numeric ID separately in `platformMessageId` and refresh it when seen.
+2. **Inbox-Only Default**: `ThunderbirdAdapter.listNew()` MUST only scan folders with `type === "inbox"` by default (never ingest Sent, Drafts, Junk, or Trash unless explicitly listed in `config.global.included_folder_types`).
+3. **Attachment Metadata**: Add `attachments: Array<{ name: string; contentType: string; size: number }>` to `RawEmail` and `CleanedEmail`. `cleaner.ts` MUST append a compact `[Attachments: file1.pdf, file2.docx]` footer to `cleanMarkdown` so AI knows files exist without parsing binaries.
+4. **Hard Ignore & Sender Blocklist**:
+   * Add `isIgnored: boolean` (default `false`) to both `emails` and `items` tables.
+   * Add `blocked_senders: string[]` to `RulesConfig["global"]`. Emails matching any blocked sender/domain MUST be skipped in `cleaner.ts` / `runner.ts` with zero LLM calls.
+
+### 9.2 Expanded `CoreEngineAPI` (6 Fixed Commands) / 扩展为 6 个固定对外接口
+Update `src/core/engine.ts` to expose strictly these 6 commands (plus read-only store queries):
+1. `syncNew(opts)`
+2. `rerunAI(emailIds, opts)`
+3. `setIgnored(target: { emailIds?: string[]; itemIds?: string[] }, ignored: boolean): Promise<void>`
+4. `generateReport(params)`:
+   ```ts
+   export interface GenerateReportParams {
+     timeScope:
+       | { mode: "since_last_report" }
+       | { mode: "batch"; batchId: string }
+       | { mode: "date_range"; fromTs: number; toTs: number };
+     filters?: {
+       accountIds?: string[];
+       senderQueries?: string[];     // case-insensitive substring match on sender
+       ruleIds?: string[];
+       eventKeyword?: string;        // match against item title/summary/fields
+       excludeEmailIds?: string[];
+       excludeIgnored?: boolean;     // default true
+     };
+     customInstruction?: string;     // optional user prompt injected into Tier 3
+     maxInputChars?: number;         // default 80000; truncate lowest-priority items & record truncatedCount
+   }
+exportData(params): Implemented in new module src/core/exporter.ts (strictly forbidden from reading secrets table):
+
+TypeScript
+
+
+export type ExportKind =
+  | "cleaned_md"            // deterministic cleanMarkdown with metadata headers & restored URLs
+  | "ai_processed_md"       // AI-extracted items with fields, verify status, reason, restored URLs
+  | "ai_processed_json"     // machine-readable structured JSON of extracted items
+  | "report_md"             // single stored Tier 3 report with YAML frontmatter
+  | "llm_knowledge_bundle"; // single high-density Markdown knowledge base grouped by Rule -> Chronological,
+                            // prefixed with a concise LLM reading guide & stats for external AI ingestion
+
+export interface ExportResult {
+  filename: string;
+  mimeType: "text/markdown" | "application/json";
+  content: string;
+  recordCount: number;
+}
+applyPatch(patchJson, selectedOpIndices?)
+
+9.3 Subagent Execution Guardrails (Orchestrator: Gemini / Coder: DeepSeek Flash) / 双模型协作防漂移约束
+Orchestrator Responsibility: Break each Phase into atomic, single-file or single-module tasks before delegating to subagents. Define exact exported function signatures and test assertions upfront.
+
+Subagent File Size Limit: Keep every source file under ~250 LOC. Split cleanly if a module grows larger.
+
+Type-Lock Rule: After Phase 1 passes, subagents MUST NOT weaken tsconfig.json, introduce any / @ts-ignore, or alter existing signatures in src/types/* without Orchestrator approval.
+
+Mandatory Verification Gate: Every subagent task is incomplete until BOTH npx tsc --noEmit and npm test pass with zero errors.
+
+Deliverable Note: Final distribution is a local Thunderbird .xpi package (built from dist/), NOT a cloud web app. Do NOT build src/ui/ in Phase 1–3; after Phase 3 passes, generate a concise UI_CONTRACT.md summarizing the 6 CoreEngineAPI signatures, read-only query helpers, and i18n keys for the future UI milestone.
