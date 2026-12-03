@@ -1,0 +1,157 @@
+import type { RulesConfig } from "./config";
+import type { I18nKey } from "./i18n";
+import type { AttachmentMeta, EmailMeta, LargeImage } from "./adapter";
+
+export type SpecialEmailType = "normal" | "otp_fasttrack" | "image_only";
+
+export type EmailProcessStatus =
+  | "fetched"
+  | "tier1_done"
+  | "tier2_done"
+  | "failed";
+
+export type VerifyStatus = "verified" | "mismatch" | "skipped";
+
+export interface CleanedEmail {
+  cleanMarkdown: string;
+  rawPlainText: string;
+  linkMap: Record<string, string>;
+  specialType: SpecialEmailType;
+  otpCode?: string;
+  otpSentence?: string;
+  isBlockedSender: boolean;
+  attachments: AttachmentMeta[];
+}
+
+export interface StoredEmail extends EmailMeta {
+  cleanMarkdown: string;
+  rawPlainText: string;
+  linkMap: Record<string, string>;
+  attachments: AttachmentMeta[];
+  inlineImageCount: number;
+  largeImages: LargeImage[];
+  specialType: SpecialEmailType;
+  otpCode?: string;
+  otpSentence?: string;
+  visionTranscription?: string;
+  status: EmailProcessStatus;
+  syncBatchId: string;
+  isIgnored: boolean;
+  errorCode?: string;
+  errorMsg?: string;
+}
+
+export interface ExtractedItem {
+  id: string;
+  emailId: string;
+  ruleId: string | null;
+  syncBatchId: string;
+  receivedAt: number;
+  title: string;
+  summary: string;
+  reason: string;
+  importanceScore: number;
+  deadline?: string | null;
+  actionUrl?: string | null;
+  fields: Record<string, unknown>;
+  verifyMap: Record<string, VerifyStatus>;
+  noticeKey?: I18nKey;
+  isParseFallback?: boolean;
+  isIgnored: boolean;
+  ext: Record<string, unknown>;
+}
+
+export interface StoredReport {
+  id: string;
+  createdAt: number;
+  batchId?: string;
+  markdown: string;
+  coveredFromTs: number;
+  coveredToTs: number;
+  itemIds: string[];
+  outputLanguage: string;
+  truncatedCount?: number;
+  deltaSummary?: string;
+  checkpointEligible?: boolean;
+}
+
+export interface SyncProgressEvent {
+  batchId: string;
+  phase: "fetching" | "cleaning" | "tier1" | "tier2" | "done" | "error";
+  completed: number;
+  total: number;
+  currentEmailId?: string;
+  noticeKey?: I18nKey;
+}
+
+export interface ReportFilters {
+  accountIds?: string[];
+  senderQueries?: string[];
+  ruleIds?: string[];
+  eventKeyword?: string;
+  excludeEmailIds?: string[];
+  excludeIgnored?: boolean;
+}
+
+export type ReportTimeScope =
+  | { mode: "since_last_report" }
+  | { mode: "batch"; batchId: string }
+  | { mode: "date_range"; fromTs: number; toTs: number };
+
+export interface GenerateReportParams {
+  timeScope: ReportTimeScope;
+  filters?: ReportFilters;
+  customInstruction?: string;
+  maxInputChars?: number;
+}
+
+export type ExportKind =
+  | "cleaned_md"
+  | "ai_processed_md"
+  | "ai_processed_json"
+  | "report_md"
+  | "llm_knowledge_bundle";
+
+export interface ExportParams {
+  kind: ExportKind;
+  reportId?: string;
+  timeScope?: ReportTimeScope;
+  filters?: ReportFilters;
+}
+
+export interface ExportResult {
+  filename: string;
+  mimeType: "text/markdown" | "application/json";
+  content: string;
+  recordCount: number;
+}
+
+export interface CoreEngineAPI {
+  syncNew(opts?: {
+    onProgress?: (event: SyncProgressEvent) => void;
+    limitPerAccount?: number;
+  }): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
+
+  rerunAI(
+    emailIds: string[],
+    opts?: { onProgress?: (event: SyncProgressEvent) => void }
+  ): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
+
+  setIgnored(
+    target: { emailIds?: string[]; itemIds?: string[] },
+    ignored: boolean
+  ): Promise<void>;
+
+  generateReport(params: GenerateReportParams): Promise<StoredReport>;
+
+  exportData(params: ExportParams): Promise<ExportResult>;
+
+  applyPatch(
+    patchJson: unknown,
+    selectedOpIndices?: number[]
+  ): Promise<{
+    appliedCount: number;
+    snapshotId: number;
+    newConfig: RulesConfig;
+  }>;
+}

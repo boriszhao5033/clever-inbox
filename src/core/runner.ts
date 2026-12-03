@@ -1,0 +1,249 @@
+﻿import type { MailAdapter } from "../types/adapter";
+import type { ModelSlotConfig, Rule, RulesConfig, SlotName } from "../types/config";
+import type { ExtractedItem, GenerateReportParams, StoredEmail, StoredReport, SyncProgressEvent, VerifyStatus } from "../types/email";
+import type { LocaleCode } from "../types/i18n";
+import type { CleverInboxStore } from "./store";
+import type { LLMClientOptions } from "./llmClient";
+import { StructuredParseError, callStructuredLLM, callTextLLM } from "./llmClient";
+import { cleanEmail, computeEmailId, isSenderBlocked } from "./cleaner";
+import { restoreLinksInText, verifyAndRestoreExtraction, verifyFieldValue } from "./verifier";
+import { Tier1OutputSchema, Tier2OutputSchema, buildTier1Messages, buildTier2Messages, buildTier3Messages, buildVisionMessages, type Tier1AtomicEvent } from "./prompts";
+import { CoreEngineError, advancesGlobalCheckpoint, selectScopedData } from "./scopeFilter";
+import { markFailure, withVision, type RerunSnapshot } from "./runnerState";
+import { t } from "../i18n";
+const CONCURRENCY = 3;
+const MAX_INPUT_CHARS = 80_000;
+function randomHex(): string {
+  const bytes = new Uint8Array(3); globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+function makeBatchId(): string { return `batch_${Date.now()}_${randomHex()}`; }
+export interface RunnerDeps { store: CleverInboxStore; adapter: MailAdapter; llmOptions?: LLMClientOptions; initialLocale?: LocaleCode; }
+export interface RunnerRunOptions { onProgress?: (event: SyncProgressEvent) => void; limitPerAccount?: number; }
+export interface RunResult { batchId: string; processedCount: number; failedCount: number; }
+export async function resolveRequiredSlot(store: CleverInboxStore, slot: SlotName, allowPrimaryFallback: boolean): Promise<ModelSlotConfig> {
+  let config = await store.resolveSlotConfig(slot);
+  if (config === undefined && allowPrimaryFallback && slot !== "tier1") config = await store.resolveSlotConfig("tier1");
+  if (config === undefined || config.apiKey.trim() === "") throw new CoreEngineError("engine.error.missing_slot", { slot });
+  return config;
+}
+function findRule(config: RulesConfig, ruleId: string | null | undefined): Rule | undefined {
+  return ruleId === null || ruleId === undefined ? undefined : config.rules.find((rule) => rule.id === ruleId);
+}
+function isAtomicEvent(value: unknown): value is Tier1AtomicEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record["temp_title"] === "string" && typeof record["excerpt"] === "string" && typeof record["importance_score"] === "number";
+}
+function makeItem(email: StoredEmail, batchId: string, suffix: string, patch: Partial<ExtractedItem>): ExtractedItem {
+  return { id: `${email.id}::${suffix}`, emailId: email.id, ruleId: null, syncBatchId: batchId, receivedAt: email.receivedAt,
+    title: email.subject, summary: "", reason: "", importanceScore: 5, fields: {}, verifyMap: {}, isIgnored: false, ext: {}, ...patch };
+}
+async function saveStatus(store: CleverInboxStore, email: StoredEmail, status: StoredEmail["status"]): Promise<void> {
+  await store.emails.put({ ...email, status, errorCode: undefined, errorMsg: undefined });
+}
+async function runPool<T>(items: readonly T[], worker: (item: T) => Promise<void>): Promise<void> {
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
+    while (cursor < items.length) { const item = items[cursor]; cursor += 1; if (item !== undefined) await worker(item); }
+  });
+  await Promise.all(runners);
+}
+async function runTier1(deps: RunnerDeps, config: RulesConfig, batchId: string, email: StoredEmail, preserveExistingItems = false): Promise<Tier1AtomicEvent[]> {
+  const slot = await resolveRequiredSlot(deps.store, "tier1", false);
+  const output = await callStructuredLLM(slot, buildTier1Messages(email, config), Tier1OutputSchema, deps.llmOptions);
+  const kept = output.atomic_events.filter((event) => {
+    const rule = findRule(config, event.matched_rule_id);
+    return !output.is_pure_spam || (rule?.enabled === true && rule.override_spam === true);
+  }).map((event) => ({ ...event, matched_rule_id: event.matched_rule_id ?? null, link_keys: event.link_keys ?? [] }));
+  const pending = kept.map((event, index) => makeItem(email, batchId, `t1_${index}`, {
+    ruleId: event.matched_rule_id, title: event.temp_title, summary: event.excerpt, importanceScore: event.importance_score, ext: { tier1Pending: true, event } }));
+  if (preserveExistingItems) await deps.store.putEmailItems(pending);
+  else await deps.store.saveEmailItems(email.id, pending);
+  await saveStatus(deps.store, email, "tier1_done");
+  email.status = "tier1_done";
+  return kept;
+}
+async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: string, input: StoredEmail, preserveExistingItems = false): Promise<void> {
+  const store = deps.store;
+  let email = input;
+  if (email.status === "tier2_done") return;
+  if (isSenderBlocked(email.sender, config.global.blocked_senders)) {
+    await store.saveEmailItems(email.id, []);
+    await store.emails.put({ ...email, isIgnored: true, status: "tier2_done" });
+    return;
+  }
+  if (email.specialType === "otp_fasttrack") {
+    const rule = config.rules.find((candidate) => candidate.id === "rule_bills_otp" && candidate.enabled) ?? null;
+    const otpCode = email.otpCode;
+    const otpLine = email.otpSentence ?? email.cleanMarkdown;
+    const item = makeItem(email, batchId, "otp", {
+      ruleId: rule?.id ?? null, summary: restoreLinksInText(otpLine, email.linkMap),
+      reason: t(config.global.ui_locale, "email.otp_fasttrack_reason"), importanceScore: 9,
+      fields: otpCode ? { otp_or_ref: otpCode } : {},
+      verifyMap: otpCode ? { otp_or_ref: verifyFieldValue(otpCode, email.rawPlainText) } : {},
+      noticeKey: "email.otp_fasttrack_reason" });
+    await store.saveEmailItems(email.id, [item]);
+    await saveStatus(store, email, "tier2_done");
+    return;
+  }
+  if (email.specialType === "image_only") {
+    if (!config.global.auto_vision_for_image_only) {
+      const item = makeItem(email, batchId, "image", { summary: restoreLinksInText(email.cleanMarkdown, email.linkMap), noticeKey: "email.image_only_notice" });
+      await store.saveEmailItems(email.id, [item]);
+      await saveStatus(store, email, "tier2_done");
+      return;
+    }
+    const visionSlot = await resolveRequiredSlot(store, "vision", true);
+    const transcription = await callTextLLM(visionSlot, buildVisionMessages(email), deps.llmOptions);
+    email = { ...email, visionTranscription: transcription };
+    await store.emails.put(email);
+  }
+  const aiEmail = withVision(email);
+  const nowIso = new Date().toISOString();
+  let events: Tier1AtomicEvent[];
+  if (email.status === "tier1_done") {
+    const pending = await store.items.where("emailId").equals(email.id).toArray();
+    events = pending.filter((item) => item.ext["tier1Pending"] === true).map((item) => item.ext["event"]).filter(isAtomicEvent);
+    if (events.length === 0) events = await runTier1(deps, config, batchId, aiEmail, preserveExistingItems);
+  } else events = await runTier1(deps, config, batchId, aiEmail, preserveExistingItems);
+  const eligible = events.map((event) => ({ event, rule: findRule(config, event.matched_rule_id) }))
+    .filter(({ event, rule }) => event.importance_score >= config.global.tier2_threshold || rule?.override_spam === true);
+  if (eligible.length === 0) { await store.saveEmailItems(email.id, []); await saveStatus(store, email, "tier2_done"); return; }
+  const tier2Slot = await resolveRequiredSlot(store, "tier2", true);
+  const finalItems: ExtractedItem[] = [];
+  for (let index = 0; index < eligible.length; index += 1) {
+    const entry = eligible[index];
+    if (entry === undefined) continue;
+    const output = await callStructuredLLM(tier2Slot, buildTier2Messages(aiEmail, entry.event, entry.rule, config, nowIso), Tier2OutputSchema, deps.llmOptions);
+    const restored = verifyAndRestoreExtraction({ summary: output.summary, actionUrl: output.action_url ?? null, fields: output.fields ?? {},
+      customFields: entry.rule?.custom_fields ?? [], rawPlainText: aiEmail.rawPlainText, linkMap: aiEmail.linkMap });
+    finalItems.push(makeItem(email, batchId, `item_${index}`, {
+      ruleId: entry.event.matched_rule_id, title: output.title, summary: restored.summary, reason: output.reason,
+      importanceScore: entry.event.importance_score, deadline: output.deadline ?? null, actionUrl: restored.actionUrl,
+      fields: restored.fields, verifyMap: restored.verifyMap }));
+  }
+  await store.saveEmailItems(email.id, finalItems);
+  await saveStatus(store, email, "tier2_done");
+}
+function buildFallbackItem(email: StoredEmail, batchId: string): ExtractedItem {
+  return makeItem(email, batchId, "fallback", { summary: restoreLinksInText(withVision(email).cleanMarkdown.slice(0, 280), email.linkMap), noticeKey: "email.parse_fallback", isParseFallback: true });
+}
+async function runQueue(deps: RunnerDeps, config: RulesConfig, batchId: string, emails: readonly StoredEmail[], opts?: RunnerRunOptions, restore?: Map<string, RerunSnapshot>): Promise<RunResult> {
+  let processedCount = 0;
+  let failedCount = 0;
+  const total = emails.length;
+  const emit = (phase: SyncProgressEvent["phase"], emailId?: string, noticeKey?: SyncProgressEvent["noticeKey"]): void => {
+    try { opts?.onProgress?.({ batchId, phase, completed: processedCount + failedCount, total, currentEmailId: emailId, noticeKey }); } catch {}
+  };
+  emit("fetching");
+  await runPool([...emails], async (queuedEmail) => {
+    try { await processEmail(deps, config, batchId, queuedEmail, restore?.has(queuedEmail.id) === true); processedCount += 1; emit("done", queuedEmail.id); }
+    catch (error) {
+      const latest = (await deps.store.emails.get(queuedEmail.id)) ?? queuedEmail;
+      if (error instanceof StructuredParseError) {
+        const snapshot = restore?.get(latest.id);
+        if (snapshot !== undefined && (snapshot.items.length > 0 || snapshot.email.status === "tier2_done")) {
+          await markFailure(deps.store, latest, error, snapshot); failedCount += 1; emit("error", latest.id);
+        } else {
+          await deps.store.saveEmailItems(latest.id, [buildFallbackItem(latest, batchId)]); await saveStatus(deps.store, latest, "tier2_done");
+          processedCount += 1; emit("done", latest.id, "email.parse_fallback");
+        }
+      } else {
+        const failure = error instanceof Error ? error : new Error(String(error));
+        await markFailure(deps.store, latest, failure, restore?.get(latest.id)); failedCount += 1; emit("error", latest.id);
+      }
+    }
+  });
+  return { batchId, processedCount, failedCount };
+}
+export async function runSyncNew(deps: RunnerDeps, opts?: RunnerRunOptions): Promise<RunResult> {
+  const { store, adapter } = deps;
+  const batchId = makeBatchId();
+  const config = await store.getConfig(deps.initialLocale);
+  const queued = new Map<string, StoredEmail>();
+  const interrupted = (await store.emails.toArray()).filter((email) =>
+    (email.status === "fetched" || email.status === "tier1_done") && !email.isIgnored && email.errorCode === undefined);
+  for (const email of interrupted) { const resumed = { ...email, syncBatchId: batchId }; await store.emails.put(resumed); queued.set(resumed.id, resumed); }
+  const metas = await adapter.listNew(await store.listAccountCursors(), opts?.limitPerAccount);
+  for (const meta of metas) {
+    const emailId = await computeEmailId(meta);
+    const existing = await store.emails.get(emailId);
+    if (existing !== undefined) {
+      let current = existing;
+      if (meta.platformMessageId !== undefined && meta.platformMessageId !== existing.platformMessageId) {
+        current = { ...existing, platformMessageId: meta.platformMessageId }; await store.emails.put(current);
+      }
+      if (current.status === "tier2_done" || current.status === "failed" || current.errorCode !== undefined) continue;
+      const resumed = { ...current, syncBatchId: batchId };
+      await store.emails.put(resumed); queued.set(resumed.id, resumed);
+      continue;
+    }
+    const raw = await adapter.getRaw(meta.platformMessageId ?? meta.id);
+    const cleaned = cleanEmail(raw, { blockedSenders: config.global.blocked_senders });
+    const stored: StoredEmail = { ...meta, id: emailId, cleanMarkdown: cleaned.cleanMarkdown, rawPlainText: cleaned.rawPlainText,
+      linkMap: cleaned.linkMap, attachments: cleaned.attachments, inlineImageCount: raw.inlineImageCount, largeImages: raw.largeImages,
+      specialType: cleaned.specialType, otpCode: cleaned.otpCode, otpSentence: cleaned.otpSentence,
+      status: "fetched", syncBatchId: batchId, isIgnored: cleaned.isBlockedSender };
+    await store.emails.put(stored); queued.set(stored.id, stored);
+  }
+  return runQueue(deps, config, batchId, [...queued.values()], opts);
+}
+export async function runRerunAI(deps: RunnerDeps, emailIds: readonly string[], opts?: RunnerRunOptions): Promise<RunResult> {
+  const { store } = deps;
+  const batchId = makeBatchId();
+  const config = await store.getConfig(deps.initialLocale);
+  const emails: StoredEmail[] = [];
+  const restore = new Map<string, RerunSnapshot>();
+  for (const emailId of new Set(emailIds)) {
+    const email = await store.emails.get(emailId);
+    if (email === undefined) continue;
+    const previousItems = await store.items.where("emailId").equals(email.id).toArray();
+    if (previousItems.length > 0 || email.status === "tier2_done" || email.status === "tier1_done") restore.set(email.id, { email, items: previousItems });
+    const reset: StoredEmail = { ...email, syncBatchId: batchId, status: email.status === "tier1_done" && email.errorCode !== undefined ? "tier1_done" : "fetched",
+      errorCode: undefined, errorMsg: undefined, isIgnored: email.isIgnored || isSenderBlocked(email.sender, config.global.blocked_senders) };
+    await store.emails.put(reset);
+    emails.push(reset);
+  }
+  return runQueue(deps, config, batchId, emails, opts, restore);
+}
+interface CompactItem {
+  id: string; ruleId: string | null; receivedAt: number; sender: string; title: string; summary: string;
+  reason: string; importanceScore: number; deadline: string | null; actionUrl: string | null;
+  fields: Record<string, unknown>; verifyMap: Record<string, VerifyStatus>;
+}
+function compactItem(item: ExtractedItem, sender: string): CompactItem {
+  return { id: item.id, ruleId: item.ruleId, receivedAt: item.receivedAt, sender, title: item.title, summary: item.summary,
+    reason: item.reason, importanceScore: item.importanceScore, deadline: item.deadline ?? null, actionUrl: item.actionUrl ?? null,
+    fields: item.fields, verifyMap: item.verifyMap };
+}
+function fitBudget(items: CompactItem[], maxInputChars: number): number {
+  let truncatedCount = 0;
+  while (items.length > 1 && JSON.stringify(items).length > maxInputChars) { items.pop(); truncatedCount += 1; }
+  const first = items[0];
+  if (first !== undefined && JSON.stringify(items).length > maxInputChars) {
+    first.fields = {};
+    while (first.summary.length > 0 && JSON.stringify(items).length > maxInputChars) first.summary = first.summary.slice(0, Math.floor(first.summary.length / 2));
+  }
+  return truncatedCount;
+}
+export async function runGenerateReport(deps: RunnerDeps, params: GenerateReportParams): Promise<StoredReport> {
+  const { store } = deps;
+  const config = await store.getConfig(deps.initialLocale);
+  const selection = await selectScopedData(store, params.timeScope, params.filters);
+  if (selection.items.length === 0) throw new CoreEngineError("engine.error.report_empty");
+  const sorted = [...selection.items].sort((a, b) => b.importanceScore - a.importanceScore || b.receivedAt - a.receivedAt);
+  const compact = sorted.map((item) => compactItem(item, selection.emailMap.get(item.emailId)?.sender ?? ""));
+  const truncatedCount = fitBudget(compact, params.maxInputChars ?? MAX_INPUT_CHARS);
+  const tier3Slot = await resolveRequiredSlot(store, "tier3", true);
+  const markdown = await callTextLLM(tier3Slot, buildTier3Messages(JSON.stringify(compact), config, {
+    previousReport: selection.latestPreviousReport, customInstruction: params.customInstruction, truncatedCount }), deps.llmOptions);
+  const createdAt = Date.now();
+  const report: StoredReport = { id: `report_${createdAt}_${randomHex()}`, createdAt,
+    batchId: params.timeScope.mode === "batch" ? params.timeScope.batchId : undefined, markdown,
+    coveredFromTs: selection.coveredFromTs, coveredToTs: selection.coveredToTs,
+    itemIds: compact.map((item) => item.id), outputLanguage: config.global.output_language, truncatedCount,
+    checkpointEligible: advancesGlobalCheckpoint(params.timeScope, params.filters) };
+  await store.reports.put(report);
+  return report;
+}

@@ -1,0 +1,235 @@
+﻿import Dexie, { type Table } from "dexie";
+import {
+  ModelSlotConfigSchema, RulesConfigSchema,
+  type ConfigSnapshot, type ModelSlotConfig, type RulePriority,
+  type RulesConfig, type SlotName,
+} from "../types/config";
+import type { EmailCursor } from "../types/adapter";
+import type { ExtractedItem, StoredEmail, StoredReport } from "../types/email";
+import type { LocaleCode } from "../types/i18n";
+import { createDefaultConfig } from "../presets/defaultRules";
+
+export const MAX_CONFIG_SNAPSHOTS = 10;
+
+export interface ActiveConfigRow {
+  key: "active";
+  config: RulesConfig;
+  updatedAt: number;
+}
+
+export interface MaskedSlotSummary {
+  slot: SlotName;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  usePrimarySlot: boolean;
+}
+
+export interface PurgeFilter {
+  beforeTs?: number;
+  ruleIds?: ReadonlyArray<string | null>;
+  priorities?: readonly RulePriority[];
+  onlyIgnored?: boolean;
+}
+
+export interface PurgeResult {
+  deletedEmails: number;
+  deletedItems: number;
+}
+
+export class CleverInboxStore extends Dexie {
+  secrets!: Table<ModelSlotConfig, SlotName>;
+  emails!: Table<StoredEmail, string>;
+  items!: Table<ExtractedItem, string>;
+  reports!: Table<StoredReport, string>;
+  config!: Table<ActiveConfigRow, "active">;
+  config_history!: Table<ConfigSnapshot, number>;
+
+  constructor(dbName = "CleverInboxDB") {
+    super(dbName);
+    this.version(1).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+    });
+  }
+
+  async saveSecret(slotConfig: ModelSlotConfig): Promise<void> {
+    await this.secrets.put(ModelSlotConfigSchema.parse(slotConfig));
+  }
+  async getSecret(slot: SlotName): Promise<ModelSlotConfig | undefined> {
+    return this.secrets.get(slot);
+  }
+  async deleteSecret(slot: SlotName): Promise<void> {
+    await this.secrets.delete(slot);
+  }
+  async resolveSlotConfig(slot: SlotName): Promise<ModelSlotConfig | undefined> {
+    if (slot === "tier1") return this.secrets.get("tier1");
+    const record = await this.secrets.get(slot);
+    if (!record) return undefined;
+    if (!record.usePrimarySlot) return record;
+    const primary = await this.secrets.get("tier1");
+    if (!primary) return undefined;
+    return {
+      slot, baseUrl: primary.baseUrl, apiKey: primary.apiKey,
+      model: record.model.trim() || primary.model, usePrimarySlot: true,
+    };
+  }
+  async listMaskedSlots(): Promise<MaskedSlotSummary[]> {
+    const rows = await this.secrets.toArray();
+    return rows.map((row) => ({
+      slot: row.slot, baseUrl: row.baseUrl, model: row.model,
+      hasApiKey: row.apiKey.trim().length > 0, usePrimarySlot: Boolean(row.usePrimarySlot),
+    }));
+  }
+
+  async getConfig(initialLocale: LocaleCode = "en-US"): Promise<RulesConfig> {
+    const row = await this.config.get("active");
+    if (row) return row.config;
+    const created = createDefaultConfig({ uiLocale: initialLocale });
+    await this.config.put({ key: "active", config: created, updatedAt: Date.now() });
+    return created;
+  }
+  async saveConfigWithSnapshot(
+    nextConfig: RulesConfig,
+    patchSummary: string,
+  ): Promise<{ snapshotId: number; newConfig: RulesConfig }> {
+    const parsed = RulesConfigSchema.parse(nextConfig);
+    return this.transaction("rw", this.config, this.config_history, async () => {
+      const active = await this.config.get("active");
+      const current = active?.config ?? createDefaultConfig({ uiLocale: parsed.global.ui_locale });
+      const snapshotId = await this.config_history.add({ createdAt: Date.now(), patchSummary, config: current });
+      const keys = await this.config_history.orderBy("id").primaryKeys();
+      if (keys.length > MAX_CONFIG_SNAPSHOTS) {
+        await this.config_history.bulkDelete(keys.slice(0, keys.length - MAX_CONFIG_SNAPSHOTS));
+      }
+      await this.config.put({ key: "active", config: parsed, updatedAt: Date.now() });
+      return { snapshotId, newConfig: parsed };
+    });
+  }
+  async listSnapshots(): Promise<ConfigSnapshot[]> {
+    return this.config_history.orderBy("id").reverse().toArray();
+  }
+  async rollbackToSnapshot(snapshotId: number): Promise<RulesConfig> {
+    return this.transaction("rw", this.config, this.config_history, async () => {
+      const snap = await this.config_history.get(snapshotId);
+      if (!snap) throw new Error(`Snapshot ${snapshotId} not found`);
+      const restored = RulesConfigSchema.parse(snap.config);
+      await this.config.put({ key: "active", config: restored, updatedAt: Date.now() });
+      return restored;
+    });
+  }
+
+  async listAccountCursors(): Promise<EmailCursor[]> {
+    const cursors = new Map<string, EmailCursor>();
+    for (const email of await this.emails.toArray()) {
+      const key = `${email.accountId}\u0000${email.folderId ?? `name:${email.folderName}`}`;
+      const previous = cursors.get(key);
+      if (previous === undefined) {
+        cursors.set(key, { accountId: email.accountId, folderId: email.folderId, folderName: email.folderName, lastTimestamp: email.receivedAt });
+      } else if (email.receivedAt > previous.lastTimestamp) previous.lastTimestamp = email.receivedAt;
+    }
+    return [...cursors.values()].sort((a, b) =>
+      a.accountId.localeCompare(b.accountId) ||
+      (a.folderId ?? a.folderName ?? "").localeCompare(b.folderId ?? b.folderName ?? ""));
+  }
+  async saveEmailItems(emailId: string, newItems: readonly ExtractedItem[]): Promise<void> {
+    await this.transaction("rw", this.items, async () => {
+      await this.items.where("emailId").equals(emailId).delete();
+      if (newItems.length > 0) await this.items.bulkPut([...newItems]);
+    });
+  }
+  async putEmailItems(newItems: readonly ExtractedItem[]): Promise<void> {
+    if (newItems.length > 0) await this.items.bulkPut([...newItems]);
+  }
+  async setIgnored(
+    target: { emailIds?: readonly string[]; itemIds?: readonly string[] },
+    ignored: boolean,
+  ): Promise<void> {
+    await this.transaction("rw", this.emails, this.items, async () => {
+      for (const emailId of target.emailIds ?? []) {
+        const email = await this.emails.get(emailId);
+        if (email) await this.emails.put({ ...email, isIgnored: ignored });
+        await this.items.where("emailId").equals(emailId).modify((item) => {
+          item.isIgnored = ignored;
+        });
+      }
+      for (const itemId of target.itemIds ?? []) {
+        const item = await this.items.get(itemId);
+        if (item) await this.items.put({ ...item, isIgnored: ignored });
+      }
+    });
+  }
+
+  async purgeByFilter(filter: PurgeFilter): Promise<PurgeResult> {
+    const beforeTs = filter.beforeTs;
+    const ruleIds = filter.ruleIds;
+    const priorities = filter.priorities;
+    const hasBefore = beforeTs !== undefined;
+    const hasRules = ruleIds !== undefined && ruleIds.length > 0;
+    const hasPriorities = priorities !== undefined && priorities.length > 0;
+    const onlyIgnored = filter.onlyIgnored === true;
+    if (!hasBefore && !hasRules && !hasPriorities && !onlyIgnored) {
+      return { deletedEmails: 0, deletedItems: 0 };
+    }
+    const isBefore = (ts: number): boolean => beforeTs === undefined || ts < beforeTs;
+
+    return this.transaction("rw", this.emails, this.items, this.config, async () => {
+      let deletedEmails = 0;
+      let deletedItems = 0;
+      if (!hasRules && !hasPriorities) {
+        for (const email of await this.emails.toArray()) {
+          if (onlyIgnored && !email.isIgnored) continue;
+          if (!isBefore(email.receivedAt)) continue;
+          deletedItems += await this.items.where("emailId").equals(email.id).delete();
+          await this.emails.delete(email.id);
+          deletedEmails += 1;
+        }
+        if (onlyIgnored) {
+          for (const item of await this.items.toArray()) {
+            if (item.isIgnored && isBefore(item.receivedAt)) {
+              await this.items.delete(item.id);
+              deletedItems += 1;
+            }
+          }
+        }
+        return { deletedEmails, deletedItems };
+      }
+
+      const priorityRuleIds = new Set<string>();
+      if (hasPriorities) {
+        const config = (await this.config.get("active"))?.config ?? createDefaultConfig();
+        for (const rule of config.rules) {
+          if (priorities?.includes(rule.priority)) priorityRuleIds.add(rule.id);
+        }
+      }
+      const emailMap = new Map((await this.emails.toArray()).map((email) => [email.id, email] as const));
+      const matched: ExtractedItem[] = [];
+      for (const item of await this.items.toArray()) {
+        if (!isBefore(item.receivedAt)) continue;
+        if (hasRules && ruleIds?.includes(item.ruleId) !== true) continue;
+        if (hasPriorities && (item.ruleId === null || !priorityRuleIds.has(item.ruleId))) continue;
+        if (onlyIgnored && !item.isIgnored && emailMap.get(item.emailId)?.isIgnored !== true) continue;
+        matched.push(item);
+      }
+      if (matched.length > 0) {
+        const ids = matched.map((item) => item.id);
+        const affectedEmailIds = new Set(matched.map((item) => item.emailId));
+        await this.items.bulkDelete(ids);
+        deletedItems += ids.length;
+        for (const emailId of affectedEmailIds) {
+          if ((await this.items.where("emailId").equals(emailId).count()) > 0) continue;
+          const email = emailMap.get(emailId);
+          if (!email || !isBefore(email.receivedAt)) continue;
+          if (onlyIgnored && !email.isIgnored) continue;
+          await this.emails.delete(emailId);
+          deletedEmails += 1;
+        }
+      }
+      return { deletedEmails, deletedItems };
+    });
+  }
+}

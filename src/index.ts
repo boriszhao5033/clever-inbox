@@ -1,0 +1,53 @@
+export { createCoreEngine, createCoreQueries } from "./core/engine";
+export type { CoreEngineDeps, CoreReadQueries } from "./core/engine";
+
+export { CleverInboxStore, MAX_CONFIG_SNAPSHOTS } from "./core/store";
+export type { MaskedSlotSummary, PurgeFilter, PurgeResult } from "./core/store";
+
+export { cleanEmail, computeEmailId, isSenderBlocked } from "./core/cleaner";
+export {
+  normalizeForVerify,
+  verifyFieldValue,
+  verifyFields,
+  restoreUrlToken,
+  restoreLinksInText,
+  verifyAndRestoreExtraction,
+} from "./core/verifier";
+
+export {
+  PatchValidationError,
+  buildExternalAIPack,
+  parsePatchInput,
+  validateAndDiffPatch,
+  applyPatch,
+} from "./core/patcher";
+export type { ValidatedPatchPlan } from "./core/patcher";
+
+export {
+  LLMHttpError,
+  LLMTimeoutError,
+  StructuredParseError,
+  extractDirtyJson,
+  callTextLLM,
+  callStructuredLLM,
+} from "./core/llmClient";
+export type { ChatMessage, LLMClientOptions } from "./core/llmClient";
+
+export { CoreEngineError, selectScopedData } from "./core/scopeFilter";
+export { exportData } from "./core/exporter";
+export { MockAdapter, DEFAULT_MOCK_EMAILS } from "./adapters/mock";
+export { ThunderbirdAdapter } from "./adapters/thunderbird";
+export type { ThunderbirdMessenger, ThunderbirdAdapterOptions } from "./adapters/thunderbird";
+export {
+  FALLBACK_LOCALE,
+  registerLocale,
+  resolveLocale,
+  getRegisteredLocales,
+  t,
+} from "./i18n";
+export { getPresetRules, createDefaultConfig } from "./presets/defaultRules";
+
+export * from "./types/adapter";
+export * from "./types/config";
+export * from "./types/email";
+export * from "./types/i18n";

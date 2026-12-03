@@ -1,0 +1,46 @@
+export interface EmailCursor {
+  accountId: string;
+  folderId?: string;
+  folderName?: string;
+  lastTimestamp: number; // epoch ms
+}
+
+export interface AttachmentMeta {
+  name: string;
+  contentType: string;
+  size: number;
+}
+
+export interface LargeImage {
+  contentType: string;
+  base64DataUrl: string;
+  estimatedBytes: number;
+}
+
+export interface EmailMeta {
+  id: string; // Deterministic "${accountId}::${headerMessageId}" or fallback sha256
+  platformMessageId?: string;
+  headerMessageId?: string;
+  accountId: string;
+  accountName: string;
+  folderId?: string;
+  folderName: string;
+  folderType?: string;
+  subject: string;
+  sender: string;
+  receivedAt: number; // epoch ms
+}
+
+export interface RawEmail extends EmailMeta {
+  htmlBody: string;
+  textBody: string;
+  inlineImageCount: number;
+  largeImages: LargeImage[];
+  attachments: AttachmentMeta[];
+}
+
+export interface MailAdapter {
+  listNew(cursors: EmailCursor[], limitPerAccount?: number): Promise<EmailMeta[]>;
+  getRaw(messageId: string): Promise<RawEmail>;
+  openInClient(messageId: string): Promise<void>;
+}

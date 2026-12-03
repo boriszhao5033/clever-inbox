@@ -1,0 +1,540 @@
+# Clever Inbox (智件箱) — v2 UI Integration Contract
+
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, Phase 3.5 hardened / 核心已冻结，Phase 3.5 已加固** · Target: **v2 UI milestone / v2 界面里程碑**
+
+> **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
+>
+> **中文：** 本文档是已冻结核心与未来 v2 界面之间的约束契约。界面只能读取此处描述的核心能力，并且只能通过六个 `CoreEngineAPI` 命令以及指定的密钥、回滚、清理方法改变状态。不得修改核心签名、削弱校验或绕开门面。
+
+## 0. Import Boundary / 导入边界
+
+**EN:** All UI imports come exclusively from `src/index.ts`. Deep imports into `src/core/*`, `src/adapters/*`, or `src/i18n/locales/*` are forbidden, because they expose internals the core is free to refactor. Import values and types from the single public entry point.
+
+**中文：** 界面的所有导入必须且只能来自 `src/index.ts`。禁止深度导入 `src/core/*`、`src/adapters/*` 或 `src/i18n/locales/*`，因为这些路径暴露核心内部实现，核心有权在不通知界面的情况下重构它们。值导入与类型导入都必须走这一个公共入口。
+
+```ts
+import {
+  createCoreEngine,
+  createCoreQueries,
+  CleverInboxStore,
+  CoreEngineError,
+  PatchValidationError,
+  MAX_CONFIG_SNAPSHOTS,
+  t,
+} from "../src/index";
+
+import type {
+  CoreEngineAPI,
+  CoreReadQueries,
+  RulesConfig,
+  Rule,
+  ModelSlotConfig,
+  SlotName,
+  ConfigSnapshot,
+  MaskedSlotSummary,
+  PurgeFilter,
+  PurgeResult,
+  StoredEmail,
+  ExtractedItem,
+  StoredReport,
+  SyncProgressEvent,
+  GenerateReportParams,
+  ExportParams,
+  ExportResult,
+  ReportFilters,
+  ReportTimeScope,
+  I18nKey,
+  LocaleCode,
+  ValidatedPatchPlan,
+} from "../src/index";
+```
+
+The concrete bundler path may differ, but the module must resolve to the public facade file, not to a core module.
+
+实际打包路径可以不同，但模块必须解析到公共门面文件，而不是某个核心内部模块。
+
+## 1. Architectural Boundary / 架构边界
+
+### 1.1 Allowed mutation paths / 允许的状态变更路径
+
+**EN:** The UI may change persistent state only through:
+
+1. The six frozen `CoreEngineAPI` commands: `syncNew`, `rerunAI`, `setIgnored`, `generateReport`, `exportData`, `applyPatch`.
+2. The designated `CleverInboxStore` maintenance methods: `store.saveSecret`, `store.deleteSecret`, `store.rollbackToSnapshot`, and `store.purgeByFilter`.
+3. `adapter.openInClient(messageId)` solely to focus a message in Thunderbird. It is a platform navigation call, not a data mutation.
+
+**中文：** 界面只能通过以下路径改变持久化状态：
+
+1. 六个冻结的 `CoreEngineAPI` 命令：`syncNew`、`rerunAI`、`setIgnored`、`generateReport`、`exportData`、`applyPatch`。
+2. 指定的 `CleverInboxStore` 维护方法：`store.saveSecret`、`store.deleteSecret`、`store.rollbackToSnapshot`、`store.purgeByFilter`。
+3. `adapter.openInClient(messageId)`，仅用于在 Thunderbird 中定位邮件。它属于平台导航调用，不是数据变更。
+
+### 1.2 Forbidden paths / 禁止的路径
+
+**EN:**
+
+- **Never read raw API keys.** The UI must not call `store.getSecret(slot)` or `store.resolveSlotConfig(slot)`, must not read the `secrets` table directly, and must not log, render, export, or transmit key material. After writing a secret, read back only `store.listMaskedSlots()`, which reports `hasApiKey: boolean` and never returns the key.
+- **Never touch Dexie tables directly.** Do not call `store.emails`, `store.items`, `store.reports`, `store.config`, `store.config_history`, or `store.secrets` table methods such as `put`, `add`, `delete`, `bulkPut`, `modify`, or `toArray` from UI code. Use `CoreReadQueries` for reads and facade commands for writes.
+- **Never reimplement core logic.** Do not re-clean HTML, re-verify `exact_verify` fields, reconstruct link maps, parse patch JSON, or resolve model credentials in the UI.
+- **Never change signatures or weaken schemas.** The UI must not edit `src/types/*`, `tsconfig.json`, or add `@ts-ignore`/`any` casts to force unsupported calls.
+- **Never mutate core-returned objects in place.** Treat `RulesConfig`, `StoredEmail`, `ExtractedItem`, `StoredReport`, `ConfigSnapshot`, and `ValidatedPatchPlan` values as read-only snapshots.
+
+**中文：**
+
+- **绝不读取原始 API Key。** 界面不得调用 `store.getSecret(slot)` 或 `store.resolveSlotConfig(slot)`，不得直接读取 `secrets` 表，也不得记录、渲染、导出或传输密钥内容。写入密钥后，只能通过 `store.listMaskedSlots()` 回读，该方法仅返回 `hasApiKey: boolean`，永远不返回密钥。
+- **绝不直接操作 Dexie 表。** 界面代码不得调用 `store.emails`、`store.items`、`store.reports`、`store.config`、`store.config_history` 或 `store.secrets` 的表方法，例如 `put`、`add`、`delete`、`bulkPut`、`modify`、`toArray`。读取使用 `CoreReadQueries`，写入使用门面命令。
+- **绝不重新实现核心逻辑。** 界面不得重新清洗 HTML、重新校验 `exact_verify` 字段、重建链接映射、解析补丁 JSON，或自行解析模型凭证。
+- **绝不修改签名或削弱 Schema。** 界面不得改动 `src/types/*`、`tsconfig.json`，也不得通过 `@ts-ignore` 或 `any` 强转调用不受支持的接口。
+- **绝不原地修改核心返回对象。** `RulesConfig`、`StoredEmail`、`ExtractedItem`、`StoredReport`、`ConfigSnapshot` 与 `ValidatedPatchPlan` 都应视为只读快照。
+
+## 2. Frozen Six-Command `CoreEngineAPI` / 冻结的六命令接口
+
+**EN:** The engine is created once and shared with the UI. `createCoreEngine(deps)` returns a frozen object; `CoreEngineDeps` also accepts an optional `initialLocale?: LocaleCode` used only for first-run preset localization. The command signatures below are exact and must not be extended by the UI.
+
+**中文：** 引擎只创建一次并与界面共享。`createCoreEngine(deps)` 返回冻结对象；`CoreEngineDeps` 还接受可选的 `initialLocale?: LocaleCode`，仅用于首次运行时的预设本地化。以下命令签名是精确契约，界面不得扩展。
+
+```ts
+export interface CoreEngineAPI {
+  syncNew(opts?: {
+    onProgress?: (event: SyncProgressEvent) => void;
+    limitPerAccount?: number;
+  }): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
+
+  rerunAI(
+    emailIds: string[],
+    opts?: { onProgress?: (event: SyncProgressEvent) => void },
+  ): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
+
+  setIgnored(
+    target: { emailIds?: string[]; itemIds?: string[] },
+    ignored: boolean,
+  ): Promise<void>;
+
+  generateReport(params: GenerateReportParams): Promise<StoredReport>;
+
+  exportData(params: ExportParams): Promise<ExportResult>;
+
+  applyPatch(
+    patchJson: unknown,
+    selectedOpIndices?: number[],
+  ): Promise<{ appliedCount: number; snapshotId: number; newConfig: RulesConfig }>;
+}
+```
+
+### 2.1 Supporting parameter types / 关联参数类型
+
+```ts
+export type ReportTimeScope =
+  | { mode: "since_last_report" }
+  | { mode: "batch"; batchId: string }
+  | { mode: "date_range"; fromTs: number; toTs: number };
+
+export interface ReportFilters {
+  accountIds?: string[];
+  senderQueries?: string[];      // case-insensitive substring match on sender
+  ruleIds?: string[];
+  eventKeyword?: string;         // matches item title / summary / fields
+  excludeEmailIds?: string[];
+  excludeIgnored?: boolean;      // core default: true
+}
+
+export interface GenerateReportParams {
+  timeScope: ReportTimeScope;
+  filters?: ReportFilters;
+  customInstruction?: string;
+  maxInputChars?: number;        // core default: 80000
+}
+
+export type ExportKind =
+  | "cleaned_md"
+  | "ai_processed_md"
+  | "ai_processed_json"
+  | "report_md"
+  | "llm_knowledge_bundle";
+
+export interface ExportParams {
+  kind: ExportKind;
+  reportId?: string;
+  timeScope?: ReportTimeScope;
+  filters?: ReportFilters;
+}
+
+export interface ExportResult {
+  filename: string;
+  mimeType: "text/markdown" | "application/json";
+  content: string;
+  recordCount: number;
+}
+```
+
+**EN — Phase 3.5 persisted fields:** `StoredEmail` may include `otpCode`, `otpSentence`, and `visionTranscription` in addition to the previously documented fields. Vision transcription is stored separately and must not be appended to `cleanMarkdown`/`rawPlainText` by the UI. `StoredReport` adds optional `checkpointEligible`; treat missing as a legacy global checkpoint and `false` as "must not move `since_last_report`".
+
+**中文 —— Phase 3.5 持久化字段：** `StoredEmail` 在原有字段之外可能包含 `otpCode`、`otpSentence` 与 `visionTranscription`。Vision 转录独立存储，界面不得把它追加到 `cleanMarkdown`/`rawPlainText`。`StoredReport` 新增可选 `checkpointEligible`；缺失表示旧版全局检查点，`false` 表示“不得推进 `since_last_report`”。
+
+### 2.2 Behavioral contract / 行为契约
+
+**EN:**
+
+- **`syncNew`** fetches new mail from configured accounts, applies stable deduplication, cleans HTML, and runs the tiered AI pipeline. It returns a new `batchId` plus processed and failed counts. `onProgress` receives `SyncProgressEvent` values with `phase` in `fetching`, `cleaning`, `tier1`, `tier2`, `done`, or `error`. Per-email failures are isolated and reported through `failedCount`; one bad email must not abort the batch. `limitPerAccount` caps each account's fetch. A row with `errorCode` set is **not** automatically retried by a later `syncNew`; retry it explicitly with `rerunAI`. Tier 1 failures use `status: "failed"`; Tier 2 failures retain `status: "tier1_done"` plus `errorCode`/`errorMsg` so the Tier 1 checkpoint is not lost.
+- **`rerunAI`** re-runs AI extraction for existing `emailIds` using the cached email body. It never calls `adapter.getRaw`. It deduplicates the input ids, preserves manual `isIgnored`, and keeps the previous items until the new extraction succeeds; any failure (including an unparseable AI response) restores the previous items and status. A failed `tier1_done` row (`errorCode` set) resumes at Tier 2 instead of spending Tier 1 tokens again. It starts a new batch and returns the same result shape as `syncNew`.
+- **`setIgnored`** sets `isIgnored` on the targeted emails and/or items. Ignoring an email also updates all items belonging to it. The command is idempotent and resolves to `void`.
+- **`generateReport`** selects emails and items by time scope and filters, sends the compiled pack to the Tier 3 model, stores the result, and returns the persisted `StoredReport`. Filters default to excluding ignored content. `customInstruction` is injected into the report prompt. `maxInputChars` defaults to 80000; lowest-priority items are truncated and the count is recorded in `truncatedCount`. If no items match, it throws `CoreEngineError` with `errorKey === "engine.error.report_empty"`. Only an unfiltered `since_last_report` report (or a full-range `date_range` report) advances the global checkpoint; filtered and batch reports are stored with `checkpointEligible: false` and never move it.
+- **`exportData`** never reads secrets and always restores `LINK_n` URLs from `linkMap`. `report_md` uses `reportId` or the latest stored report; if none exists it throws `CoreEngineError` with `"engine.error.report_empty"`. Other kinds use `timeScope` and `filters`, defaulting to the full local range and excluding ignored content. The returned `content` is ready to save or copy; the UI owns file I/O.
+- **`applyPatch`** accepts strict Patch JSON as a string or parsed object, validates it against `ConfigPatchSchema`, computes a diff against the active config, applies all operations or only `selectedOpIndices`, snapshots the previous config into the 10-snapshot history, and persists atomically. It returns the applied operation count, the new snapshot id, and the resulting `RulesConfig`. Invalid input throws `PatchValidationError`. A patch with zero selected operations still snapshots and persists, returning `appliedCount: 0`.
+
+**中文：**
+
+- **`syncNew`** 从已配置账户获取新邮件，执行稳定去重、HTML 清洗，并运行分级 AI 流水线。返回新的 `batchId` 以及已处理、失败数量。`onProgress` 收到 `SyncProgressEvent`，其中 `phase` 为 `fetching`、`cleaning`、`tier1`、`tier2`、`done` 或 `error`。单封邮件失败相互隔离并通过 `failedCount` 汇报，不能中断整批任务。`limitPerAccount` 限制每个账户的拉取数量。带 `errorCode` 的行不会被后续 `syncNew` 自动重试；必须显式调用 `rerunAI`。Tier 1 失败使用 `status: "failed"`；Tier 2 失败保留 `status: "tier1_done"` 并写入 `errorCode`/`errorMsg`，不丢失 Tier 1 检查点。
+- **`rerunAI`** 使用本地已缓存的邮件正文对已有 `emailIds` 重新执行 AI 抽取，绝不再次调用 `adapter.getRaw`。它对输入 ID 去重，保留用户手动设置的 `isIgnored`，并在新抽取成功前保留旧条目；任何失败（包括 AI 响应无法解析）都会恢复旧条目与旧状态。失败的 `tier1_done` 行（带 `errorCode`）直接从 Tier 2 继续，避免重复消耗 Tier 1 Token。它会开启新批次，返回结构与 `syncNew` 相同。
+- **`setIgnored`** 为指定邮件和/或条目设置 `isIgnored`。忽略邮件时会同步更新其全部条目。该命令幂等，返回 `void`。
+- **`generateReport`** 按时间范围与过滤条件选取邮件和条目，将编译后的数据包发送给 Tier 3 模型，存储结果并返回持久化的 `StoredReport`。过滤默认排除已忽略内容。`customInstruction` 会注入报告提示词。`maxInputChars` 默认 80000，最低优先级条目会被截断，截断数量记录在 `truncatedCount`。若无匹配条目，抛出 `CoreEngineError`，其 `errorKey` 为 `"engine.error.report_empty"`。只有无过滤的 `since_last_report` 报告（或全范围 `date_range` 报告）推进全局检查点；带过滤条件与批次报告以 `checkpointEligible: false` 存储，绝不推进。
+- **`exportData`** 绝不读取密钥，始终通过 `linkMap` 还原 `LINK_n` URL。`report_md` 使用 `reportId` 或最近一份已存报告；若不存在则抛出 `CoreEngineError`（`"engine.error.report_empty"`）。其他模式使用 `timeScope` 与 `filters`，默认覆盖全部本地时间范围并排除已忽略内容。返回的 `content` 可直接保存或复制，文件 I/O 由界面负责。
+- **`applyPatch`** 接受字符串或已解析对象的严格 Patch JSON，用 `ConfigPatchSchema` 校验，对当前生效配置计算差异，应用全部操作或仅应用 `selectedOpIndices`，把旧配置快照写入 10 个快照上限的历史，再原子持久化。返回已应用操作数、新快照 ID 与结果 `RulesConfig`。非法输入抛出 `PatchValidationError`。即使选中操作数为零，也会生成快照并持久化，返回 `appliedCount: 0`。
+
+## 3. Read-Only Query Helpers (`CoreReadQueries`) / 只读查询辅助接口
+
+**EN:** `createCoreQueries(store)` returns a frozen read-only surface. The UI must use these helpers rather than reading tables. Results are fresh snapshots; do not mutate them.
+
+**中文：** `createCoreQueries(store)` 返回冻结的只读接口。界面必须使用这些辅助方法，而不是直接读表。返回值都是新鲜快照，不得原地修改。
+
+```ts
+createCoreQueries(store: CleverInboxStore, initialLocale?: LocaleCode): CoreReadQueries;
+
+export interface CoreReadQueries {
+  getConfig(): Promise<RulesConfig>;
+
+  listSnapshots(): Promise<ConfigSnapshot[]>;
+
+  listMaskedSlots(): Promise<MaskedSlotSummary[]>;
+
+  listEmails(opts?: {
+    timeScope?: ReportTimeScope;
+    filters?: ReportFilters;
+  }): Promise<StoredEmail[]>;
+
+  listItems(opts?: {
+    timeScope?: ReportTimeScope;
+    filters?: ReportFilters;
+  }): Promise<ExtractedItem[]>;
+
+  listReports(): Promise<StoredReport[]>;
+
+  previewPatch(
+    rawInput: unknown,
+    selectedOpIndices?: readonly number[],
+  ): Promise<ValidatedPatchPlan>;
+
+  buildAIPack(locale?: LocaleCode): Promise<string>;
+}
+```
+
+**EN — behavior:**
+
+- `getConfig` returns the active `RulesConfig`, creating and persisting the default configuration on first use. The optional `initialLocale` passed to `createCoreQueries` (or `createCoreEngine` via `CoreEngineDeps.initialLocale`) controls the preset language of that first-run config; it defaults to `en-US` and is ignored after config exists.
+- `listSnapshots` returns up to 10 config snapshots, newest first. `ConfigSnapshot.id` is the id accepted by `rollbackToSnapshot`.
+- `listMaskedSlots` returns one `MaskedSlotSummary` per saved slot. It never includes API keys.
+- `listEmails` / `listItems` use the same scoping as reports, defaulting to the full range with `excludeIgnored: true`. Emails are sorted by `receivedAt` descending; items by `importanceScore` descending, then `receivedAt` descending.
+- `listReports` returns stored reports sorted by `createdAt` descending.
+- `previewPatch` validates and diffs a patch **without persisting anything**. Use it to render the diff and let the user choose operation indices before calling `applyPatch`. It throws `PatchValidationError` on invalid JSON, schema failure, unknown rule ids, duplicate ids, or invalid indices.
+- `buildAIPack` returns the copy-paste external AI configuration prompt. It contains a schema example, the serialized `RulesConfig`, and a user-intent placeholder. It is guaranteed secret-free. The locale defaults to `config.global.ui_locale`.
+
+**中文 —— 行为：**
+
+- `getConfig` 返回当前生效的 `RulesConfig`；首次使用时自动创建并持久化默认配置。传给 `createCoreQueries` 的可选 `initialLocale`（或通过 `CoreEngineDeps.initialLocale` 传给 `createCoreEngine`）决定首次预设语言，默认 `en-US`；配置已存在时该参数不再生效。
+- `listSnapshots` 返回最多 10 个配置快照，最新在前。`ConfigSnapshot.id` 就是 `rollbackToSnapshot` 接受的 ID。
+- `listMaskedSlots` 为每个已保存槽位返回一条 `MaskedSlotSummary`，永远不包含 API Key。
+- `listEmails` / `listItems` 与报告使用相同的作用域逻辑，默认覆盖全部范围且 `excludeIgnored: true`。邮件按 `receivedAt` 降序；条目按 `importanceScore` 降序，再按 `receivedAt` 降序。
+- `listReports` 返回已存报告，按 `createdAt` 降序。
+- `previewPatch` 会校验并计算补丁差异，但**绝不持久化**。界面应先用它渲染差异，让用户选择操作下标，再调用 `applyPatch`。遇到非法 JSON、Schema 失败、未知规则 ID、重复 ID 或非法下标时抛出 `PatchValidationError`。
+- `buildAIPack` 返回可复制的外部 AI 配置提示包，包含 Schema 示例、序列化后的 `RulesConfig` 与用户意图占位区，并保证不含任何密钥。语言默认取 `config.global.ui_locale`。
+
+## 4. Settings, Secret Slots and Maintenance Helpers / 设置、密钥槽位与维护辅助方法
+
+### 4.1 Model slots / 模型槽位
+
+```ts
+export type SlotName =
+  | "tier1"
+  | "tier2"
+  | "tier3"
+  | "vision"
+  | "table_organize"
+  | "rule_plan"
+  | "config_optimize"
+  | "chat";
+
+export interface ModelSlotConfig {
+  slot: SlotName;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  usePrimarySlot?: boolean;
+}
+```
+
+| Slot | Role / 用途 | `usePrimarySlot` |
+| --- | --- | --- |
+| `tier1` | Primary slot and Tier 1 triage. Holds the canonical credentials. / 主槽位与 Tier 1 初筛，保存基准凭证。 | Always the primary; the flag is not needed. / 始终是主槽位，无需该标记。 |
+| `tier2` | Tier 2 field extraction. / Tier 2 字段抽取。 | Allowed. / 允许。 |
+| `tier3` | Tier 3 report generation. / Tier 3 报告生成。 | Allowed. / 允许。 |
+| `vision` | Image-only email understanding. / 纯图片邮件理解。 | Allowed. / 允许。 |
+| `table_organize` | Table structuring tasks. / 表格结构化任务。 | Allowed. / 允许。 |
+| `rule_plan` | Rule planning tasks. / 规则规划任务。 | Allowed. / 允许。 |
+| `config_optimize` | Configuration optimization tasks. / 配置优化任务。 | Allowed. / 允许。 |
+| `chat` | Interactive chat tasks. / 交互式聊天任务。 | Allowed. / 允许。 |
+
+### 4.2 Writing and deleting secrets / 写入与删除密钥
+
+```ts
+store.saveSecret(slotConfig: ModelSlotConfig): Promise<void>;
+store.deleteSecret(slot: SlotName): Promise<void>;
+```
+
+**EN:** `saveSecret` validates the payload with `ModelSlotConfigSchema` before writing to the `secrets` table. The UI may collect `baseUrl`, `apiKey`, `model`, and `usePrimarySlot`, then call `saveSecret`; it must never echo the key back into rendered state. `deleteSecret` removes the slot row. To display configuration, call `listMaskedSlots` and match by `slot`.
+
+**中文：** `saveSecret` 写入 `secrets` 表前会先用 `ModelSlotConfigSchema` 校验。界面可以收集 `baseUrl`、`apiKey`、`model` 与 `usePrimarySlot`，再调用 `saveSecret`，但绝不得把密钥回显到渲染状态。`deleteSecret` 删除对应槽位记录。展示配置时应调用 `listMaskedSlots` 并按 `slot` 匹配。
+
+**EN — `usePrimarySlot` resolution:** For `tier1`, the stored config is used directly. For every other slot, when `usePrimarySlot === true`, `baseUrl` and `apiKey` are inherited from `tier1`; the slot's own `model` is used when non-empty, otherwise `tier1.model` is the fallback. If `tier1` is missing, resolution yields no config. When `usePrimarySlot` is false or absent, the slot's own values are used. The UI only stores intent; resolution stays in the core.
+
+**中文 —— `usePrimarySlot` 解析规则：** `tier1` 直接使用自身配置。其他槽位在 `usePrimarySlot === true` 时继承 `tier1` 的 `baseUrl` 与 `apiKey`；槽位自身的 `model` 非空时使用自身模型，否则回退到 `tier1.model`。若 `tier1` 不存在，则解析结果为空。`usePrimarySlot` 为 false 或未设置时，使用槽位自身值。界面只保存意图，解析逻辑始终留在核心。
+
+### 4.3 Rollback and purge / 回滚与清理
+
+```ts
+store.rollbackToSnapshot(snapshotId: number): Promise<RulesConfig>;
+
+export interface PurgeFilter {
+  beforeTs?: number;
+  ruleIds?: ReadonlyArray<string | null>;
+  priorities?: readonly RulePriority[];   // "high" | "medium" | "low"
+  onlyIgnored?: boolean;
+}
+
+export interface PurgeResult {
+  deletedEmails: number;
+  deletedItems: number;
+}
+
+store.purgeByFilter(filter: PurgeFilter): Promise<PurgeResult>;
+```
+
+**EN:** `rollbackToSnapshot` restores the selected snapshot as the active configuration and returns it. The restore does not delete newer snapshots and does not create another snapshot. An unknown id throws. `MAX_CONFIG_SNAPSHOTS` is `10`; the store deletes the oldest history rows when the limit is exceeded.
+
+`purgeByFilter` deletes in one transaction and returns actual counts. An empty filter (no `beforeTs`, no non-empty `ruleIds`, no non-empty `priorities`, and `onlyIgnored` not true) is a safe no-op returning `{ deletedEmails: 0, deletedItems: 0 }`. With rule or priority filters, only matching items are deleted, and a parent email is deleted only when it has no remaining items and also satisfies the time/ignore constraints. `ruleIds` may contain `null` to target unmatched items.
+
+**中文：** `rollbackToSnapshot` 将选定快照恢复为当前生效配置并返回该配置。恢复操作不会删除更新的快照，也不会额外创建快照。未知 ID 会抛错。`MAX_CONFIG_SNAPSHOTS` 为 `10`，超出上限时存储层会自动删除最旧的历史记录。
+
+`purgeByFilter` 在单个事务中删除并返回真实数量。空过滤条件（没有 `beforeTs`、没有非空 `ruleIds`、没有非空 `priorities`，且 `onlyIgnored` 不为 true）是安全的空操作，返回 `{ deletedEmails: 0, deletedItems: 0 }`。带规则或优先级过滤时，只删除匹配条目；父邮件只有在不再剩余条目且同时满足时间/忽略条件时才会被删除。`ruleIds` 可以包含 `null`，用于定位未匹配规则的条目。
+
+### 4.4 Opening a message and rule colors / 打开邮件与规则颜色
+
+```ts
+export interface EmailCursor {
+  accountId: string;
+  folderId?: string;
+  folderName?: string;
+  lastTimestamp: number; // epoch ms
+}
+
+export interface MailAdapter {
+  listNew(cursors: EmailCursor[], limitPerAccount?: number): Promise<EmailMeta[]>;
+  getRaw(messageId: string): Promise<RawEmail>;
+  openInClient(messageId: string): Promise<void>;
+}
+
+adapter.openInClient(messageId: string): Promise<void>;
+```
+
+**EN:** The UI calls `openInClient` with `email.platformMessageId`, the numeric Thunderbird id cached by `listNew`, to ask Thunderbird to display the message. If the id is neither cached nor numeric, the adapter throws; the UI should surface that as a recoverable navigation error instead of passing a deterministic `email.id`. It performs no data mutation and does not fetch or re-run AI. `getRaw` remains core-owned; UI code must not call it.
+
+Cursors are **per account and folder**. `folderId` is the stable platform folder id; `folderName` is retained for legacy rows. The core uses `receivedAt >= lastTimestamp` and relies on `computeEmailId` deduplication, so an exact cursor timestamp is re-listed and skipped as already stored rather than missed. UI code must not build or reorder cursors; pass `store.listAccountCursors()` through the core path.
+
+**中文：** 界面应传入 `email.platformMessageId`（由 `listNew` 缓存的 Thunderbird 数字 ID）调用 `openInClient`，请求 Thunderbird 显示该邮件。若该 ID 既未缓存也不是数字，适配器会抛错；界面应把它作为可恢复的导航错误提示，而不是传入确定性的 `email.id`。它不改变数据，也不会重新获取邮件或重跑 AI。`getRaw` 属于核心内部能力，界面不得调用。
+
+游标按**账户 + 文件夹**隔离。`folderId` 是稳定的平台文件夹 ID；`folderName` 用于兼容旧数据。核心使用 `receivedAt >= lastTimestamp`，并依赖 `computeEmailId` 去重，因此恰好等于游标时间戳的邮件会被重新列出，但作为已存邮件跳过，不会漏信。界面不得自行构造或重排游标；应通过核心路径使用 `store.listAccountCursors()`。
+
+```ts
+export interface Rule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  override_spam: boolean;
+  priority: "high" | "medium" | "low";
+  match_hint: string;
+  display_mode: "alert_card" | "table_row" | "compact_list";
+  custom_fields: CustomField[];
+  color?: string;               // optional, non-empty UI color hint
+}
+```
+
+**EN:** `Rule.color` is optional and validated only as a non-empty string. The core treats it as an opaque UI hint and never interprets it as HTML; values such as `#F59E0B` or a design-token name like `emerald` are both valid. The UI decides how to render or sanitize it. Rule priority, `display_mode`, `match_hint`, and `custom_fields` drive core behavior; `color` is presentation metadata only.
+
+**中文：** `Rule.color` 是可选项，核心只校验其为非空字符串，并把它当作不透明的界面提示，绝不按 HTML 解释；`#F59E0B` 这类色值或 `emerald` 这类设计令牌名称都合法。如何渲染或清洗由界面决定。规则优先级、`display_mode`、`match_hint` 与 `custom_fields` 会驱动核心行为，`color` 仅用于展示。
+
+## 5. Complete `I18nKey` Reference / 完整 `I18nKey` 参考表
+
+**EN:** `I18nDictionary` contains exactly 30 keys, and `I18nKey` is the compile-time union of those keys. The core emits keys, never display copy. The UI must resolve every key with `t(ui_locale, key, params)` and must not hardcode English or Chinese strings for core-owned notices. Missing keys in a registered locale fall back to `en-US` per key.
+
+**中文：** `I18nDictionary` 恰好包含 30 个键，`I18nKey` 是这些键的编译期联合类型。核心只发出键，不发出展示文案。界面必须用 `t(ui_locale, key, params)` 解析每个键，不得为核心层负责的提示写死中英文。注册语言中缺失的键会逐键回退到 `en-US`。
+
+### 5.1 `app.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `app.name` | — | Clever Inbox | Clever Inbox 智件箱 |
+| `app.description` | — | Local-first AI email intelligence engine | 纯本地、零云端的 AI 智能邮件引擎 |
+
+### 5.2 `email.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `email.image_only_notice` | — | This email appears to contain only an image, so no text could be extracted. | 该邮件似乎仅包含图片，无法提取文字内容。 |
+| `email.parse_fallback` | — | The AI response could not be parsed, so a safe fallback summary is shown. | AI 返回结果无法解析，已展示安全的兜底摘要。 |
+| `email.otp_fasttrack_reason` | — | One-time password email detected; the verification code was extracted directly. | 检测到一次性验证码邮件，已直接提取验证码。 |
+| `email.blocked_sender_notice` | — | This email was skipped because the sender is blocked. | 发件人已被屏蔽，该邮件已被跳过。 |
+
+### 5.3 `verify.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `verify.verified` | — | Verified | 已核验 |
+| `verify.mismatch` | — | Mismatch | 不匹配 |
+| `verify.skipped` | — | Skipped | 已跳过 |
+
+### 5.4 `patch.diff.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `patch.diff.added` | `{name}`, `{id}` | Added rule: {name} ({id}) | 新增规则：{name} ({id}) |
+| `patch.diff.modified` | `{id}` | Modified rule: {id} | 修改规则：{id} |
+| `patch.diff.deleted` | `{id}` | Deleted rule: {id} | 删除规则：{id} |
+| `patch.diff.toggled` | `{id}`, `{enabled}` | Toggled rule {id} -> {enabled} | 切换规则状态：{id} -> {enabled} |
+| `patch.diff.global_changed` | `{fields}` | Updated global settings: {fields} | 更新全局设置：{fields} |
+
+### 5.5 `patch.error.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `patch.error.invalid_json` | — | The patch is not valid JSON. | 补丁不是合法的 JSON。 |
+| `patch.error.schema_invalid` | `{detail}` | Patch schema validation failed: {detail} | 补丁格式校验失败：{detail} |
+| `patch.error.rule_not_found` | `{id}` | Target rule not found: {id} | 未找到目标规则：{id} |
+| `patch.error.duplicate_rule_id` | `{id}` | Duplicate rule ID: {id} | 规则 ID 重复：{id} |
+
+### 5.6 `aipack.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `aipack.title` | — | Clever Inbox Configuration Update Request | Clever Inbox 配置更新请求 |
+| `aipack.system_role` | — | You are a configuration assistant that outputs only strict Patch JSON. | 你是一个只输出严格 Patch JSON 的配置助手。 |
+| `aipack.schema_rules` | — | Follow the Patch schema exactly. Use only the operations add_rule, update_rule, delete_rule, toggle_rule, and update_global. | 请严格遵循 Patch 模式，仅使用 add_rule、update_rule、delete_rule、toggle_rule 和 update_global 这几种操作。 |
+| `aipack.current_config_heading` | — | Current configuration | 当前配置 |
+| `aipack.user_intent_heading` | — | User intent | 用户意图 |
+| `aipack.user_intent_placeholder` | — | Describe the rule or configuration change you want here. | 在此描述你想要的规则或配置变更。 |
+
+### 5.7 `export.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `export.guide_title` | — | Clever Inbox Export | Clever Inbox 导出 |
+| `export.guide_intro` | — | This export contains extracted email items for use in external tools. | 此导出包含已提取的邮件条目，可供外部工具使用。 |
+| `export.stats_line` | `{count}`, `{generatedAt}` | Total items: {count} \| Generated at: {generatedAt} | 条目总数：{count} \| 生成时间：{generatedAt} |
+| `export.unmatched_rule_group` | — | Unmatched rule | 未匹配规则 |
+
+### 5.8 `engine.*`
+
+| `I18nKey` | Params | `en-US` | `zh-CN` |
+| --- | --- | --- | --- |
+| `engine.error.missing_slot` | `{slot}` | Missing model slot configuration: {slot} | 缺少模型槽位配置：{slot} |
+| `engine.error.report_empty` | — | No items were found for the requested report. | 未找到符合该报告条件的条目。 |
+
+### 5.9 Error handling pattern / 错误处理范式
+
+**EN:** `CoreEngineError` and `PatchValidationError` both expose `readonly errorKey: I18nKey` and `errorParams?: I18nParams`. Their `message` is an English fallback for logs only. The UI must render `t(ui_locale, error.errorKey, error.errorParams)` and must branch on `errorKey`, never on localized message text. Rethrow errors the UI does not recognize so they are not silently swallowed.
+
+**中文：** `CoreEngineError` 与 `PatchValidationError` 都暴露 `readonly errorKey: I18nKey` 和 `errorParams?: I18nParams`。它们的 `message` 只是供日志使用的英文兜底。界面必须渲染 `t(ui_locale, error.errorKey, error.errorParams)`，并且只能依据 `errorKey` 分支，绝不能依赖本地化后的文案文本。界面无法识别的错误应继续抛出，不能静默吞掉。
+
+```ts
+import {
+  CoreEngineError,
+  PatchValidationError,
+  t,
+} from "../src/index";
+import type { LocaleCode } from "../src/index";
+
+function localizedError(error: unknown, uiLocale: LocaleCode): string | null {
+  if (error instanceof CoreEngineError || error instanceof PatchValidationError) {
+    return t(uiLocale, error.errorKey, error.errorParams);
+  }
+  return null;
+}
+
+async function savePatch(rawPatch: string, selectedOpIndices?: number[]) {
+  try {
+    return await engine.applyPatch(rawPatch, selectedOpIndices);
+  } catch (error) {
+    const message = localizedError(error, activeConfig.global.ui_locale);
+    if (message !== null) {
+      // Render the localized error in the patch dialog.
+      showPatchError(message);
+      return null;
+    }
+    throw error;
+  }
+}
+```
+
+**EN — key emission surfaces:** Resolve `ExtractedItem.noticeKey` with `t(ui_locale, item.noticeKey)`; resolve `SyncProgressEvent.noticeKey` the same way; resolve `PatchDiffEntry.labelKey` with `t(ui_locale, diff.labelKey, diff.labelParams)`. These values are already `I18nKey`s, so no string parsing is needed. The `errorKey` values the engine currently raises are `engine.error.missing_slot`, `engine.error.report_empty`, and the four `patch.error.*` keys.
+
+**EN — retryable email failures:** An email with `errorCode`/`errorMsg` is a failed processing attempt even when `status` remains `tier1_done` (Tier 2 failure preserves the checkpoint). The UI should expose an explicit retry that calls `rerunAI([email.id])`; do not infer "failed" from `status === "failed"` alone.
+
+**中文 —— 键的发出位置：** 用 `t(ui_locale, item.noticeKey)` 解析 `ExtractedItem.noticeKey`；`SyncProgressEvent.noticeKey` 同理；用 `t(ui_locale, diff.labelKey, diff.labelParams)` 解析 `PatchDiffEntry.labelKey`。这些值本身就是 `I18nKey`，无需解析字符串。当前引擎会抛出的 `errorKey` 包括 `engine.error.missing_slot`、`engine.error.report_empty` 以及四个 `patch.error.*`。
+
+**中文 —— 可重试的邮件失败：** 只要存在 `errorCode`/`errorMsg`，即使 `status` 仍为 `tier1_done`（Tier 2 失败会保留检查点），该邮件就是一次失败的处理。界面应提供显式重试入口调用 `rerunAI([email.id])`；不要仅凭 `status === "failed"` 判断失败。
+
+### 5.10 Locale registration and fallback / 语言注册与回退
+
+```ts
+export type BuiltinLocale = "en-US" | "zh-CN";
+export type LocaleCode = BuiltinLocale | (string & {});
+
+registerLocale(code: string, dict: Partial<I18nDictionary>): void;
+resolveLocale(code: string): string;
+getRegisteredLocales(): string[];
+t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
+```
+
+**EN:** `FALLBACK_LOCALE` is `"en-US"`. `registerLocale` merges a partial dictionary into any existing registration for the same exact code, so plugins or future locales can add or override keys without replacing the whole dictionary. `resolveLocale` normalizes tags, matches case-insensitively, and falls back to the same language before `en-US`. The UI should read `global.ui_locale`, pass it through `t`, and offer only locales returned by `getRegisteredLocales()` plus the two built-ins.
+
+**中文：** `FALLBACK_LOCALE` 为 `"en-US"`。`registerLocale` 会把部分字典合并到相同代码的既有注册中，因此插件或未来语言可以增补或覆盖键，而无需替换整份字典。`resolveLocale` 会规范化标签、忽略大小写，并先回退到同语言、最后回退到 `en-US`。界面应读取 `global.ui_locale` 并交给 `t`，语言选择列表应只提供 `getRegisteredLocales()` 返回的语言以及两个内置语言。
+
+## 6. Integration Compliance Checklist / 集成合规检查清单
+
+**EN:**
+
+- [ ] Every import resolves through `src/index.ts`.
+- [ ] State changes use only the six commands plus `saveSecret`, `deleteSecret`, `rollbackToSnapshot`, and `purgeByFilter`.
+- [ ] No UI code reads `secrets`, calls `getSecret`/`resolveSlotConfig`, or displays raw key material.
+- [ ] Reads use `CoreReadQueries`; Dexie tables are never touched directly.
+- [ ] `previewPatch` is used before `applyPatch` so users can select operation indices.
+- [ ] All core notices, diffs, and errors are rendered with `t(ui_locale, key, params)`.
+- [ ] `ui_locale` and `output_language` are edited independently.
+- [ ] Exports are treated as returned `content`; the UI handles file I/O.
+- [ ] `Rule.color` is treated as an opaque, sanitized display hint.
+- [ ] Retry UI targets rows with `errorCode` via `rerunAI`, including `status: "tier1_done"` rows.
+- [ ] `checkpointEligible: false` reports are never treated as the `since_last_report` cursor.
+- [ ] Core signatures, schemas, and `tsconfig.json` remain unchanged.
+
+**中文：**
+
+- [ ] 所有导入都通过 `src/index.ts` 解析。
+- [ ] 状态变更只使用六个命令以及 `saveSecret`、`deleteSecret`、`rollbackToSnapshot`、`purgeByFilter`。
+- [ ] 界面代码不读取 `secrets`，不调用 `getSecret`/`resolveSlotConfig`，也不展示原始密钥内容。
+- [ ] 读取使用 `CoreReadQueries`，绝不直接操作 Dexie 表。
+- [ ] 调用 `applyPatch` 前先使用 `previewPatch`，让用户选择操作下标。
+- [ ] 所有核心提示、差异与错误都用 `t(ui_locale, key, params)` 渲染。
+- [ ] `ui_locale` 与 `output_language` 独立编辑。
+- [ ] 导出结果按返回的 `content` 处理，文件 I/O 由界面负责。
+- [ ] `Rule.color` 作为不透明、经过清洗的展示提示处理。
+- [ ] 重试入口对带 `errorCode` 的行调用 `rerunAI`，包括 `status: "tier1_done"` 的行。
+- [ ] `checkpointEligible: false` 的报告绝不作为 `since_last_report` 游标。
+- [ ] 核心签名、Schema 与 `tsconfig.json` 保持不变。
