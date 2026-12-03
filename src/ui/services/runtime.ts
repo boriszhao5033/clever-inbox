@@ -4,10 +4,11 @@ import {
   callTextLLM, createCoreEngine, createCoreQueries, resolveLocale, t, uiT,
 } from "../../index";
 import type {
-  CoreEngineAPI, EmailCursor, EmailMeta, GlobalConfig, LLMClientOptions, LocaleCode,
-  MailAdapter, ModelSlotConfig, RawEmail, RulesConfig, SyncProgressEvent, UiKey,
+  CoreEngineAPI, EmailCursor, EmailMeta, GenerateReportParams, GlobalConfig, LLMClientOptions, LocaleCode,
+  MailAdapter, ModelSlotConfig, RawEmail, RulesConfig, StoredReport, SyncProgressEvent, UiKey,
 } from "../../index";
 import { getTokenSnapshot, tokenActions } from "../state/tokenStore";
+import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
 
 export const DETECTED_BROWSER_LOCALE = resolveLocale(
   typeof navigator !== "undefined" && navigator.language ? navigator.language : "en-US",
@@ -71,7 +72,7 @@ async function recordResponseUsage(response: Response, requestBody: BodyInit | n
   if (tokens > 0) tokenActions.recordTokens(tokens);
 }
 async function monitoredFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const response = await globalThis.fetch(input, init);
+  const response = isDemoEndpoint(input) ? await handleDemoFetch(input, init) : await globalThis.fetch(input, init);
   if (response.ok) void recordResponseUsage(response.clone(), init?.body).catch(() => undefined);
   return response;
 }
@@ -211,3 +212,27 @@ export function formatCoreError(error: unknown, locale: LocaleCode): string {
 export function useJobState(): JobState {
   return useSyncExternalStore(subscribeJob, jobSnapshot, jobSnapshot);
 }
+
+export async function runReportJob(params: GenerateReportParams): Promise<StoredReport | null> {
+  if (jobState.running) return null;
+  const controller = beginJob();
+  try {
+    const report = await engine.generateReport(params);
+    if (activeController !== controller) return null;
+    setJobState({ running: false, phaseKey: "status.syncDone", cancelled: false, errorMessage: null });
+    return report;
+  } catch (error) {
+    if (activeController !== controller) return null;
+    if (controller.signal.aborted) { setJobState({ running: false, cancelled: true, errorMessage: null }); return null; }
+    setJobState({ running: false, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE) });
+    return null;
+  } finally {
+    if (activeController === controller) { activeController = null; clearJobTimeout(); }
+  }
+}
+
+export async function openEmailInClient(platformMessageId: string | undefined): Promise<boolean> {
+  try { await adapter.openInClient(platformMessageId ?? ""); return true; } catch { return false; }
+}
+
+export { loadOfflineDemoWorkspace } from "./demoWorkspace";

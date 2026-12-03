@@ -1,9 +1,9 @@
-import { useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
+﻿import { useLiveQuery } from "dexie-react-hooks";
 import { CircleStop, Loader, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
 import { uiT, type LocaleCode, type StoredEmail } from "../../index";
 import { isMailClientEnv, queries, runRerunJob, stopActiveJob, useJobState } from "../services/runtime";
 import { useTokenTelemetry } from "../state/tokenStore";
+import { uiActions, useUiState } from "../state/uiStore";
 
 export interface StatusBarProps {
   locale: LocaleCode;
@@ -29,7 +29,8 @@ const iconClass = "rounded-sm border border-neutral-200 p-1 text-neutral-600 hov
 export function StatusBar({ locale }: StatusBarProps) {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const uiState = useUiState();
+  const drawerOpen = uiState.failedDrawerOpen;
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
   const failed = (emails ?? []).filter((email) => email.errorCode !== undefined);
   const running = jobState.running;
@@ -39,6 +40,12 @@ export function StatusBar({ locale }: StatusBarProps) {
     used: telemetry.todayUsed.toLocaleString(),
     limit: telemetry.dailySoftCap.toLocaleString(),
   });
+
+  function selectFailed(email: StoredEmail): void {
+    uiActions.setActivePage("home");
+    uiActions.setViewportContext({ selected_email_id: email.id });
+    uiActions.setFailedDrawerOpen(false);
+  }
 
   return (
     <footer className="relative flex h-8 shrink-0 items-center justify-between gap-3 border-t border-neutral-200 bg-white px-2 text-[11px] text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300">
@@ -63,7 +70,7 @@ export function StatusBar({ locale }: StatusBarProps) {
                   {uiT(locale, "status.retryAll")}
                 </button>
               )}
-              <button type="button" onClick={() => setDrawerOpen(false)} aria-label={uiT(locale, "common.close")} title={uiT(locale, "common.close")} className={iconClass}>
+              <button type="button" onClick={() => uiActions.setFailedDrawerOpen(false)} aria-label={uiT(locale, "common.close")} title={uiT(locale, "common.close")} className={iconClass}>
                 <X size={12} />
               </button>
             </div>
@@ -75,7 +82,9 @@ export function StatusBar({ locale }: StatusBarProps) {
               {failed.map((email) => (
                 <li key={email.id} className="flex items-start justify-between gap-3 px-3 py-2">
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">{email.subject}</p>
+                    <button type="button" onClick={() => selectFailed(email)} className="block w-full truncate text-left text-xs font-medium text-neutral-900 hover:underline dark:text-neutral-100">
+                      {email.subject}
+                    </button>
                     <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">{email.sender}</p>
                     <p className="mt-0.5 text-[11px] text-red-600 dark:text-red-400">{errorReason(locale, email)}</p>
                   </div>
@@ -115,7 +124,7 @@ export function StatusBar({ locale }: StatusBarProps) {
         {failed.length > 0 ? (
           <button
             type="button"
-            onClick={() => setDrawerOpen((open) => !open)}
+            onClick={() => uiActions.setFailedDrawerOpen(!drawerOpen)}
             className="flex items-center gap-1 rounded-sm border border-amber-500 px-1.5 py-0.5 text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950"
           >
             <TriangleExclamationPoint size={12} />

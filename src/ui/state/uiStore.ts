@@ -7,6 +7,7 @@ export interface ViewportContext {
   active_account: string | null;
   selected_email_id: string | null;
   active_project_id: string | null;
+  active_filters: Record<string, string | boolean | null>;
 }
 export interface UiState {
   theme: UiTheme;
@@ -82,6 +83,7 @@ let state: UiState = {
     active_account: null,
     selected_email_id: null,
     active_project_id: null,
+    active_filters: {},
   },
 };
 applyTheme(state.theme);
@@ -156,9 +158,13 @@ function setIgnoredDisplayMode(ignoredDisplayMode: IgnoredDisplayMode): void {
   commit({ ...state, ignoredDisplayMode });
 }
 function setViewportContext(changes: ViewportPatch): void {
+  const active_filters =
+    changes.active_filters === undefined
+      ? state.viewportContext.active_filters
+      : { ...state.viewportContext.active_filters, ...changes.active_filters };
   commit({
     ...state,
-    viewportContext: { ...state.viewportContext, ...changes, current_page: state.activePage },
+    viewportContext: { ...state.viewportContext, ...changes, active_filters, current_page: state.activePage },
   });
 }
 export const uiActions = Object.freeze({
