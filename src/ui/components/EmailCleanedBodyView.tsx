@@ -9,7 +9,7 @@ export interface EmailCleanedBodyViewProps {
   locale: LocaleCode;
 }
 
-const LABEL_CLASS = "text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300";
+const LABEL_CLASS = "text-[11px] font-semibold uppercase tracking-wide text-[var(--ci-text-secondary)]";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -47,20 +47,20 @@ export function EmailCleanedBodyView({ email, ext, locale }: EmailCleanedBodyVie
   return (
     <div className="space-y-2">
       {ext?.ingestionStatus === "encrypted" ? (
-        <p role="status" className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <p role="status" className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">
           {uiT(locale, "detail.encryptedNotice")}
         </p>
       ) : null}
       {ext?.ingestionStatus === "partial_error" ? (
-        <p role="status" className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <p role="status" className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">
           {uiT(locale, "detail.partialNotice")}
         </p>
       ) : null}
       {event !== null ? (
         <div className="border border-neutral-200 p-2 dark:border-neutral-800">
           <p className={LABEL_CLASS}>{uiT(locale, "detail.calendarTitle")}</p>
-          <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200">{event.summary}</p>
-          <dl className="mt-1 space-y-0.5 text-[11px] text-neutral-600 dark:text-neutral-400">
+          <p className="text-xs font-medium text-[var(--ci-text-primary)]">{event.summary}</p>
+          <dl className="mt-1 space-y-0.5 text-[11px] text-[var(--ci-text-secondary)]">
             {timeRange.length > 0 ? (
               <div className="flex gap-1">
                 <dt className="shrink-0 font-medium">{uiT(locale, "detail.calendarTime")}</dt>

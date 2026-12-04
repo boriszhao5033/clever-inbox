@@ -19,7 +19,7 @@ const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const BADGE_CLASS =
   "inline-flex items-center gap-1 rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-700 dark:border-neutral-800 dark:text-neutral-300";
 const TOGGLE_CLASS =
-  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
 
 function safeColor(value: string | undefined): string {
   const color = value?.trim() ?? "";
@@ -56,7 +56,7 @@ export function TagBadgeGroup({ rules, ruleIds, extraTags, maxVisible, locale }:
     <span className="inline-flex flex-wrap items-center gap-1">
       {visible.map((tag) => (
         <span key={tag.key} className={BADGE_CLASS}>
-          <span className="h-2 w-2 shrink-0 border border-neutral-300 dark:border-neutral-700" style={{ backgroundColor: tag.color }} />
+          <span className="h-2 w-2 shrink-0 border border-[var(--ci-border-default)]" style={{ backgroundColor: tag.color }} />
           {tag.label}
         </span>
       ))}

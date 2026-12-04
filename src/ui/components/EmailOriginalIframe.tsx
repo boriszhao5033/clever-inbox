@@ -15,9 +15,9 @@ const CSP_BLOCKED = "default-src 'none'; style-src 'unsafe-inline'; img-src data
 const CSP_REMOTE = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data: https: http:;";
 const BLOCKED_TAGS: readonly string[] = ["script", "object", "embed", "iframe", "base", "link"];
 const BUTTON =
-  "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const ACTIVE =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-0.5 text-[11px] text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
+  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-0.5 text-[11px] text-white ci-active";
 
 function hasRemoteImages(html: string): boolean {
   const markup = /<img\b[^>]*\b(?:src|srcset)\s*=\s*["']?\s*https?:\/\//i;
@@ -190,10 +190,10 @@ export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
           title={uiT(locale, "detail.originalFrameTitle")}
           onLoad={handleLoad}
           style={{ minHeight: `${height}px` }}
-          className="flex-1 w-full bg-white border border-neutral-200 dark:border-neutral-800"
+          className="ci-sandbox-frame flex-1 w-full bg-white"
         />
       ) : (
-        <pre className="whitespace-pre-wrap break-words text-xs leading-5 text-neutral-700 dark:text-neutral-300">{bodyPlain}</pre>
+        <pre className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--ci-text-secondary)]">{bodyPlain}</pre>
       )}
     </div>
   );

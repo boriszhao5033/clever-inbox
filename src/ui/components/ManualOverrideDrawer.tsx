@@ -55,12 +55,12 @@ export interface ManualOverrideDrawerProps {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
-const LABEL_CLASS = "text-[11px] text-neutral-500 dark:text-neutral-400";
+  "w-full rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const PRIMARY_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
+  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
 const LOCK_BADGE =
   "rounded-sm border border-amber-500 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300";
 
@@ -124,8 +124,8 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
   const badge = locked ? <span className={LOCK_BADGE}>{uiT(locale, "inbox.lockedBadge")}</span> : null;
   if (!expanded) {
     return (
-      <section className="border border-neutral-200 dark:border-neutral-800">
-        <button type="button" onClick={() => setExpanded(true)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs text-neutral-700 dark:text-neutral-300">
+      <section className="border border-[var(--ci-border-default)]">
+        <button type="button" onClick={() => setExpanded(true)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs text-[var(--ci-text-secondary)]">
           <span className="flex items-center gap-1"><ChevronRight size={12} />{uiT(locale, "override.title")}</span>
           {badge}
         </button>
@@ -134,8 +134,8 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
   }
 
   return (
-    <section className="border border-neutral-200 dark:border-neutral-800">
-      <button type="button" onClick={() => setExpanded(false)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs font-medium text-neutral-900 dark:text-neutral-100">
+    <section className="border border-[var(--ci-border-default)]">
+      <button type="button" onClick={() => setExpanded(false)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs font-medium text-[var(--ci-text-primary)]">
         <span className="flex items-center gap-1"><ChevronDown size={12} />{uiT(locale, "override.title")}</span>
         {badge}
       </button>
@@ -161,7 +161,7 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
           <span className={LABEL_CLASS}>{uiT(locale, "override.extraTags")}</span>
           <input value={extraTags} onChange={(event) => setExtraTags(event.target.value)} placeholder={uiT(locale, "override.extraTagsPlaceholder")} className={INPUT_CLASS} />
         </label>
-        <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
+        <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
           <input type="checkbox" checked={ignored} onChange={(event) => void toggleIgnore(event.target.checked)} />
           {uiT(locale, "detail.ignoreMail")}
         </label>

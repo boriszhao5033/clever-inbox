@@ -9,9 +9,9 @@ type ScopeFilter = "all" | "global" | "chat_only" | "project" | "rule";
 interface Draft { title: string; content: string; scope: MemoryScope; pinned: boolean; }
 interface ScopeOption { value: MemoryScope; label: string; }
 const EMPTY_DRAFT: Draft = { title: "", content: "", scope: "global", pinned: false };
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-xs text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-xs text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const FIELD = "w-full border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100";
+const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-xs text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-xs text-white hover:bg-neutral-800 ci-active";
+const FIELD = "w-full border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-100 dark:focus:border-neutral-100";
 
 function categoryOf(scope: MemoryScope): ScopeFilter {
   if (scope === "global" || scope === "chat_only") return scope;
@@ -90,38 +90,38 @@ export function MemoryNotepadModal({ open, locale, onClose }: MemoryNotepadModal
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/40 p-4">
       <div role="dialog" aria-modal="true" aria-label={uiT(locale, "memory.modalTitle")}
-        className="flex h-[80vh] w-full max-w-4xl flex-col border border-neutral-300 bg-white text-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100">
+        className="flex h-[80vh] w-full max-w-4xl flex-col border border-neutral-300 bg-white text-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
           <div>
             <h2 className="text-sm font-semibold">{uiT(locale, "memory.modalTitle")}</h2>
-            <p className="mt-1 max-w-2xl text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">{uiT(locale, "memory.modalSubtitle")}</p>
+            <p className="mt-1 max-w-2xl text-[11px] leading-4 text-[var(--ci-text-muted)]">{uiT(locale, "memory.modalSubtitle")}</p>
           </div>
           <button type="button" onClick={onClose} className={BUTTON}>{uiT(locale, "common.close")}</button>
         </header>
         <div className="flex shrink-0 flex-wrap gap-1 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800">
           {filters.map((entry) => (
             <button key={entry} type="button" onClick={() => setFilter(entry)} aria-pressed={filter === entry}
-              className={`${BUTTON} ${filter === entry ? "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900" : ""}`}>
+              className={`${BUTTON} ${filter === entry ? "ci-active" : ""}`}>
               {filterLabel(locale, entry)}
             </button>
           ))}
         </div>
         <div className="flex min-h-0 flex-1">
-          <div className="flex w-60 shrink-0 flex-col border-r border-neutral-200 dark:border-neutral-800">
+          <div className="flex w-60 shrink-0 flex-col border-r border-[var(--ci-border-default)]">
             <div className="shrink-0 p-2">
               <button type="button" onClick={startNew} className={`${PRIMARY} w-full`}>{uiT(locale, "memory.newNote")}</button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
               {visible.length === 0 ? (
-                <p className="px-1 py-3 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "memory.empty")}</p>
+                <p className="px-1 py-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "memory.empty")}</p>
               ) : visible.map((note) => (
                 <button key={note.id} type="button" onClick={() => selectNote(note)} aria-pressed={editingId === note.id}
-                  className={`mb-1 flex w-full flex-col gap-0.5 border px-2 py-1 text-left text-xs ${editingId === note.id ? "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-neutral-900" : "border-neutral-200 hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"}`}>
+                  className={`mb-1 flex w-full flex-col gap-0.5 border px-2 py-1 text-left text-xs ${editingId === note.id ? "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-[var(--ci-bg-elevated)]" : "border-neutral-200 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:hover:bg-neutral-900"}`}>
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{note.title || uiT(locale, "memory.titlePlaceholder")}</span>
                     {note.pinned ? <span className="shrink-0 border border-neutral-300 px-1 text-[10px] dark:border-neutral-700">{uiT(locale, "memory.unpin")}</span> : null}
                   </span>
-                  <span className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">{scopeText(note.scope, options)}</span>
+                  <span className="truncate text-[10px] text-[var(--ci-text-muted)]">{scopeText(note.scope, options)}</span>
                 </button>
               ))}
             </div>
@@ -130,13 +130,13 @@ export function MemoryNotepadModal({ open, locale, onClose }: MemoryNotepadModal
             <div className="flex flex-col gap-2">
               <input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })}
                 placeholder={uiT(locale, "memory.titlePlaceholder")} className={FIELD} />
-              <label className="flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-300">
+              <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
                 <span className="shrink-0">{uiT(locale, "memory.scopeLabel")}</span>
                 <select value={draft.scope} onChange={(event) => setDraft({ ...draft, scope: event.target.value as MemoryScope })} className={FIELD}>
                   {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
-              <label className="flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-300">
+              <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
                 <input type="checkbox" checked={draft.pinned} onChange={(event) => setDraft({ ...draft, pinned: event.target.checked })} />
                 {draft.pinned ? uiT(locale, "memory.unpin") : uiT(locale, "memory.pin")}
               </label>

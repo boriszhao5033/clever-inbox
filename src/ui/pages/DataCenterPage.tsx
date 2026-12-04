@@ -22,11 +22,11 @@ export interface DataCenterPageProps {
 type ScopeMode = "all" | "since" | "range";
 
 const INPUT_CLASS =
-  "rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
-const LABEL_CLASS = "text-[11px] text-neutral-500 dark:text-neutral-400";
+  "rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const SECTION_CLASS = "mt-4 border border-neutral-200 dark:border-neutral-800";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const SECTION_CLASS = "mt-4 border border-[var(--ci-border-default)]";
 const GRID_KINDS = [
   { kind: "cleaned_md", title: "data.kindCleanedTitle", desc: "data.kindCleanedDesc" },
   { kind: "ai_processed_md", title: "data.kindProcessedMdTitle", desc: "data.kindProcessedMdDesc" },
@@ -140,16 +140,16 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
   }
 
   return (
-    <main className="h-full overflow-y-auto bg-white px-4 py-4 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 sm:px-6">
+    <main className="h-full overflow-y-auto bg-white px-4 py-4 text-neutral-900 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 sm:px-6">
       <header className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
         <h1 className="text-base font-semibold tracking-tight">{uiT(locale, "nav.data")}</h1>
-        <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.overview")}</p>
+        <p className="mt-1 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "data.overview")}</p>
       </header>
       <section className="mt-3">
         <div className="grid grid-cols-2 divide-x divide-y divide-neutral-200 border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800 sm:grid-cols-4">
-          {stats.map((stat) => <div key={stat.key} className="px-3 py-2 text-xs text-neutral-700 dark:text-neutral-300">{uiT(locale, stat.key, { count: stat.count })}</div>)}
+          {stats.map((stat) => <div key={stat.key} className="px-3 py-2 text-xs text-[var(--ci-text-secondary)]">{uiT(locale, stat.key, { count: stat.count })}</div>)}
         </div>
-        <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.statsApproxSize", { size: formatSize(totalBytes) })}</p>
+        <p className="mt-2 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.statsApproxSize", { size: formatSize(totalBytes) })}</p>
       </section>
 
       <section className={SECTION_CLASS}>
@@ -161,7 +161,7 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "rules.senderPlaceholder")}</span><input value={sender} onChange={(event) => setSender(event.target.value)} placeholder={uiT(locale, "rules.senderPlaceholder")} className={INPUT_CLASS} /></label>
           {scopeMode === "range" ? <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "data.fromDate")}</span><input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className={INPUT_CLASS} /></label> : null}
           {scopeMode === "range" ? <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "data.toDate")}</span><input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className={INPUT_CLASS} /></label> : null}
-          <label className="flex items-center gap-1 self-end text-[11px] text-neutral-600 dark:text-neutral-300"><input type="checkbox" checked={includeIgnored} onChange={(event) => setIncludeIgnored(event.target.checked)} />{uiT(locale, "rules.includeIgnored")}</label>
+          <label className="flex items-center gap-1 self-end text-[11px] text-[var(--ci-text-secondary)]"><input type="checkbox" checked={includeIgnored} onChange={(event) => setIncludeIgnored(event.target.checked)} />{uiT(locale, "rules.includeIgnored")}</label>
         </div>
       </section>
 
@@ -173,25 +173,25 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
               <h3 className="text-xs font-semibold">{uiT(locale, "data.kindKnowledgeTitle")}</h3>
               <span className="border border-neutral-900 px-1.5 py-0.5 text-[10px] text-neutral-700 dark:border-neutral-100 dark:text-neutral-300">{uiT(locale, "data.exportFeaturedBadge")}</span>
             </div>
-            <p className="mt-1 text-[11px] leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.kindKnowledgeDesc")}</p>
+            <p className="mt-1 text-[11px] leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "data.kindKnowledgeDesc")}</p>
             <div className="mt-2 flex flex-wrap gap-1">
               <button type="button" onClick={() => void downloadKind("llm_knowledge_bundle")} className={BUTTON_CLASS}>{uiT(locale, "data.downloadBtn")}</button>
               <button type="button" onClick={() => void copyKind("llm_knowledge_bundle")} className={BUTTON_CLASS}>{uiT(locale, "data.copyBtn")}</button>
             </div>
-            {result?.kind === "llm_knowledge_bundle" ? <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">{uiT(locale, "data.exportedCount", { count: result.data.recordCount })}</p> : null}
+            {result?.kind === "llm_knowledge_bundle" ? <p className="mt-1 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "data.exportedCount", { count: result.data.recordCount })}</p> : null}
           </div>
-          {error === null ? null : <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
+          {error === null ? null : <p className="text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {GRID_KINDS.map((entry) => (
               <div key={entry.kind} className="border border-neutral-200 p-3 dark:border-neutral-800">
                 <h3 className="text-xs font-semibold">{uiT(locale, entry.title)}</h3>
-                <p className="mt-1 text-[11px] leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, entry.desc)}</p>
+                <p className="mt-1 text-[11px] leading-5 text-[var(--ci-text-muted)]">{uiT(locale, entry.desc)}</p>
                 {entry.kind === "report_md" ? <select value={reportId} onChange={(event) => setReportId(event.target.value)} className={`mt-2 ${INPUT_CLASS}`}><option value="">{uiT(locale, "data.kindReportTitle")}</option>{reports.map((report) => <option key={report.id} value={report.id}>{new Date(report.createdAt).toLocaleString(locale)}</option>)}</select> : null}
                 <div className="mt-2 flex flex-wrap gap-1">
                   <button type="button" onClick={() => void downloadKind(entry.kind)} className={BUTTON_CLASS}>{uiT(locale, "data.downloadBtn")}</button>
                   <button type="button" onClick={() => void copyKind(entry.kind)} className={BUTTON_CLASS}>{uiT(locale, "data.copyBtn")}</button>
                 </div>
-                {result?.kind === entry.kind ? <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">{uiT(locale, "data.exportedCount", { count: result.data.recordCount })}</p> : null}
+                {result?.kind === entry.kind ? <p className="mt-1 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "data.exportedCount", { count: result.data.recordCount })}</p> : null}
               </div>
             ))}
           </div>

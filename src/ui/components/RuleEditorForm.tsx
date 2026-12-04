@@ -28,12 +28,12 @@ interface FieldRow {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
-const LABEL_CLASS = "text-[11px] text-neutral-500 dark:text-neutral-400";
+  "w-full rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const PRIMARY_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
+  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
 const FIELD_TYPES = ["string", "datetime", "number", "url", "boolean"] as const;
 
 function toRow(field: CustomField): FieldRow {
@@ -128,7 +128,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
         <div className="space-y-1">
           <span className={LABEL_CLASS}>{uiT(locale, "rules.ruleColor")}</span>
           <div className="flex flex-wrap items-center gap-1">
-            <input type="color" value={safeColor(color)} onChange={(event) => setColor(event.target.value)} aria-label={uiT(locale, "rules.ruleColor")} className="h-6 w-8 rounded-sm border border-neutral-300 dark:border-neutral-700" />
+            <input type="color" value={safeColor(color)} onChange={(event) => setColor(event.target.value)} aria-label={uiT(locale, "rules.ruleColor")} className="h-6 w-8 rounded-sm border border-[var(--ci-border-default)]" />
             {SWATCHES.map((swatch) => (
               <button
                 key={swatch}
@@ -136,7 +136,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
                 aria-label={swatch}
                 title={swatch}
                 onClick={() => setColor(swatch)}
-                className={`h-5 w-5 rounded-sm border ${color.toLowerCase() === swatch.toLowerCase() ? "border-neutral-900 dark:border-neutral-100" : "border-neutral-300 dark:border-neutral-700"}`}
+                className={`h-5 w-5 rounded-sm border ${color.toLowerCase() === swatch.toLowerCase() ? "border-[var(--ci-border-default)]" : "border-[var(--ci-border-default)]"}`}
                 style={{ backgroundColor: swatch }}
               />
             ))}
@@ -159,7 +159,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
           </select>
         </label>
       </div>
-      <label className="mt-2 flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
+      <label className="mt-2 flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
         <input type="checkbox" checked={overrideSpam} onChange={(event) => setOverrideSpam(event.target.checked)} />
         {uiT(locale, "rules.overrideSpam")}
       </label>
@@ -169,14 +169,14 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
       </label>
       <div className="mt-3 space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300">{uiT(locale, "rules.fieldsHeading")}</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ci-text-secondary)]">{uiT(locale, "rules.fieldsHeading")}</span>
           <button type="button" onClick={() => setFields((current) => [...current, emptyRow()])} className={BUTTON_CLASS}>{uiT(locale, "rules.addCustomField")}</button>
         </div>
         {fields.map((row, index) => (
           <div key={index} className="border border-neutral-200 p-2 dark:border-neutral-800">
             <div className="flex items-center gap-1">
               <input value={row.label} onChange={(event) => changeLabel(index, event.target.value)} placeholder={uiT(locale, "rules.fieldLabel")} className={INPUT_CLASS} />
-              <span className="shrink-0 text-[10px] text-neutral-500 dark:text-neutral-400">{row.key.length > 0 ? row.key : "-"}</span>
+              <span className="shrink-0 text-[10px] text-[var(--ci-text-muted)]">{row.key.length > 0 ? row.key : "-"}</span>
               <button type="button" onClick={() => setFields((current) => current.filter((_row, at) => at !== index))} className={BUTTON_CLASS}>×</button>
             </div>
             <div className="mt-1 grid grid-cols-2 gap-1">
@@ -185,7 +185,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
               </select>
               <input value={row.hint} onChange={(event) => updateField(index, { hint: event.target.value })} placeholder={uiT(locale, "rules.fieldHint")} className={INPUT_CLASS} />
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-neutral-600 dark:text-neutral-300">
+            <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-[var(--ci-text-secondary)]">
               <label className="flex items-center gap-1">
                 <input type="checkbox" checked={row.required} onChange={(event) => updateField(index, { required: event.target.checked })} />
                 {uiT(locale, "rules.fieldRequired")}
@@ -195,11 +195,11 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
                 {uiT(locale, "rules.fieldVerify")}
               </label>
             </div>
-            {row.type === "url" ? <p className="mt-1 text-[10px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "rules.fieldUrlVerifyNote")}</p> : null}
+            {row.type === "url" ? <p className="mt-1 text-[10px] text-[var(--ci-text-muted)]">{uiT(locale, "rules.fieldUrlVerifyNote")}</p> : null}
           </div>
         ))}
       </div>
-      {error === null ? null : <p className="mt-2 text-[11px] text-red-600 dark:text-red-400">{error}</p>}
+      {error === null ? null : <p className="mt-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-1">
         <button type="submit" disabled={busy} className={PRIMARY_CLASS}>{uiT(locale, "rules.saveRule")}</button>
         <button type="button" onClick={onClose} className={BUTTON_CLASS}>{uiT(locale, "rules.cancelEdit")}</button>

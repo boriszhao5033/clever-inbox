@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { uiT, type LocaleCode } from "../../index";
@@ -19,12 +19,19 @@ export interface ResizablePaneProps {
   onCollapsedChange?: (next: boolean) => void;
   locale: LocaleCode;
   title?: string;
+  surface?: "rail" | "canvas" | "elevated";
   collapsedContent?: ReactNode;
   children: ReactNode;
 }
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function surfaceClass(surface: "rail" | "canvas" | "elevated"): string {
+  if (surface === "rail") return "ci-rail";
+  if (surface === "elevated") return "ci-elevated";
+  return "ci-canvas";
 }
 
 function readStoredState(key: string, fallbackWidth: number): StoredPaneState {
@@ -54,12 +61,14 @@ export function ResizablePane({
   onCollapsedChange,
   locale,
   title,
+  surface = "canvas",
   collapsedContent,
   children,
 }: ResizablePaneProps) {
   const [initial] = useState(() => readStoredState(storageKey, defaultWidth));
   const [width, setWidth] = useState(() => clamp(initial.width, minWidth, maxWidth));
   const [innerCollapsed, setInnerCollapsed] = useState(initial.collapsed);
+  const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const controlled = collapsed !== undefined;
   const isCollapsed = controlled ? collapsed : innerCollapsed;
@@ -82,14 +91,20 @@ export function ResizablePane({
     function handleUp(): void {
       if (dragRef.current === null) return;
       dragRef.current = null;
+      setDragging(false);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     }
+    function handleBlur(): void {
+      handleUp();
+    }
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
+    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
+      window.removeEventListener("blur", handleBlur);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };
@@ -104,6 +119,7 @@ export function ResizablePane({
     if (isCollapsed) return;
     event.preventDefault();
     dragRef.current = { startX: event.clientX, startWidth: width };
+    setDragging(true);
     document.body.style.userSelect = "none";
     document.body.style.cursor = "col-resize";
   }
@@ -113,7 +129,7 @@ export function ResizablePane({
   const linePosition = side === "left" ? "right-0" : "left-0";
   const collapseIcon = side === "left" ? <ChevronLeft size={14} /> : <ChevronRight size={14} />;
   const expandIcon = side === "left" ? <ChevronRight size={14} /> : <ChevronLeft size={14} />;
-  const toggleClass = "rounded-sm border border-neutral-200 p-1 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  const toggleClass = "ci-btn p-1";
   const collapseLabel = uiT(locale, "pane.collapse");
   const expandLabel = uiT(locale, "pane.expand");
   const dragLabel = uiT(locale, "pane.dragHint");
@@ -121,7 +137,7 @@ export function ResizablePane({
   return (
     <div
       data-pane-side={side}
-      className={`relative flex h-full shrink-0 flex-col overflow-hidden border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 ${edgeClass}`}
+      className={`relative flex h-full shrink-0 flex-col overflow-hidden border-[var(--ci-border-default)] ${surfaceClass(surface)} ${edgeClass}`}
       style={{ width: isCollapsed ? collapsedWidth : width }}
     >
       {isCollapsed ? (
@@ -134,7 +150,7 @@ export function ResizablePane({
       ) : (
         <>
           {title !== undefined ? (
-            <div className="flex h-8 shrink-0 items-center justify-between border-b border-neutral-200 px-2 dark:border-neutral-800">
+            <div className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--ci-border-default)] px-2">
               <span className="truncate text-xs font-semibold">{title}</span>
               <button type="button" onClick={() => updateCollapsed(true)} aria-label={collapseLabel} title={collapseLabel} className={toggleClass}>
                 {collapseIcon}
@@ -146,7 +162,7 @@ export function ResizablePane({
               onClick={() => updateCollapsed(true)}
               aria-label={collapseLabel}
               title={collapseLabel}
-              className={`absolute top-1 z-10 bg-white dark:bg-neutral-950 ${toggleClass} ${side === "left" ? "right-2" : "left-2"}`}
+              className={`absolute top-1 z-10 bg-[var(--ci-bg-canvas)] ${toggleClass} ${side === "left" ? "right-2" : "left-2"}`}
             >
               {collapseIcon}
             </button>
@@ -163,7 +179,8 @@ export function ResizablePane({
           onMouseDown={handleMouseDown}
           className={`group absolute inset-y-0 z-20 w-1 cursor-col-resize ${handlePosition}`}
         >
-          <span className={`absolute inset-y-0 w-px bg-neutral-200 transition-colors group-hover:bg-neutral-500 dark:bg-neutral-800 dark:group-hover:bg-neutral-500 ${linePosition}`} />
+          <span className={`ci-divider-v absolute inset-y-0 w-px ${linePosition} ${dragging ? "ci-dragging" : ""}`} />
+          <span className={`absolute top-1/2 h-8 w-0.5 -translate-y-1/2 bg-[var(--ci-border-hover)] opacity-0 transition-opacity group-hover:opacity-100 ${dragging ? "opacity-100" : ""} ${linePosition}`} />
         </div>
       )}
     </div>

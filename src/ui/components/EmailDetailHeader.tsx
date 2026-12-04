@@ -15,11 +15,11 @@ export interface EmailDetailHeaderProps {
 }
 
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const ACTIVE_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
+  "rounded-sm border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-white ci-active";
 const STOP_CLASS =
-  "flex items-center gap-1 rounded-sm border border-red-500/70 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950";
+  "flex items-center gap-1 rounded-sm border border-red-500/70 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
 const BANNER_CLASS =
   "mt-1 flex items-start justify-between gap-2 border border-red-500 bg-red-50 px-1.5 py-1 text-[11px] text-red-700 dark:border-red-500 dark:bg-red-950 dark:text-red-200";
 
@@ -64,9 +64,9 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
 
   return (
     <div className="shrink-0 border-b border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
-      <h2 className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">{email.subject}</h2>
-      <p className="mt-0.5 truncate text-[11px] text-neutral-500 dark:text-neutral-400">{email.sender}</p>
-      <p className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
+      <h2 className="truncate text-sm font-semibold text-[var(--ci-text-primary)]">{email.subject}</h2>
+      <p className="mt-0.5 truncate text-[11px] text-[var(--ci-text-muted)]">{email.sender}</p>
+      <p className="truncate text-[10px] text-[var(--ci-text-muted)]">
         {email.accountName} · {email.folderName} · {formatMessageDate(email.receivedAt, locale)}
       </p>
       <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -114,8 +114,8 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
       ) : null}
       {email.visionTranscription ? (
         <div className="mt-1 border-t border-neutral-200 pt-1 dark:border-neutral-800">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{uiT(locale, "detail.visionNote")}</p>
-          <p className="mt-0.5 whitespace-pre-wrap text-[11px] text-neutral-700 dark:text-neutral-300">{email.visionTranscription}</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ci-text-muted)]">{uiT(locale, "detail.visionNote")}</p>
+          <p className="mt-0.5 whitespace-pre-wrap text-[11px] text-[var(--ci-text-secondary)]">{email.visionTranscription}</p>
         </div>
       ) : null}
     </div>

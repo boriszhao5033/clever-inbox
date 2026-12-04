@@ -31,14 +31,14 @@ const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   dismissed: "tool.badgeDismissed",
 };
 const STATUS_CLASS: Record<ToolProposal["status"], string> = {
-  pending: "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200",
+  pending: "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]",
   applied: "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
   undone: "border-neutral-300 text-neutral-600 dark:border-neutral-700 dark:text-neutral-300",
   dismissed: "border-neutral-300 text-neutral-500 dark:border-neutral-700 dark:text-neutral-400",
 };
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const DANGER = "rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950";
+const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
+const DANGER = "rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
 
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
@@ -173,19 +173,19 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             <span className="font-medium">{textOf(payload["title"])}</span>
             <span className="border border-neutral-300 px-1 text-[10px] dark:border-neutral-700">{textOf(payload["scope"], "global")}</span>
           </span>
-          <span className="line-clamp-4 text-neutral-600 dark:text-neutral-300">{textOf(payload["content"])}</span>
+          <span className="line-clamp-4 text-[var(--ci-text-secondary)]">{textOf(payload["content"])}</span>
         </div>
       );
     }
     return (
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         <span className="font-medium">{textOf(payload["scopeLabel"])}</span>
-        <span className="text-neutral-600 dark:text-neutral-300">{textOf(payload["customInstruction"])}</span>
+        <span className="text-[var(--ci-text-secondary)]">{textOf(payload["customInstruction"])}</span>
       </div>
     );
   }
   return (
-    <div className="mt-2 border border-neutral-300 bg-white text-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100">
+    <div className="mt-2 border border-neutral-300 bg-white text-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
       <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
         <span className="truncate text-[11px] font-semibold">{uiT(locale, TITLE_KEYS[proposal.tool])}</span>
         <span className={`shrink-0 border px-1.5 py-0.5 text-[10px] ${STATUS_CLASS[proposal.status]}`}>{uiT(locale, STATUS_KEYS[proposal.status])}</span>
@@ -193,7 +193,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       <div className="px-2 py-1.5">
         {renderBody()}
         {proposal.resultNote !== undefined && proposal.resultNote.length > 0 ? (
-          <p className="mt-1 text-[10px] text-neutral-500 dark:text-neutral-400">{proposal.resultNote}</p>
+          <p className="mt-1 text-[10px] text-[var(--ci-text-muted)]">{proposal.resultNote}</p>
         ) : null}
       </div>
       {pending ? (

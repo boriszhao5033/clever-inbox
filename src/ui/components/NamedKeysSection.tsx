@@ -10,12 +10,12 @@ export interface NamedKeysSectionProps {
 type Status = "idle" | "saved" | "required";
 
 const inputClass =
-  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:border-neutral-100";
-const labelClass = "text-[11px] font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400";
+  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
 const smallButtonClass =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const primaryButtonClass =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-700 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300";
+  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-700 ci-active dark:hover:bg-neutral-300";
 
 export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
   const keys = useLiveQuery(() => queries.listNamedKeys(), []);
@@ -69,10 +69,10 @@ export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
   }
 
   return (
-    <section className="border border-neutral-200 dark:border-neutral-800">
+    <section className="border border-[var(--ci-border-default)]">
       <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
         <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "namedKeys.title")}</h2>
-        <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "namedKeys.desc")}</p>
+        <p className="mt-0.5 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "namedKeys.desc")}</p>
       </div>
       <div className="space-y-2 border-b border-neutral-200 px-3 py-3 dark:border-neutral-800">
         <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "namedKeys.addTitle")}</h3>
@@ -92,13 +92,13 @@ export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void createKey()} className={primaryButtonClass}>{uiT(locale, "namedKeys.save")}</button>
-          {status === "saved" ? <span className="text-[11px] text-emerald-700 dark:text-emerald-400">{uiT(locale, "namedKeys.saved")}</span> : null}
-          {status === "required" ? <span className="text-[11px] text-red-600 dark:text-red-400">{uiT(locale, "namedKeys.required")}</span> : null}
+          {status === "saved" ? <span className="text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "namedKeys.saved")}</span> : null}
+          {status === "required" ? <span className="text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "namedKeys.required")}</span> : null}
         </div>
-        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "namedKeys.noSecretHint")}</p>
+        <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "namedKeys.noSecretHint")}</p>
       </div>
       {keys !== undefined && list.length === 0 ? (
-        <p className="px-3 py-3 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "namedKeys.empty")}</p>
+        <p className="px-3 py-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "namedKeys.empty")}</p>
       ) : null}
       {list.map((key) => (
         <div key={key.id} className="border-t border-neutral-200 px-3 py-3 dark:border-neutral-800">
@@ -106,11 +106,11 @@ export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-medium">{key.name}</h3>
-                <span className={`rounded-sm border px-1.5 py-0.5 text-[10px] ${key.hasApiKey ? "border-emerald-500 text-emerald-700 dark:text-emerald-400" : "border-amber-500 text-amber-700 dark:text-amber-400"}`}>
+                <span className={`rounded-sm border px-1.5 py-0.5 text-[10px] ${key.hasApiKey ? "border-emerald-500 text-emerald-700 text-[var(--ci-success-text)]" : "border-amber-500 text-amber-700 dark:text-amber-400"}`}>
                   {uiT(locale, key.hasApiKey ? "namedKeys.configured" : "namedKeys.notConfigured")}
                 </span>
               </div>
-              <p className="mt-0.5 break-all text-[11px] text-neutral-500 dark:text-neutral-400">{key.baseUrl}</p>
+              <p className="mt-0.5 break-all text-[11px] text-[var(--ci-text-muted)]">{key.baseUrl}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => startChange(key.id)} className={smallButtonClass}>{uiT(locale, "namedKeys.change")}</button>
@@ -135,13 +135,13 @@ export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
               </label>
               <button type="button" onClick={() => void confirmChange(key.id, key.name, key.baseUrl)} className={primaryButtonClass}>{uiT(locale, "namedKeys.confirm")}</button>
               <button type="button" onClick={() => { setEditingId(null); setEditSecret(""); setEditError(false); }} className={smallButtonClass}>{uiT(locale, "namedKeys.cancel")}</button>
-              {editError ? <span className="text-[11px] text-red-600 dark:text-red-400">{uiT(locale, "namedKeys.required")}</span> : null}
+              {editError ? <span className="text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "namedKeys.required")}</span> : null}
             </div>
           ) : null}
         </div>
       ))}
       {list.some((key) => !key.hasApiKey) ? (
-        <p className="border-t border-amber-500 px-3 py-2 text-[11px] text-amber-700 dark:border-amber-500 dark:text-amber-400">{uiT(locale, "settings.noKeyWarning")}</p>
+        <p className="border-t border-amber-500 px-3 py-2 text-[11px] text-amber-700 border-[var(--ci-warn-border)] dark:text-amber-400">{uiT(locale, "settings.noKeyWarning")}</p>
       ) : null}
     </section>
   );

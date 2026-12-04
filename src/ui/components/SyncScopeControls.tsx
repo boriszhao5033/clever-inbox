@@ -85,10 +85,10 @@ export interface SyncScopeControlsProps {
 
 const YEARS_PRESETS = [1, 2, 5, 10] as const;
 const chipBase = "rounded-sm border px-2 py-0.5 text-[11px]";
-const chipActive = "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const chipIdle = "border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const inputClass = "w-24 rounded-sm border border-neutral-300 bg-white px-1.5 py-0.5 text-[11px] text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100";
-const labelClass = "text-[11px] font-medium text-neutral-600 dark:text-neutral-300";
+const chipActive = "ci-active";
+const chipIdle = "border-neutral-200 text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const inputClass = "w-24 rounded-sm border border-neutral-300 bg-white px-1.5 py-0.5 text-[11px] text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100";
+const labelClass = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 export function SyncScopeControls(props: SyncScopeControlsProps) {
   const { locale, accounts, selectedAccountIds, onToggleAccount, onSelectAll, onClearAll, value, onChange, tier, showFirstImportNotice } = props;
@@ -105,12 +105,12 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
           </div>
         </div>
         {accounts.length === 0 ? (
-          <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "sync.scope.noAccountsAvailable")}</p>
+          <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "sync.scope.noAccountsAvailable")}</p>
         ) : (
           <ul className="mt-1 max-h-36 space-y-0.5 overflow-y-auto pr-1">
             {accounts.map((account) => (
               <li key={account.id}>
-                <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+                <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
                   <input type="checkbox" checked={selectedAccountIds.includes(account.id)} onChange={() => onToggleAccount(account.id)} className="h-3.5 w-3.5 accent-neutral-900 dark:accent-neutral-100" />
                   <span className="truncate">{account.name}</span>
                 </label>
@@ -134,14 +134,14 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
             {YEARS_PRESETS.map((years) => (
               <button key={years} type="button" onClick={() => onChange({ ...value, years })} className={`${chipBase} ${value.years === years ? chipActive : chipIdle}`}>{`${years}y`}</button>
             ))}
-            <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
+            <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
               {uiT(locale, "sync.scope.yearsLabel")}
               <input type="number" min={MIN_YEARS} max={MAX_YEARS} value={value.years} onChange={(event) => onChange({ ...value, years: clampYears(Number(event.target.value)) })} className={inputClass} />
               <span>{uiT(locale, "sync.scope.yearsUnit")}</span>
             </label>
           </div>
         ) : (
-          <label className="mt-1 flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
+          <label className="mt-1 flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
             {uiT(locale, "sync.scope.startDate")}
             <input type="date" min={bounds.min} max={bounds.max} value={value.startDate} onChange={(event) => onChange({ ...value, startDate: event.target.value })} className={inputClass} />
           </label>
@@ -152,7 +152,7 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
         <p className="border border-red-500 bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{uiT(locale, "sync.scope.warn10y")}</p>
       ) : null}
       {tier === "over5y" ? (
-        <p className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">{uiT(locale, "sync.scope.warn5y")}</p>
+        <p className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">{uiT(locale, "sync.scope.warn5y")}</p>
       ) : null}
       {showFirstImportNotice ? (
         <p className="border border-sky-500 bg-sky-50 px-2 py-1 text-[11px] text-sky-800 dark:bg-sky-950 dark:text-sky-200">{uiT(locale, "sync.scope.firstImport")}</p>

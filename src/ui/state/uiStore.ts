@@ -1,6 +1,13 @@
 import { useSyncExternalStore } from "react";
 export type ActivePage = "home" | "rules" | "projects" | "data" | "settings";
-export type SettingsTabId = "keys" | "models" | "general" | "usage";
+export type SettingsTabId =
+  | "keys"
+  | "models"
+  | "general"
+  | "accounts"
+  | "advanced"
+  | "maintenance"
+  | "usage";
 export type IgnoredDisplayMode = "collapsed" | "hidden";
 export type UiTheme = "light" | "dark";
 export interface ViewportContext {

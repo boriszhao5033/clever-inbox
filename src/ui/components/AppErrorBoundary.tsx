@@ -35,16 +35,16 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
       if (typeof window !== "undefined") window.location.reload();
     };
     return (
-      <div className="flex h-full min-h-screen items-center justify-center bg-neutral-50 px-4 py-8 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
-        <div className="w-full max-w-md border border-neutral-200 bg-white px-5 py-6 dark:border-neutral-800 dark:bg-neutral-950">
+      <div className="flex h-full min-h-screen items-center justify-center bg-neutral-50 px-4 py-8 text-neutral-900 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
+        <div className="w-full max-w-md border border-neutral-200 bg-white px-5 py-6 dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)]">
           <h1 className="text-base font-semibold tracking-tight">{t(locale, "app.name")}</h1>
-          <p className="mt-2 text-sm leading-6 text-neutral-700 dark:text-neutral-300">
+          <p className="mt-2 text-sm leading-6 text-[var(--ci-text-secondary)]">
             {isZh ? "界面出现异常，请重新加载页面。" : "Something went wrong. Please reload the page."}
           </p>
           <button
             type="button"
             onClick={reload}
-            className="mt-4 rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white hover:bg-neutral-700 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300"
+            className="mt-4 rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white hover:bg-neutral-700 ci-active dark:hover:bg-neutral-300"
           >
             {isZh ? "重新加载" : "Reload"}
           </button>

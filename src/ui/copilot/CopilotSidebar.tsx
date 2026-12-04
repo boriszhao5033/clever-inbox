@@ -24,12 +24,12 @@ const QUICK_ACTIONS: readonly QuickAction[] = [
   { key: "copilot.quickPurge", prompt: "Suggest a cleanup of low priority old emails." },
 ];
 const TAB = "shrink-0 rounded-sm border px-2 py-0.5 text-[11px]";
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const ICON = "rounded-sm border border-neutral-200 p-1 text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const PRIMARY = "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const STOP = "flex items-center gap-1 rounded-sm border border-red-500 bg-red-50 px-2 py-1 text-[11px] text-red-600 hover:bg-red-100 dark:bg-red-950 dark:text-red-400";
-const CHIP = "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[10px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const FIELD = "w-full resize-none border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100";
+const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const ICON = "rounded-sm border border-neutral-200 p-1 text-neutral-600 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const PRIMARY = "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 ci-active";
+const STOP = "flex items-center gap-1 rounded-sm border border-red-500 bg-red-50 px-2 py-1 text-[11px] text-red-600 hover:bg-red-100 dark:bg-red-950 text-[var(--ci-danger-text)]";
+const CHIP = "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[10px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const FIELD = "w-full resize-none border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-100 dark:focus:border-neutral-100";
 export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHDOG_MS }: CopilotSidebarProps) {
   const chat = useChatState();
   const uiState = useUiState();
@@ -144,11 +144,11 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
   if (session === undefined) return null;
   const contextPercent = computeSessionContextPercent(session, 800 + input.length);
   const high = contextPercent > 75;
-  const watermarkClass = high ? "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200" : "border-neutral-200 text-neutral-600 dark:border-neutral-800 dark:text-neutral-300";
+  const watermarkClass = high ? "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]" : "border-neutral-200 text-neutral-600 dark:border-neutral-800 dark:text-neutral-300";
   return (
     <>
-      <aside className="flex h-full min-h-0 flex-col bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
-        <div className="shrink-0 border-b border-neutral-200 dark:border-neutral-800">
+      <aside className="flex h-full min-h-0 flex-col bg-white text-neutral-900 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
+        <div className="shrink-0 border-b border-[var(--ci-border-default)]">
           <div className="flex items-center justify-between px-3 py-2">
             <span className="truncate text-xs font-semibold uppercase tracking-wide">{uiT(locale, "copilot.title")}</span>
             <button type="button" disabled={onCollapse === undefined} onClick={onCollapse} aria-label={uiT(locale, "top.collapseSidebar")} title={uiT(locale, "top.collapseSidebar")} className={ICON}><PanelRightClose size={14} /></button>
@@ -159,13 +159,13 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
               const defaultTitle = /^Session \d+$/.test(entry.title);
               const label = defaultTitle ? uiT(locale, "copilot.sessionTab", { index: index + 1 }) : entry.title;
               return (
-                <span key={entry.id} className={`flex shrink-0 items-center border ${active ? "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900" : "border-neutral-200 dark:border-neutral-800"}`}>
+                <span key={entry.id} className={`flex shrink-0 items-center border ${active ? "ci-active" : "border-[var(--ci-border-default)]"}`}>
                   <button type="button" onClick={() => chatActions.switchSession(entry.id)} title={label} className="max-w-28 truncate px-1.5 py-0.5 text-[11px]">{label}</button>
                   <button type="button" onClick={() => chatActions.deleteSession(entry.id)} aria-label={uiT(locale, "copilot.deleteSession")} title={uiT(locale, "copilot.deleteSession")} className="px-1 text-[11px] hover:text-red-600">×</button>
                 </span>
               );
             })}
-            <button type="button" onClick={() => chatActions.createSession()} className={`${TAB} flex items-center gap-1 border-neutral-300 text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900`}><Plus size={12} />{uiT(locale, "copilot.newSession")}</button>
+            <button type="button" onClick={() => chatActions.createSession()} className={`${TAB} flex items-center gap-1 border-neutral-300 text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900`}><Plus size={12} />{uiT(locale, "copilot.newSession")}</button>
           </div>
           <div className={`flex flex-wrap items-center justify-between gap-1 border-t px-3 py-1.5 ${watermarkClass}`}>
             <span className="border border-current px-1.5 py-0.5 text-[11px] tabular-nums">{uiT(locale, "copilot.contextUsage", { percent: contextPercent })}</span>
@@ -174,7 +174,7 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
           </div>
           <div className="flex items-center gap-1 border-t border-neutral-200 px-3 py-1.5 dark:border-neutral-800">
             <button type="button" onClick={() => setMemoryOpen(true)} className={`${BUTTON} flex items-center gap-1`}><BookOpen size={12} />{uiT(locale, "copilot.openMemory")}</button>
-            <span className="min-w-0 flex-1 truncate text-[10px] text-neutral-500 dark:text-neutral-400" title={buildViewportBadge(locale, uiState.viewportContext)}>
+            <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ci-text-muted)]" title={buildViewportBadge(locale, uiState.viewportContext)}>
               {uiT(locale, "copilot.viewportBadge", { summary: buildViewportBadge(locale, uiState.viewportContext) })}
             </span>
           </div>
@@ -192,7 +192,7 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
             placeholder={uiT(locale, "copilot.inputPlaceholder")}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit(input); } }} />
           <div className="mt-1 flex items-center justify-between gap-2">
-            <span className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
+            <span className="truncate text-[10px] text-[var(--ci-text-muted)]">
               {chat.isSending ? uiT(locale, "copilot.thinking") : chat.isCompacting ? uiT(locale, "copilot.compressing") : ""}
             </span>
             {busy ? (

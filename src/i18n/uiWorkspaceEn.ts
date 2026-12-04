@@ -282,4 +282,13 @@ export const uiWorkspaceEn = {
   "data.blockedCleared": "Cleared all blocked re-import records.",
   "data.blockedClearedAt": "Recorded {date}",
   "data.blockedClearWarn": "After clearing, future syncs may re-import these messages. Continue?",
+
+  "briefing.fitContent": "Fit Content",
+  "briefing.collapsedSummary": "{count} briefings · latest {date}",
+  "briefing.collapsedEmpty": "No briefing yet",
+  "briefing.resizeHint": "Drag to resize the briefing height; double-click to reset",
+  "detail.relatedCollapse": "Collapse related messages",
+  "detail.relatedExpand": "Expand related messages",
+  "detail.rightResizeHint": "Drag to resize the summary and related messages; double-click to reset",
+  "pane.dragHintHeight": "Drag to resize height",
 } as const;

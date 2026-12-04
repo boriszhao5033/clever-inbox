@@ -10,9 +10,9 @@ export interface InboxFilterDrawerProps {
 
 const UNMATCHED = "__unmatched__";
 const PRIORITIES: readonly RulePriority[] = ["high", "medium", "low"];
-const FIELD = "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
-const CHECK = "flex items-center gap-1 text-[11px] text-neutral-700 dark:text-neutral-300";
-const LABEL = "text-[11px] text-neutral-500 dark:text-neutral-400";
+const FIELD = "w-full rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+const CHECK = "flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]";
+const LABEL = "text-[11px] text-[var(--ci-text-muted)]";
 
 function toggleValue<T>(values: readonly T[], value: T): T[] {
   return values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];

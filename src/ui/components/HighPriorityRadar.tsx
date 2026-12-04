@@ -14,7 +14,7 @@ export interface HighPriorityRadarProps {
 const CODE_KEYS = ["otp_or_ref", "assignment_code", "reference", "query_code"] as const;
 const DUE_KEYS = ["due_date", "deadline"] as const;
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
 
 function textOf(value: unknown): string {
   if (typeof value === "string") return value.trim();
@@ -100,7 +100,7 @@ function RadarCard({ item, email, otp, code, due, locale, onSelectEmail, onOpenC
         <button type="button" onClick={() => onOpenClient(email)} className={BUTTON_CLASS}>
           {uiT(locale, "inbox.openInClient")}
         </button>
-        {code.length > 0 && copied ? <span className="text-[10px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "radar.copied")}</span> : null}
+        {code.length > 0 && copied ? <span className="text-[10px] text-[var(--ci-text-muted)]">{uiT(locale, "radar.copied")}</span> : null}
       </div>
     </li>
   );
@@ -125,12 +125,12 @@ export function HighPriorityRadar({ emails, effectiveItems, rules, locale, onSel
   const visible = entries.slice(0, 6);
 
   return (
-    <section className="border border-neutral-200 dark:border-neutral-800">
+    <section className="border border-[var(--ci-border-default)]">
       <div className="border-b border-neutral-200 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:border-neutral-800 dark:text-neutral-300">
         {uiT(locale, "radar.title")}
       </div>
       {visible.length === 0 ? (
-        <p className="px-2 py-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "radar.empty")}</p>
+        <p className="px-2 py-1.5 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "radar.empty")}</p>
       ) : (
         <ul className="grid grid-cols-1 gap-1 p-1 sm:grid-cols-2 xl:grid-cols-3">
           {visible.map((entry) => (

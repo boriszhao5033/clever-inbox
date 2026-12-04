@@ -10,16 +10,16 @@ export interface ProjectSetSidebarProps {
   onSelect: (projectId: string) => void;
 }
 
-const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const FIELD = "w-full border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100";
-const LABEL = "text-[11px] font-medium text-neutral-600 dark:text-neutral-300";
+const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
+const BUTTON = "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const FIELD = "w-full border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const LABEL = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 function ProjectRow({ project, active, locale, onSelect }: { project: TrackedProject; active: boolean; locale: LocaleCode; onSelect: (projectId: string) => void }) {
   return (
-    <div className={`mb-1 flex items-center gap-1 border px-1 py-1 ${active ? "border-neutral-900 dark:border-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
+    <div className={`mb-1 flex items-center gap-1 border px-1 py-1 ${active ? "border-[var(--ci-border-default)]" : "border-[var(--ci-border-default)]"}`}>
       <button type="button" onClick={() => onSelect(project.id)} className="min-w-0 flex-1 truncate text-left text-xs">{project.name}</button>
-      <button type="button" onClick={() => projectActions.deleteProject(project.id)} className="rounded-sm border border-neutral-300 px-1 py-0.5 text-[10px] text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900">{uiT(locale, "projects.deleteProject")}</button>
+      <button type="button" onClick={() => projectActions.deleteProject(project.id)} className="rounded-sm border border-neutral-300 px-1 py-0.5 text-[10px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900">{uiT(locale, "projects.deleteProject")}</button>
     </div>
   );
 }
@@ -96,7 +96,7 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect 
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {projects.length === 0 ? (
-          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "projects.emptyProjects")}</p>
+          <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyProjects")}</p>
         ) : (
           <>
             <div className="mb-1 flex items-center justify-between gap-1">
@@ -110,7 +110,7 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect 
               const expanded = !collapsedSets.includes(setNameValue);
               return (
                 <div key={setNameValue} className="mb-2">
-                  <button type="button" onClick={() => toggleSet(setNameValue)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 dark:text-neutral-200 dark:hover:bg-neutral-900">
+                  <button type="button" onClick={() => toggleSet(setNameValue)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] font-semibold text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:text-neutral-200 dark:hover:bg-neutral-900">
                     <span className="w-2 shrink-0">{expanded ? "−" : "+"}</span>
                     <span className="min-w-0 flex-1 truncate">{setNameValue}</span>
                     <span className="shrink-0 text-neutral-400">({entries.length})</span>
@@ -124,7 +124,7 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect 
             ))}
             {ignoredProjects.length > 0 ? (
               <div className="mt-2 border-t border-neutral-200 pt-1 dark:border-neutral-800">
-                <button type="button" onClick={() => setIgnoredOpen((value) => !value)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] text-neutral-500 hover:bg-neutral-50 dark:text-neutral-400 dark:hover:bg-neutral-900">
+                <button type="button" onClick={() => setIgnoredOpen((value) => !value)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:text-neutral-400 dark:hover:bg-neutral-900">
                   <span className="w-2 shrink-0">{ignoredOpen ? "−" : "+"}</span>
                   {uiT(locale, "projects.ignoredGroup", { count: ignoredProjects.length })}
                 </button>

@@ -20,8 +20,8 @@ type ImportStatus =
   | { kind: "error" };
 
 const idleZone =
-  "border-neutral-300 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900";
-const activeZone = "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-neutral-900";
+  "border-neutral-300 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:hover:bg-neutral-900";
+const activeZone = "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-[var(--ci-bg-elevated)]";
 
 export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,7 +56,7 @@ export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
   }
 
   return (
-    <section className="border border-neutral-200 dark:border-neutral-800">
+    <section className="border border-[var(--ci-border-default)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
         <span className="text-xs font-semibold uppercase tracking-wide">
           {uiT(locale, "keyfile.title")}
@@ -64,7 +64,7 @@ export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
         <button
           type="button"
           onClick={downloadTemplate}
-          className="flex items-center gap-1 rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900"
+          className="flex items-center gap-1 rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900"
         >
           <Download size={12} />
           {uiT(locale, "keyfile.download")}
@@ -85,11 +85,11 @@ export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
         onDrop={handleDrop}
         className={`m-3 flex flex-col items-center gap-1 border border-dashed px-3 py-5 text-center outline-none transition-colors ${dragging ? activeZone : idleZone}`}
       >
-        <Upload size={16} className="text-neutral-500 dark:text-neutral-400" />
-        <span className="text-xs text-neutral-700 dark:text-neutral-300">
+        <Upload size={16} className="text-[var(--ci-text-muted)]" />
+        <span className="text-xs text-[var(--ci-text-secondary)]">
           {uiT(locale, "keyfile.drop")}
         </span>
-        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+        <span className="text-[11px] text-[var(--ci-text-muted)]">
           {uiT(locale, "keyfile.support")}
         </span>
       </div>
@@ -105,12 +105,12 @@ export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
         }}
       />
       {status.kind === "ok" ? (
-        <p className="border-t border-neutral-200 px-3 py-2 text-[11px] text-emerald-700 dark:border-neutral-800 dark:text-emerald-400">
+        <p className="border-t border-neutral-200 px-3 py-2 text-[11px] text-emerald-700 dark:border-neutral-800 text-[var(--ci-success-text)]">
           {uiT(locale, "keyfile.imported", { count: status.count })}
         </p>
       ) : null}
       {status.kind === "error" ? (
-        <p className="border-t border-neutral-200 px-3 py-2 text-[11px] text-red-600 dark:border-neutral-800 dark:text-red-400">
+        <p className="border-t border-neutral-200 px-3 py-2 text-[11px] text-red-600 dark:border-neutral-800 text-[var(--ci-danger-text)]">
           {uiT(locale, "keyfile.invalid")}
         </p>
       ) : null}

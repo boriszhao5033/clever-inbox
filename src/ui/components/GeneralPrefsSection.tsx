@@ -21,10 +21,10 @@ const COMMON_TIMEZONES = [
   "UTC",
 ];
 const inputClass =
-  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:border-neutral-100";
-const labelClass = "text-[11px] font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400";
+  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
 const smallButtonClass =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 
 function localeLabel(code: string): string {
   if (code === "zh-CN") return "简体中文 (zh-CN)";
@@ -84,7 +84,7 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
   }
 
   return (
-    <section className="border border-neutral-200 dark:border-neutral-800">
+    <section className="border border-[var(--ci-border-default)]">
       <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
         <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "settings.section.general")}</h2>
       </div>
@@ -137,12 +137,12 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
             <button type="button" disabled={busy || config === undefined} onClick={saveLanguageAndZone} className={smallButtonClass}>
               {uiT(locale, "settings.saveGeneral")}
             </button>
-            {status === "saved" ? <span className="text-[11px] text-emerald-700 dark:text-emerald-400">{uiT(locale, "settings.saveSuccess")}</span> : null}
-            {status === "error" ? <span className="text-[11px] text-red-600 dark:text-red-400">{uiT(locale, "settings.saveError")}</span> : null}
+            {status === "saved" ? <span className="text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "settings.saveSuccess")}</span> : null}
+            {status === "error" ? <span className="text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "settings.saveError")}</span> : null}
           </div>
         </div>
         <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-          <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+          <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
             <input type="checkbox" checked={uiState.autoReportOnStartup} onChange={(event) => uiActions.setAutoReportOnStartup(event.target.checked)} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100" />
             {uiT(locale, "pref.autoReport")}
           </label>
@@ -157,7 +157,7 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
               <option value="hidden">{uiT(locale, "pref.ignoredHide")}</option>
             </select>
           </label>
-          <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+          <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
             <input type="checkbox" checked={config?.global.auto_vision_for_image_only ?? false} disabled={busy || config === undefined} onChange={(event) => void persist({ auto_vision_for_image_only: event.target.checked })} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100" />
             {uiT(locale, "pref.imageAuto")}
           </label>
@@ -176,7 +176,7 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
                   addBlocked();
                 }
               }}
-              className="min-w-0 flex-1 rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:focus:border-neutral-100"
+              className="min-w-0 flex-1 rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:focus:border-neutral-100"
             />
             <button type="button" disabled={busy || config === undefined} onClick={addBlocked} className={smallButtonClass}>{uiT(locale, "pref.blockedAdd")}</button>
           </div>
@@ -190,7 +190,7 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
               </span>
             ))}
           </div>
-          <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "pref.blockedHint")}</p>
+          <p className="mt-2 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "pref.blockedHint")}</p>
         </div>
       </div>
     </section>

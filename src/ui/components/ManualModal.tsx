@@ -30,8 +30,8 @@ export function ManualModal({ open, locale, onClose }: ManualModalProps) {
   if (!open) return null;
 
   const languageBase = "rounded-sm border px-2 py-1 text-[11px]";
-  const activeLanguage = "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-  const idleLanguage = "border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  const activeLanguage = "ci-active";
+  const idleLanguage = "border-neutral-200 text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -39,10 +39,10 @@ export function ManualModal({ open, locale, onClose }: ManualModalProps) {
         role="dialog"
         aria-modal="true"
         aria-label={uiT(locale, "manual.title")}
-        className="flex max-h-[85vh] w-[min(920px,100%)] flex-col border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950"
+        className="flex max-h-[85vh] w-[min(920px,100%)] flex-col border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)]"
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-200 px-4 py-2 dark:border-neutral-800">
-          <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ci-text-primary)]">
             <BookOpen size={15} />
             {uiT(locale, "manual.title")}
           </div>
@@ -58,7 +58,7 @@ export function ManualModal({ open, locale, onClose }: ManualModalProps) {
               onClick={onClose}
               aria-label={uiT(locale, "common.close")}
               title={uiT(locale, "common.close")}
-              className="rounded-sm border border-neutral-200 p-1 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900"
+              className="rounded-sm border border-neutral-200 p-1 text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900"
             >
               <X size={14} />
             </button>

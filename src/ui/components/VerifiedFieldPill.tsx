@@ -27,7 +27,7 @@ function toneClass(status: VerifyStatus | undefined): string {
   return "border-neutral-200 text-neutral-700 dark:border-neutral-800 dark:text-neutral-300";
 }
 
-const COPY_CLASS = "shrink-0 border border-neutral-200 p-0.5 text-neutral-500 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900";
+const COPY_CLASS = "shrink-0 border border-neutral-200 p-0.5 text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900";
 
 export function VerifiedFieldPill({ fieldKey, label, value, status, locale }: VerifiedFieldPillProps) {
   const [copied, setCopied] = useState(false);

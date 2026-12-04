@@ -43,8 +43,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { page: "data", key: "nav.data", icon: Database },
   { page: "settings", key: "nav.settings", icon: Settings },
 ];
-const iconButtonClass =
-  "rounded-sm border border-neutral-300 p-1 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const iconButtonClass = "ci-btn p-1";
 const COPILOT_PANE_KEY = "ci.pane.copilot";
 
 function readCopilotCollapsed(): boolean {
@@ -110,6 +109,7 @@ export default function App() {
     <div className="flex flex-col items-center gap-1">
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
+        const active = uiState.activePage === item.page;
         return (
           <button
             key={item.page}
@@ -117,7 +117,7 @@ export default function App() {
             aria-label={uiT(locale, item.key)}
             title={uiT(locale, item.key)}
             onClick={() => uiActions.setActivePage(item.page)}
-            className={`rounded-sm border p-1 ${uiState.activePage === item.page ? "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900" : "border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900"}`}
+            className={`ci-nav-item justify-center p-1.5 ${active ? "ci-nav-item-active" : ""}`}
           >
             <Icon size={14} />
           </button>
@@ -127,15 +127,21 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-full flex-col bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
-      <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-950">
+    <div className="ci-canvas flex h-full flex-col text-[var(--ci-text-primary)]">
+      <header className="ci-rail flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold tracking-tight">{t(locale, "app.name")}</span>
-          <span className="hidden shrink-0 border border-neutral-200 px-1.5 py-0.5 text-[10px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400 sm:inline">
+          <span className="ci-badge-neutral hidden shrink-0 px-1.5 py-0.5 text-[10px] sm:inline">
             {isMailClientEnv ? uiT(locale, "env.mailClient") : uiT(locale, "env.localDemo")}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <span
+            className="ci-badge-neutral hidden px-1.5 py-0.5 text-[10px] md:inline"
+            title={uiT(locale, "top.usageBadgeTitle", { used: telemetry.todayUsed.toLocaleString(), limit: telemetry.dailySoftCap.toLocaleString() })}
+          >
+            {uiT(locale, "top.usageBadge", { used: telemetry.todayUsed.toLocaleString() })}
+          </span>
           <TopSyncControls locale={locale} onOpenScope={() => setSyncModalOpen(true)} />
           <button type="button" onClick={() => uiActions.setManualOpen(true)} aria-label={uiT(locale, "top.manual")} title={uiT(locale, "top.manual")} className={iconButtonClass}>
             <BookOpen size={14} />
@@ -155,16 +161,16 @@ export default function App() {
         </div>
       </header>
       {telemetry.isSoftCapReached ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <div className="ci-badge-warn flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11px]">
           <span>
             <span className="font-semibold">{uiT(locale, "usage.capTitle")}</span>
             <span className="ml-2">{uiT(locale, "usage.capBody")}</span>
           </span>
           <div className="flex flex-wrap items-center gap-1">
-            <button type="button" onClick={tokenActions.resetTodayUsage} className="rounded-sm border border-amber-700 bg-amber-700 px-2 py-0.5 font-semibold text-white hover:bg-amber-800 dark:border-amber-500 dark:bg-amber-600 dark:text-amber-50 dark:hover:bg-amber-500">
+            <button type="button" onClick={tokenActions.resetTodayUsage} className="ci-btn ci-btn-primary px-2 py-0.5 font-semibold">
               {uiT(locale, "usage.resetTodayContinue")}
             </button>
-            <button type="button" onClick={tokenActions.overrideTodayCap} className="rounded-sm border border-amber-600 px-2 py-0.5 text-amber-800 hover:bg-amber-100 dark:border-amber-500 dark:text-amber-200 dark:hover:bg-amber-900">
+            <button type="button" onClick={tokenActions.overrideTodayCap} className="ci-btn px-2 py-0.5">
               {uiT(locale, "usage.continue")}
             </button>
           </div>
@@ -179,9 +185,10 @@ export default function App() {
           maxWidth={280}
           collapsedWidth={44}
           locale={locale}
+          surface="rail"
           collapsedContent={navCollapsed}
         >
-          <nav className="flex flex-col gap-0.5 px-1.5 pb-1.5 pt-9">
+          <nav className="flex flex-col gap-1 px-1.5 pb-1.5 pt-9">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = uiState.activePage === item.page;
@@ -190,7 +197,7 @@ export default function App() {
                   key={item.page}
                   type="button"
                   onClick={() => uiActions.setActivePage(item.page)}
-                  className={`flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs ${active ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-900"}`}
+                  className={`ci-nav-item text-xs ${active ? "ci-nav-item-active" : ""}`}
                 >
                   <Icon size={14} />
                   <span className="truncate">{uiT(locale, item.key)}</span>
@@ -199,7 +206,7 @@ export default function App() {
             })}
           </nav>
         </ResizablePane>
-        <div className="min-w-0 flex-1 overflow-y-auto">{renderPage()}</div>
+        <div className="ci-canvas min-w-0 flex-1 overflow-y-auto ci-scroll">{renderPage()}</div>
         <ResizablePane
           storageKey="ci.pane.copilot"
           side="right"
@@ -210,6 +217,7 @@ export default function App() {
           collapsed={copilotCollapsed}
           onCollapsedChange={setCopilotCollapsed}
           locale={locale}
+          surface="elevated"
         >
           <CopilotSidebar locale={locale} onCollapse={() => setCopilotCollapsed(true)} />
         </ResizablePane>

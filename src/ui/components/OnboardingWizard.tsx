@@ -17,14 +17,14 @@ type TestStatus = "idle" | "testing" | "success" | "failed";
 
 const STEP_TITLES = ["onboarding.step0.title", "onboarding.step1.title", "onboarding.step2.title", "onboarding.step3.title"] as const;
 const inputClass =
-  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1.5 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:border-neutral-100";
-const labelClass = "text-[11px] font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400";
+  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1.5 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
 const primaryClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300";
+  "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 ci-active dark:hover:bg-neutral-300";
 const secondaryClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "flex items-center gap-1 rounded-sm border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const stopClass =
-  "flex items-center gap-1 rounded-sm border border-red-500 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950";
+  "flex items-center gap-1 rounded-sm border border-red-500 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
 
 export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
   const [step, setStep] = useState(0);
@@ -113,8 +113,8 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
   ];
 
   return (
-    <div className="flex h-full items-start justify-center overflow-y-auto bg-neutral-50 px-4 py-8 dark:bg-neutral-950">
-      <div className="w-full max-w-3xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+    <div className="flex h-full items-start justify-center overflow-y-auto bg-neutral-50 px-4 py-8 dark:bg-[var(--ci-bg-canvas)]">
+      <div className="w-full max-w-3xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-2 dark:border-neutral-800">
           <div className="flex flex-1 flex-wrap gap-1">
             {STEP_TITLES.map((title, index) => (
@@ -130,24 +130,24 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
           {step === 0 ? (
             <div className="space-y-3">
               <h2 className="text-base font-semibold">{uiT(locale, "onboarding.step0.title")}</h2>
-              <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, "onboarding.step0.body")}</p>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "onboarding.step0.detected", { language: detectedLabel })}</p>
+              <p className="text-xs leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step0.body")}</p>
+              <p className="text-xs text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step0.detected", { language: detectedLabel })}</p>
               <p className={labelClass}>{uiT(locale, "onboarding.step0.language")}</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {languageOptions.map((option) => (
-                  <button key={option.code} type="button" disabled={localeBusy} onClick={() => void chooseLanguage(option.code)} className={`border px-4 py-4 text-left text-sm ${locale === option.code ? "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-neutral-900" : "border-neutral-200 hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"}`}>
+                  <button key={option.code} type="button" disabled={localeBusy} onClick={() => void chooseLanguage(option.code)} className={`border px-4 py-4 text-left text-sm ${locale === option.code ? "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-[var(--ci-bg-elevated)]" : "border-neutral-200 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:hover:bg-neutral-900"}`}>
                     {option.label}
                   </button>
                 ))}
               </div>
-              {localeBusy ? <p className="text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "common.loading")}</p> : null}
-              {localeError ? <p className="text-xs text-red-600 dark:text-red-400">{uiT(locale, "settings.saveError")}</p> : null}
+              {localeBusy ? <p className="text-xs text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</p> : null}
+              {localeError ? <p className="text-xs text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "settings.saveError")}</p> : null}
             </div>
           ) : null}
           {step === 1 ? (
             <div className="space-y-3">
               <h2 className="text-base font-semibold">{uiT(locale, "onboarding.step1.title")}</h2>
-              <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, "onboarding.step1.body")}</p>
+              <p className="text-xs leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step1.body")}</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="flex flex-col gap-1 sm:col-span-2">
                   <span className={labelClass}>{uiT(locale, "namedKeys.name")}</span>
@@ -166,7 +166,7 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
                   <input type="password" autoComplete="new-password" value={form.apiKey} placeholder={uiT(locale, "field.apiKeyPlaceholder")} onChange={(event) => setForm((previous) => ({ ...previous, apiKey: event.target.value }))} className={inputClass} />
                 </label>
               </div>
-              <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+              <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
                 <input type="checkbox" checked={reuseAll} onChange={(event) => setReuseAll(event.target.checked)} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100" />
                 {uiT(locale, "onboarding.step1.reuseForAll")}
               </label>
@@ -185,24 +185,24 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
                 <button type="button" onClick={uiActions.dismissOnboarding} className={secondaryClass}>{uiT(locale, "onboarding.step1.skip")}</button>
                 <button type="button" onClick={() => uiActions.openSettingsTab("models")} className={secondaryClass}>{uiT(locale, "onboarding.step1.detailedModels")}</button>
               </div>
-              {testStatus === "success" ? <p className="text-xs text-emerald-700 dark:text-emerald-400">{uiT(locale, "onboarding.step1.testSuccess")}</p> : null}
-              {testStatus === "failed" ? <p className="text-xs text-red-600 dark:text-red-400">{uiT(locale, "onboarding.step1.testFailed")}</p> : null}
+              {testStatus === "success" ? <p className="text-xs text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "onboarding.step1.testSuccess")}</p> : null}
+              {testStatus === "failed" ? <p className="text-xs text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "onboarding.step1.testFailed")}</p> : null}
               {testStatus === "failed" && form.apiKey.trim().length === 0 && tier1HasKey ? <p className="text-xs text-amber-700 dark:text-amber-400">{uiT(locale, "settings.reenterKeyHint")}</p> : null}
             </div>
           ) : null}
           {step === 2 ? (
             <div className="space-y-3">
               <h2 className="text-base font-semibold">{uiT(locale, "onboarding.step2.title")}</h2>
-              <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, "onboarding.step2.body")}</p>
+              <p className="text-xs leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step2.body")}</p>
               <button type="button" onClick={() => uiActions.setManualOpen(true)} className={primaryClass}><BookOpen size={13} />{uiT(locale, "onboarding.step2.read")}</button>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "onboarding.step2.copilotHint")}</p>
+              <p className="text-xs text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step2.copilotHint")}</p>
             </div>
           ) : null}
           {step === 3 ? (
             <div className="space-y-3">
               <h2 className="text-base font-semibold">{uiT(locale, "onboarding.step3.title")}</h2>
-              <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, "onboarding.step3.body")}</p>
-              {config !== undefined ? <OnboardingStepOrganize locale={locale} config={config} /> : <p className="text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "common.loading")}</p>}
+              <p className="text-xs leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step3.body")}</p>
+              {config !== undefined ? <OnboardingStepOrganize locale={locale} config={config} /> : <p className="text-xs text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</p>}
             </div>
           ) : null}
         </div>

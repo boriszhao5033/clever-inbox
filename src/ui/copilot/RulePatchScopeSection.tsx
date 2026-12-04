@@ -192,10 +192,10 @@ export function RulePatchScopeSection({ locale, patch, selectedOpIndices, radioN
   }
   return (
     <fieldset className="mt-2 border border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
-      <legend className="px-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      <legend className="px-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--ci-text-muted)]">
         {uiT(locale, "tool.rulePatchRerunLegend")}
       </legend>
-      <p className="text-[10px] leading-4 text-neutral-500 dark:text-neutral-400">{uiT(locale, "tool.rulePatchRerunHint")}</p>
+      <p className="text-[10px] leading-4 text-[var(--ci-text-muted)]">{uiT(locale, "tool.rulePatchRerunHint")}</p>
       <div className="mt-1 flex flex-col gap-1">
         <label className="flex items-start gap-2 text-[11px] leading-4">
           <input type="radio" name={radioName} className={RADIO} checked={scope === "future"} onChange={() => setScope("future")} />

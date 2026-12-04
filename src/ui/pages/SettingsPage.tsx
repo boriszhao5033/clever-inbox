@@ -1,3 +1,15 @@
+import { useState } from "react";
+import {
+  ChevronDown,
+  Cpu,
+  Gauge,
+  KeyRound,
+  Mailbox,
+  Search,
+  SlidersHorizontal,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { uiT, type LocaleCode, type UiKey } from "../../index";
 import { AccountAiDateSection } from "../components/AccountAiDateSection";
 import { GeneralPrefsSection } from "../components/GeneralPrefsSection";
@@ -11,59 +23,238 @@ export interface SettingsPageProps {
   locale: LocaleCode;
 }
 
-const TABS: readonly { id: SettingsTabId; key: UiKey }[] = [
-  { id: "keys", key: "settings.tab.keys" },
-  { id: "models", key: "settings.tab.models" },
-  { id: "general", key: "settings.tab.general" },
-  { id: "usage", key: "settings.tab.usage" },
+type CategoryId = Exclude<SettingsTabId, "usage">;
+
+interface SettingsCategory {
+  id: CategoryId;
+  labelKey: UiKey;
+  descKey: UiKey;
+  icon: LucideIcon;
+  keywords: string;
+}
+
+const CATEGORIES: readonly SettingsCategory[] = [
+  {
+    id: "keys",
+    labelKey: "settings.tab.keys",
+    descKey: "settings.nav.keys.desc",
+    icon: KeyRound,
+    keywords: "keys key api connection secret 密钥 连接 文件",
+  },
+  {
+    id: "models",
+    labelKey: "settings.tab.models",
+    descKey: "settings.nav.models.desc",
+    icon: Cpu,
+    keywords: "models model task slot assign 模型 任务 分配",
+  },
+  {
+    id: "general",
+    labelKey: "settings.tab.general",
+    descKey: "settings.nav.general.desc",
+    icon: SlidersHorizontal,
+    keywords: "general appearance theme language timezone 常规 外观 主题 语言 时区",
+  },
+  {
+    id: "accounts",
+    labelKey: "settings.tab.accounts",
+    descKey: "settings.nav.accounts.desc",
+    icon: Mailbox,
+    keywords: "accounts mailbox ai scope date 账户 邮箱 范围 日期",
+  },
+  {
+    id: "advanced",
+    labelKey: "settings.tab.usage",
+    descKey: "settings.nav.advanced.desc",
+    icon: Gauge,
+    keywords: "usage cache guard limit reset 用量 缓存 守护 上限 重置",
+  },
+  {
+    id: "maintenance",
+    labelKey: "settings.tab.maintenance",
+    descKey: "settings.nav.maintenance.desc",
+    icon: Wrench,
+    keywords: "maintenance rerun local onboarding guide 维护 重跑 本地 向导",
+  },
 ];
 
-const tabBase = "rounded-sm border px-2.5 py-1 text-xs";
-const tabActive =
-  "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const tabIdle =
-  "border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const DESC_BY_TAB: Record<CategoryId, UiKey> = {
+  keys: "settings.desc.keys",
+  models: "settings.desc.models",
+  general: "settings.desc.general",
+  accounts: "settings.desc.accounts",
+  advanced: "settings.desc.advanced",
+  maintenance: "settings.desc.maintenance",
+};
+
+function normalizeTab(tab: SettingsTabId): CategoryId {
+  return tab === "usage" ? "advanced" : tab;
+}
+
+function searchable(category: SettingsCategory, locale: LocaleCode): string {
+  return [
+    uiT(locale, category.labelKey),
+    uiT(locale, category.descKey),
+    category.keywords,
+  ].join(" ").toLowerCase();
+}
 
 export function SettingsPage({ locale }: SettingsPageProps) {
   const uiState = useUiState();
-  const tab = uiState.settingsTab;
+  const [query, setQuery] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const normalized = query.trim().toLowerCase();
+  const matched = normalized.length === 0
+    ? CATEGORIES
+    : CATEGORIES.filter((category) => searchable(category, locale).includes(normalized));
+  const activeTab = normalizeTab(uiState.settingsTab);
+  const visibleTab = matched.some((category) => category.id === activeTab)
+    ? activeTab
+    : matched[0]?.id ?? activeTab;
+
+  function selectTab(id: CategoryId): void {
+    uiActions.setSettingsTab(id);
+    setMenuOpen(false);
+  }
+
+  function reopenGuide(): void {
+    uiActions.setOnboardingCompleted(false);
+    uiActions.setOnboardingForceOpen(true);
+    uiActions.setActivePage("home");
+  }
+
+  function renderNav(): JSX.Element {
+    if (matched.length === 0) {
+      return <p className="px-2 py-3 text-[11px] ci-text-muted">{uiT(locale, "settings.search.empty")}</p>;
+    }
+    return (
+      <ul className="space-y-1">
+        {matched.map((category) => {
+          const Icon = category.icon;
+          const active = visibleTab === category.id;
+          return (
+            <li key={category.id}>
+              <button
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => selectTab(category.id)}
+                className={`ci-nav-item ${active ? "ci-nav-item-active" : ""}`}
+              >
+                <Icon size={14} className="shrink-0" />
+                <span className="truncate text-xs">{uiT(locale, category.labelKey)}</span>
+              </button>
+              <p className="px-6 pb-1 text-[10px] leading-4 ci-text-muted">{uiT(locale, category.descKey)}</p>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  function renderContent(): JSX.Element {
+    if (matched.length === 0) {
+      return (
+        <div className="ci-card px-4 py-6 text-center text-xs ci-text-muted">
+          {uiT(locale, "settings.search.empty")}
+        </div>
+      );
+    }
+    if (visibleTab === "keys") {
+      return (
+        <div className="space-y-4">
+          <NamedKeysSection locale={locale} />
+          <KeyFileDropzone locale={locale} />
+        </div>
+      );
+    }
+    if (visibleTab === "models") return <SlotConfigSection locale={locale} />;
+    if (visibleTab === "general") return <GeneralPrefsSection locale={locale} />;
+    if (visibleTab === "accounts") return <AccountAiDateSection locale={locale} />;
+    if (visibleTab === "advanced") return <UsageAndRerunSection locale={locale} mode="usage" />;
+    return (
+      <div className="space-y-4">
+        <UsageAndRerunSection locale={locale} mode="maintenance" />
+        <section className="ci-card p-3">
+          <h2 className="text-xs font-semibold">{uiT(locale, "settings.maintenance.guideTitle")}</h2>
+          <p className="mt-1 text-[11px] leading-5 ci-text-secondary">{uiT(locale, "settings.maintenance.guideDesc")}</p>
+          <button type="button" onClick={reopenGuide} className="ci-btn ci-btn-primary mt-2 px-2 py-1 text-[11px]">
+            {uiT(locale, "settings.maintenance.openGuide")}
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  const searchInput = (testId: string | undefined) => (
+    <div className="relative">
+      <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 ci-text-muted" />
+      <input
+        data-testid={testId}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={uiT(locale, "settings.search.placeholder")}
+        aria-label={uiT(locale, "settings.search.placeholder")}
+        className="ci-input py-1 pl-7 pr-7 text-xs"
+      />
+      {query.length > 0 ? (
+        <button
+          type="button"
+          onClick={() => setQuery("")}
+          aria-label={uiT(locale, "settings.search.clear")}
+          title={uiT(locale, "settings.search.clear")}
+          className="absolute right-1 top-1/2 -translate-y-1/2 p-1 ci-text-muted hover:text-[var(--ci-text-primary)]"
+        >
+          ×
+        </button>
+      ) : null}
+    </div>
+  );
 
   return (
-    <main className="h-full overflow-y-auto bg-white px-4 py-4 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 sm:px-6">
-      <header className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
-        <h1 className="text-base font-semibold tracking-tight">{uiT(locale, "settings.title")}</h1>
-        <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "settings.subtitle")}</p>
-      </header>
-      <div className="mt-3 flex flex-wrap items-center gap-1 border-b border-neutral-200 pb-3 dark:border-neutral-800" role="tablist">
-        {TABS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === entry.id}
-            onClick={() => uiActions.setSettingsTab(entry.id)}
-            className={`${tabBase} ${tab === entry.id ? tabActive : tabIdle}`}
-          >
-            {uiT(locale, entry.key)}
-          </button>
-        ))}
-      </div>
-      <div className="mt-4 space-y-4">
-        {tab === "keys" ? (
-          <>
-            <NamedKeysSection locale={locale} />
-            <KeyFileDropzone locale={locale} />
-          </>
+    <main className="ci-canvas flex h-full min-h-0 flex-col text-[var(--ci-text-primary)] md:flex-row">
+      <div className="border-b border-[var(--ci-border-default)] px-3 py-2 md:hidden">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((value) => !value)}
+          className="ci-btn w-full justify-between px-2 py-1.5 text-xs"
+          aria-expanded={menuOpen}
+        >
+          <span className="flex items-center gap-2">
+            <SlidersHorizontal size={14} />
+            {uiT(locale, "settings.mobile.menu")}
+          </span>
+          <ChevronDown size={14} className={menuOpen ? "rotate-180 transition-transform" : "transition-transform"} />
+        </button>
+        {menuOpen ? (
+          <div className="mt-2 space-y-2">
+            {searchInput(undefined)}
+            {renderNav()}
+          </div>
         ) : null}
-        {tab === "models" ? <SlotConfigSection locale={locale} /> : null}
-        {tab === "general" ? (
-          <>
-            <GeneralPrefsSection locale={locale} />
-            <AccountAiDateSection locale={locale} />
-          </>
-        ) : null}
-        {tab === "usage" ? <UsageAndRerunSection locale={locale} /> : null}
       </div>
+
+      <aside className="hidden w-[220px] shrink-0 flex-col gap-3 border-r border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] p-3 md:flex">
+        <div>
+          <h1 className="text-sm font-semibold tracking-tight">{uiT(locale, "settings.title")}</h1>
+          <p className="mt-0.5 text-[11px] ci-text-muted">{uiT(locale, "settings.subtitle")}</p>
+        </div>
+        {searchInput("settings-search-input")}
+        <nav className="min-h-0 flex-1 overflow-y-auto ci-scroll" aria-label={uiT(locale, "settings.title")}>
+          {renderNav()}
+        </nav>
+      </aside>
+
+      <section className="min-h-0 min-w-0 flex-1 overflow-y-auto ci-scroll">
+        <div className="mx-auto w-full max-w-[880px] px-4 py-4 sm:px-6">
+          <header className="border-b border-[var(--ci-border-default)] pb-3">
+            <h2 className="text-base font-semibold tracking-tight">
+              {uiT(locale, CATEGORIES.find((category) => category.id === visibleTab)?.labelKey ?? "settings.title")}
+            </h2>
+            <p className="mt-1 text-xs ci-text-secondary">{uiT(locale, DESC_BY_TAB[visibleTab])}</p>
+          </header>
+          <div className="mt-4 space-y-4">{renderContent()}</div>
+        </div>
+      </section>
     </main>
   );
 }

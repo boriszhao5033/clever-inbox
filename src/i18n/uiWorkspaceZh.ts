@@ -282,4 +282,13 @@ export const uiWorkspaceZh = {
   "data.blockedCleared": "已清空全部留痕。",
   "data.blockedClearedAt": "记录于 {date}",
   "data.blockedClearWarn": "清空后，之后同步可能重新导入这些邮件。确认继续？",
+
+  "briefing.fitContent": "适应内容",
+  "briefing.collapsedSummary": "{count} 份简报 · 最近 {date}",
+  "briefing.collapsedEmpty": "暂无简报",
+  "briefing.resizeHint": "拖拽调整简报高度，双击恢复默认",
+  "detail.relatedCollapse": "折叠关联邮件",
+  "detail.relatedExpand": "展开关联邮件",
+  "detail.rightResizeHint": "拖拽调整摘要与关联邮件的比例，双击恢复默认",
+  "pane.dragHintHeight": "拖拽调整高度",
 } as const;

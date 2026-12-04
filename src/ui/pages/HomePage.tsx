@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type ExtractedItem, type LocaleCode, type StoredEmail } from "../../index";
 import { EmailDetailSplitPane } from "../components/EmailDetailSplitPane";
@@ -15,10 +15,8 @@ export interface HomePageProps {
   locale: LocaleCode;
 }
 
-const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const PRIMARY_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
+const BUTTON_CLASS = "ci-btn px-2 py-1 text-[11px]";
+const PRIMARY_CLASS = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
 
 export function HomePage({ locale }: HomePageProps) {
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
@@ -38,7 +36,7 @@ export function HomePage({ locale }: HomePageProps) {
 
   if (emails === undefined || items === undefined || reports === undefined || config === undefined || namedKeys === undefined) {
     return (
-      <main className="flex h-full items-center justify-center bg-white text-xs text-neutral-500 dark:bg-neutral-950 dark:text-neutral-400">
+      <main className="ci-canvas flex h-full items-center justify-center text-xs ci-text-muted">
         {uiT(locale, "common.loading")}
       </main>
     );
@@ -91,13 +89,13 @@ export function HomePage({ locale }: HomePageProps) {
   }
 
   return (
-    <main className="flex h-full min-h-0 flex-col bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-2 dark:border-neutral-800">
+    <main data-testid="home-scroll-canvas" className="ci-canvas flex h-full min-h-0 flex-col overflow-y-auto">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-4 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h1 className="text-sm font-semibold tracking-tight">{uiT(locale, "nav.home")}</h1>
-          <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "home.statsEmails", { count: emailCount })}</span>
-          <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "home.statsItems", { count: items.length })}</span>
-          <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "home.statsReports", { count: reportCount })}</span>
+          <span className="text-[11px] ci-text-muted">{uiT(locale, "home.statsEmails", { count: emailCount })}</span>
+          <span className="text-[11px] ci-text-muted">{uiT(locale, "home.statsItems", { count: items.length })}</span>
+          <span className="text-[11px] ci-text-muted">{uiT(locale, "home.statsReports", { count: reportCount })}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {!isMailClientEnv && emailCount === 0 ? (
@@ -113,9 +111,9 @@ export function HomePage({ locale }: HomePageProps) {
         </div>
       </header>
       {clientWarning ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500 bg-amber-50 px-4 py-1 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <div className="ci-badge-warn flex shrink-0 items-center justify-between gap-2 px-4 py-1 text-[11px]">
           <span>{uiT(locale, "inbox.clientUnavailable")}</span>
-          <button type="button" onClick={() => setClientWarning(false)} className="rounded-sm border border-amber-600 px-1.5 py-0.5 hover:bg-amber-100 dark:border-amber-500 dark:hover:bg-amber-900">
+          <button type="button" onClick={() => setClientWarning(false)} className="ci-btn px-1.5 py-0.5">
             {uiT(locale, "common.close")}
           </button>
         </div>
@@ -133,11 +131,12 @@ export function HomePage({ locale }: HomePageProps) {
       <div className="shrink-0 px-4 pt-2">
         <TodayBriefingPanel reports={reports} hasEmails={emailCount > 0} locale={locale} autoReportOnStartup={uiState.autoReportOnStartup} />
       </div>
-      {emptyWorkspace ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <section className="border border-neutral-200 p-4 dark:border-neutral-800">
+      <div data-testid="home-mail-workspace" className="flex min-h-0 flex-1 flex-col" style={{ minHeight: "max(640px, 72vh)" }}>
+        <div className="flex min-h-0 flex-1 flex-col px-4 pb-3 pt-2">
+        {emptyWorkspace ? (
+          <section className="ci-card p-4">
             <h2 className="text-sm font-semibold">{uiT(locale, "page.home.placeholderTitle")}</h2>
-            <p className="mt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, "page.home.placeholderBody")}</p>
+            <p className="mt-2 text-xs leading-5 ci-text-secondary">{uiT(locale, "page.home.placeholderBody")}</p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" onClick={reopenGuide} className={BUTTON_CLASS}>
                 {uiT(locale, "home.openGuide")}
@@ -149,45 +148,45 @@ export function HomePage({ locale }: HomePageProps) {
               ) : null}
             </div>
           </section>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <ResizablePane
-            storageKey="ci.pane.inboxList"
-            side="left"
-            defaultWidth={360}
-            minWidth={260}
-            maxWidth={560}
-            collapsedWidth={40}
-            locale={locale}
-            title={uiT(locale, "inbox.allAccounts")}
-          >
-            <InboxListPane
-              emails={emails}
-              itemsByEmail={itemsByEmail}
-              rules={rules}
-              selectedEmailId={selectedEmailId}
-              activeAccount={activeAccount}
-              onSelectAccount={selectAccount}
-              onSelectEmail={selectEmail}
-              onOpenClient={(email) => void handleOpenClient(email)}
+        ) : (
+          <div className="flex min-h-0 flex-1 overflow-hidden border border-[var(--ci-border-default)]">
+            <ResizablePane
+              storageKey="ci.pane.inboxList"
+              side="left"
+              defaultWidth={360}
+              minWidth={260}
+              maxWidth={560}
+              collapsedWidth={40}
               locale={locale}
-            />
-          </ResizablePane>
-          <div className="flex min-h-0 min-w-0 flex-1">
-            <EmailDetailSplitPane
-              email={selectedEmail}
-              allEmails={emails}
-              itemsByEmail={itemsByEmail}
-              rules={rules}
-              locale={locale}
-              onSelectEmail={selectEmail}
-              onOpenClient={(email) => void handleOpenClient(email)}
-            />
+              title={uiT(locale, "inbox.allAccounts")}
+            >
+              <InboxListPane
+                emails={emails}
+                itemsByEmail={itemsByEmail}
+                rules={rules}
+                selectedEmailId={selectedEmailId}
+                activeAccount={activeAccount}
+                onSelectAccount={selectAccount}
+                onSelectEmail={selectEmail}
+                onOpenClient={(email) => void handleOpenClient(email)}
+                locale={locale}
+              />
+            </ResizablePane>
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <EmailDetailSplitPane
+                email={selectedEmail}
+                allEmails={emails}
+                itemsByEmail={itemsByEmail}
+                rules={rules}
+                locale={locale}
+                onSelectEmail={selectEmail}
+                onOpenClient={(email) => void handleOpenClient(email)}
+              />
+            </div>
           </div>
+        )}
         </div>
-      )}
+      </div>
     </main>
   );
 }
-

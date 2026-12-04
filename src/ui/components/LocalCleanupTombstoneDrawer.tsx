@@ -13,11 +13,11 @@ export interface LocalCleanupTombstoneDrawerProps {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
+  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const DANGER_BUTTON =
-  "rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950";
+  "rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
 
 export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDrawerProps) {
   const records = useLiveQuery(() => queries.listTombstones(), []);
@@ -85,22 +85,22 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
   }
 
   return (
-    <section className="mt-4 border border-neutral-200 dark:border-neutral-800">
+    <section className="mt-4 border border-[var(--ci-border-default)]">
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
       >
         <span className="text-xs font-semibold">{uiT(locale, "data.blockedPanelTitle", { count: list.length })}</span>
-        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+        <span className="text-[11px] text-[var(--ci-text-muted)]">
           {uiT(locale, open ? "data.blockedCollapse" : "data.blockedExpand")}
         </span>
       </button>
       {open ? (
-        <div className="border-t border-neutral-200 dark:border-neutral-800">
+        <div className="border-t border-[var(--ci-border-default)]">
           <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2">
             <label className="space-y-1">
-              <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupAccountLabel")}</span>
+              <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupAccountLabel")}</span>
               <select
                 value={accountId}
                 onChange={(event) => { setAccountId(event.target.value); setLimit(100); }}
@@ -111,7 +111,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupKeywordLabel")}</span>
+              <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupKeywordLabel")}</span>
               <input
                 value={keyword}
                 onChange={(event) => { setKeyword(event.target.value); setLimit(100); }}
@@ -121,7 +121,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
             </label>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
-            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+            <span className="text-[11px] text-[var(--ci-text-muted)]">
               {uiT(locale, "data.blockedShowing", { shown: shown.length, total: matched.length })}
             </span>
             <div className="flex flex-wrap items-center gap-1">
@@ -154,25 +154,25 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
             </div>
           </div>
           {confirmClear ? (
-            <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{uiT(locale, "data.blockedClearWarn")}</p>
+            <p className="px-3 pb-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "data.blockedClearWarn")}</p>
           ) : null}
           {message !== null ? (
-            <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{message}</p>
+            <p className="px-3 pb-2 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{message}</p>
           ) : null}
           {error !== null ? (
-            <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{error}</p>
+            <p className="px-3 pb-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>
           ) : null}
           {list.length === 0 ? (
-            <p className="px-3 pb-3 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.blockedEmpty")}</p>
+            <p className="px-3 pb-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.blockedEmpty")}</p>
           ) : matched.length === 0 ? (
-            <p className="px-3 pb-3 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.blockedFilteredEmpty")}</p>
+            <p className="px-3 pb-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.blockedFilteredEmpty")}</p>
           ) : (
             <ul className="divide-y divide-neutral-200 border-t border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
               {shown.map((record) => (
                 <li key={record.emailId} className="flex items-start justify-between gap-2 px-3 py-2">
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium">{record.subject || uiT(locale, "inbox.unmatched")}</p>
-                    <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
+                    <p className="truncate text-[11px] text-[var(--ci-text-muted)]">
                       {record.sender} · {record.accountName ?? record.accountId} · {uiT(locale, "data.blockedClearedAt", { date: new Date(record.clearedAt).toLocaleString(locale) })}
                     </p>
                   </div>

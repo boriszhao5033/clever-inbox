@@ -33,13 +33,13 @@ export interface ArchiveAndBackupSectionProps {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
-const LABEL_CLASS = "text-[11px] text-neutral-500 dark:text-neutral-400";
+  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100";
+const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const DANGER_PRIMARY =
   "rounded-sm border border-red-600 bg-red-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-700 dark:bg-red-700 dark:hover:bg-red-600";
-const SECTION_CLASS = "mt-4 border border-neutral-200 dark:border-neutral-800";
+const SECTION_CLASS = "mt-4 border border-[var(--ci-border-default)]";
 const DAY_MS = 86_400_000;
 const PRIORITIES: readonly RulePriority[] = ["high", "medium", "low"];
 const TIME_OPTIONS = [
@@ -283,16 +283,16 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
       <section className={SECTION_CLASS}>
         <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
           <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.localCleanupTitle")}</h2>
-          <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.localCleanupDesc")}</p>
+          <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.localCleanupDesc")}</p>
         </div>
-        <div className="border-b border-amber-500 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <div className="border-b border-amber-500 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">
           {uiT(locale, "data.cleanupSafetyBanner")}
         </div>
 
         <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold">{uiT(locale, "data.cleanupStagesTitle")}</span>
-            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupLibraryTotal", { count: libraryCounts.total })}</span>
+            <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupLibraryTotal", { count: libraryCounts.total })}</span>
             <div className="flex flex-wrap items-center gap-1">
               <button type="button" onClick={() => setStages([...ALL_CLEANUP_STAGES])} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupSelectAllStages")}</button>
               <button type="button" onClick={() => setStages([])} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupClearStages")}</button>
@@ -300,12 +300,12 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
           </div>
           <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
             {STAGE_META.map((entry) => (
-              <label key={entry.stage} className="flex items-center justify-between gap-2 text-[11px] text-neutral-700 dark:text-neutral-300">
+              <label key={entry.stage} className="flex items-center justify-between gap-2 text-[11px] text-[var(--ci-text-secondary)]">
                 <span className="flex items-center gap-1">
                   <input type="checkbox" checked={stages.includes(entry.stage)} onChange={(event) => toggleStage(entry.stage, event.target.checked)} />
                   {uiT(locale, entry.key)}
                 </span>
-                <span className="text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupStageCount", { count: libraryCounts[entry.stage] })}</span>
+                <span className="text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupStageCount", { count: libraryCounts[entry.stage] })}</span>
               </label>
             ))}
           </div>
@@ -318,22 +318,22 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
               <button type="button" onClick={() => setSelectedTags([])} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupClearTags")}</button>
             </div>
             <div className="max-h-40 overflow-y-auto border border-neutral-200 p-1 dark:border-neutral-800">
-              <label className="flex items-center gap-1 text-[11px] text-neutral-700 dark:text-neutral-300">
+              <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
                 <input type="checkbox" checked={selectedTags.includes("__untagged__")} onChange={(event) => toggleTag("__untagged__", event.target.checked)} />
                 {uiT(locale, "data.cleanupNoTags")}
               </label>
               {tagOptions.length === 0 ? null : tagOptions.map((option) => (
-                <label key={option.value} className="flex items-center gap-1 text-[11px] text-neutral-700 dark:text-neutral-300">
+                <label key={option.value} className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
                   <input type="checkbox" checked={selectedTags.includes(option.value)} onChange={(event) => toggleTag(option.value, event.target.checked)} />
                   <span className="truncate">{option.label}</span>
                 </label>
               ))}
             </div>
-            <p className="text-[10px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupTagsHint")}</p>
+            <p className="text-[10px] text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupTagsHint")}</p>
           </div>
           <div className="space-y-1">
             <span className="text-xs font-semibold">{uiT(locale, "data.cleanupPriorityTitle")}</span>
-            <div className="flex flex-wrap gap-3 text-[11px] text-neutral-700 dark:text-neutral-300">
+            <div className="flex flex-wrap gap-3 text-[11px] text-[var(--ci-text-secondary)]">
               {PRIORITIES.map((priority) => (
                 <label key={priority} className="flex items-center gap-1">
                   <input type="checkbox" checked={priorities.includes(priority)} onChange={(event) => togglePriority(priority, event.target.checked)} />
@@ -341,7 +341,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
                 </label>
               ))}
             </div>
-            <p className="text-[10px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupPriorityHint")}</p>
+            <p className="text-[10px] text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupPriorityHint")}</p>
           </div>
         </div>
 
@@ -375,38 +375,38 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
             <span className={LABEL_CLASS}>{uiT(locale, "data.cleanupKeywordLabel")}</span>
             <input value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder={uiT(locale, "data.cleanupKeywordPlaceholder")} className={INPUT_CLASS} />
           </label>
-          <label className="flex items-center gap-1 self-end text-[11px] text-neutral-700 dark:text-neutral-300">
+          <label className="flex items-center gap-1 self-end text-[11px] text-[var(--ci-text-secondary)]">
             <input type="checkbox" checked={onlyIgnored} onChange={(event) => setOnlyIgnored(event.target.checked)} />
             {uiT(locale, "data.cleanupOnlyIgnored")}
           </label>
         </div>
         {invalidDateRange ? (
-          <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{uiT(locale, "data.cleanupDateRangeInvalid")}</p>
+          <p className="px-3 pb-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "data.cleanupDateRangeInvalid")}</p>
         ) : null}
 
         <div className="border-b border-neutral-200 p-3 dark:border-neutral-800">
           <span className="text-xs font-semibold">{uiT(locale, "data.cleanupModeTitle")}</span>
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className={`cursor-pointer border p-2 text-[11px] ${mode === "hard_clear" ? "border-neutral-900 dark:border-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
+            <label className={`cursor-pointer border p-2 text-[11px] ${mode === "hard_clear" ? "border-[var(--ci-border-default)]" : "border-[var(--ci-border-default)]"}`}>
               <span className="flex items-center gap-1 font-medium">
                 <input type="radio" name="cleanup-mode" checked={mode === "hard_clear"} onChange={() => setMode("hard_clear")} />
                 {uiT(locale, "data.cleanupModeHard")}
               </span>
-              <span className="mt-1 block text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupModeHardDesc")}</span>
+              <span className="mt-1 block text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupModeHardDesc")}</span>
             </label>
-            <label className={`cursor-pointer border p-2 text-[11px] ${mode === "tombstone_clear" ? "border-neutral-900 dark:border-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
+            <label className={`cursor-pointer border p-2 text-[11px] ${mode === "tombstone_clear" ? "border-[var(--ci-border-default)]" : "border-[var(--ci-border-default)]"}`}>
               <span className="flex items-center gap-1 font-medium">
                 <input type="radio" name="cleanup-mode" checked={mode === "tombstone_clear"} onChange={() => setMode("tombstone_clear")} />
                 {uiT(locale, "data.cleanupModeBlock")}
               </span>
-              <span className="mt-1 block text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupModeBlockDesc")}</span>
+              <span className="mt-1 block text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupModeBlockDesc")}</span>
             </label>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1 text-[11px] text-neutral-700 dark:text-neutral-300">
+            <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
               <input type="checkbox" checked={backupBefore} onChange={(event) => setBackupBefore(event.target.checked)} />
               {uiT(locale, "data.cleanupBackupBefore")}
             </label>
@@ -417,10 +417,10 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
           </button>
         </div>
         {matchedCount === 0 ? (
-          <p className="px-3 pb-2 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupNoMatches")}</p>
+          <p className="px-3 pb-2 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupNoMatches")}</p>
         ) : null}
-        {error === null ? null : <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{error}</p>}
-        {message === null ? null : <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{message}</p>}
+        {error === null ? null : <p className="px-3 pb-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>}
+        {message === null ? null : <p className="px-3 pb-2 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{message}</p>}
       </section>
 
       <LocalCleanupTombstoneDrawer locale={locale} />
@@ -428,7 +428,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
       <section className={SECTION_CLASS}>
         <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
           <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.backupTitle")}</h2>
-          <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.backupDesc")}</p>
+          <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.backupDesc")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 p-3">
           <button type="button" onClick={() => void exportBackup()} className={BUTTON_CLASS}>{uiT(locale, "data.backupExport")}</button>
@@ -437,13 +437,13 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
             <input type="file" accept=".json,application/json" onChange={(event) => void importBackup(event)} className="hidden" />
           </label>
         </div>
-        {backupError === null ? null : <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{backupError}</p>}
-        {backupMessage === null ? null : <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{backupMessage}</p>}
+        {backupError === null ? null : <p className="px-3 pb-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{backupError}</p>}
+        {backupMessage === null ? null : <p className="px-3 pb-2 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{backupMessage}</p>}
       </section>
 
       {confirmOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="cleanup-confirm-title">
-          <div className="w-full max-w-lg rounded-sm border border-neutral-300 bg-white p-4 text-neutral-900 shadow-lg dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100">
+          <div className="w-full max-w-lg rounded-sm border border-neutral-300 bg-white p-4 text-neutral-900 shadow-lg dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
             <h3 id="cleanup-confirm-title" className="text-sm font-semibold">{uiT(locale, "data.cleanupConfirmTitle")}</h3>
             <p className="mt-2 text-xs font-medium">{uiT(locale, "data.cleanupConfirmCounts", { emails: confirmedEmailIds.length, items: confirmedItemCount })}</p>
             <div className="mt-2 text-[11px]">
@@ -452,16 +452,16 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
                 {STAGE_META.map((entry) => (
                   <li key={entry.stage} className="flex items-center justify-between gap-2">
                     <span>{uiT(locale, entry.key)}</span>
-                    <span className="text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupStageCount", { count: plan.stageCounts[entry.stage] })}</span>
+                    <span className="text-[var(--ci-text-muted)]">{uiT(locale, "data.cleanupStageCount", { count: plan.stageCounts[entry.stage] })}</span>
                   </li>
                 ))}
               </ul>
             </div>
             <div className="mt-2 border border-neutral-200 p-2 text-[11px] dark:border-neutral-800">
               <p className="font-medium">{uiT(locale, mode === "tombstone_clear" ? "data.cleanupModeBlock" : "data.cleanupModeHard")}</p>
-              <p className="mt-1 text-neutral-500 dark:text-neutral-400">{uiT(locale, mode === "tombstone_clear" ? "data.cleanupModeBlockDesc" : "data.cleanupModeHardDesc")}</p>
+              <p className="mt-1 text-[var(--ci-text-muted)]">{uiT(locale, mode === "tombstone_clear" ? "data.cleanupModeBlockDesc" : "data.cleanupModeHardDesc")}</p>
             </div>
-            <p className="mt-2 border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            <p className="mt-2 border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">
               {uiT(locale, "data.cleanupConfirmSafety")}
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">

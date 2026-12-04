@@ -15,31 +15,31 @@ export function CopilotMessageList({ locale, session, busy, onRetry }: CopilotMe
   if (!hasContent) {
     return (
       <div className="border border-neutral-200 p-3 dark:border-neutral-800">
-        <p className="text-[11px] leading-5 text-neutral-500 dark:text-neutral-400">{uiT(locale, "copilot.demoHint")}</p>
+        <p className="text-[11px] leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "copilot.demoHint")}</p>
       </div>
     );
   }
   return (
     <div className="flex flex-col gap-2">
       {session.compressedSummary.length > 0 ? (
-        <div className="border border-neutral-300 bg-neutral-50 px-2 py-1.5 text-[11px] leading-4 text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
+        <div className="border border-neutral-300 bg-neutral-50 px-2 py-1.5 text-[11px] leading-4 text-neutral-600 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-300">
           <span className="mb-1 block font-semibold uppercase tracking-wide">{uiT(locale, "copilot.compressedNote")}</span>
           <span className="line-clamp-6 whitespace-pre-wrap">{session.compressedSummary}</span>
         </div>
       ) : null}
       {session.turns.map((turn) => {
         const error = turn.error;
-        const userName = "self-end border border-neutral-300 bg-neutral-50 px-2 py-1.5 text-xs leading-5 dark:border-neutral-700 dark:bg-neutral-900";
+        const userName = "self-end border border-neutral-300 bg-neutral-50 px-2 py-1.5 text-xs leading-5 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)]";
         const assistantName = "border border-neutral-200 px-2 py-1.5 dark:border-neutral-800";
         const errorName = "border border-red-500 px-2 py-1.5 dark:border-red-500";
         return (
           <article key={turn.id} className={error !== undefined ? errorName : turn.role === "user" ? userName : assistantName}>
             {error !== undefined ? (
               <div className="flex flex-col gap-1">
-                <span className="text-[11px] font-semibold text-red-600 dark:text-red-400">{uiT(locale, "copilot.errorTitle")}</span>
+                <span className="text-[11px] font-semibold text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "copilot.errorTitle")}</span>
                 <span className="text-xs leading-5 text-red-700 dark:text-red-300">{error.summary}</span>
                 <button type="button" disabled={busy} onClick={() => onRetry(error.retryPrompt)}
-                  className="self-start rounded-sm border border-red-500 px-2 py-0.5 text-[11px] text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950">
+                  className="self-start rounded-sm border border-red-500 px-2 py-0.5 text-[11px] text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950">
                   {uiT(locale, "copilot.retry")}
                 </button>
               </div>

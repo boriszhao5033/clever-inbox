@@ -8,9 +8,9 @@ export interface TopSyncControlsProps {
 }
 
 const toolButtonClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "flex items-center gap-1 rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const stopButtonClass =
-  "flex items-center gap-1 rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950";
+  "flex items-center gap-1 rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
 
 export function TopSyncControls({ locale, onOpenScope }: TopSyncControlsProps) {
   const jobState = useJobState();
@@ -18,10 +18,10 @@ export function TopSyncControls({ locale, onOpenScope }: TopSyncControlsProps) {
   if (jobState.running && jobState.jobKind === "sync") {
     return (
       <>
-        <span className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
+        <span className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
           <Loader size={12} className="animate-spin" />
           <span className="hidden sm:inline">{uiT(locale, jobState.phaseKey)}</span>
-          <span className="tabular-nums text-neutral-500 dark:text-neutral-400">{uiT(locale, "status.progress", { completed: jobState.completed, total: jobState.total })}</span>
+          <span className="tabular-nums text-[var(--ci-text-muted)]">{uiT(locale, "status.progress", { completed: jobState.completed, total: jobState.total })}</span>
         </span>
         <button type="button" onClick={stopActiveJob} className={stopButtonClass}>
           <CircleStop size={12} />

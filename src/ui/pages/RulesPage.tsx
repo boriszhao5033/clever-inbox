@@ -22,14 +22,14 @@ export interface RulesPageProps {
 }
 
 const INPUT_CLASS =
-  "rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
-const LABEL_CLASS = "text-[11px] text-neutral-500 dark:text-neutral-400";
+  "rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const PRIMARY_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
+  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
 const BADGE_CLASS = "border border-neutral-200 px-1.5 py-0.5 text-[10px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-300";
-const SECTION_CLASS = "mt-4 border border-neutral-200 dark:border-neutral-800";
+const SECTION_CLASS = "mt-4 border border-[var(--ci-border-default)]";
 
 export function RulesPage({ locale }: RulesPageProps) {
   const emailRows = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
@@ -108,13 +108,13 @@ export function RulesPage({ locale }: RulesPageProps) {
   }
 
   return (
-    <main className="h-full overflow-y-auto bg-white px-4 py-4 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 sm:px-6">
+    <main className="h-full overflow-y-auto bg-white px-4 py-4 text-neutral-900 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 sm:px-6">
       <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-neutral-200 pb-3 dark:border-neutral-800">
         <h1 className="text-base font-semibold tracking-tight">{uiT(locale, "nav.rules")}</h1>
-        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "rules.activeCount", { enabled: rules.filter((rule) => rule.enabled).length, total: rules.length })}</span>
+        <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "rules.activeCount", { enabled: rules.filter((rule) => rule.enabled).length, total: rules.length })}</span>
       </header>
-      {error === null ? null : <p className="mt-2 text-[11px] text-red-600 dark:text-red-400">{error}</p>}
-      {notice === null ? null : <p className="mt-2 text-[11px] text-emerald-700 dark:text-emerald-400">{notice}</p>}
+      {error === null ? null : <p className="mt-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>}
+      {notice === null ? null : <p className="mt-2 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{notice}</p>}
 
       <section className={SECTION_CLASS}>
         <div className="border-b border-neutral-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-neutral-800">{uiT(locale, "rules.filterTitle")}</div>
@@ -126,16 +126,16 @@ export function RulesPage({ locale }: RulesPageProps) {
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "rules.allPriorities")}</span><select value={filters.priority} onChange={(event) => updateFilters({ priority: event.target.value })} className={INPUT_CLASS}><option value="">{uiT(locale, "rules.allPriorities")}</option><option value="high">{uiT(locale, "override.priorityHigh")}</option><option value="medium">{uiT(locale, "override.priorityMedium")}</option><option value="low">{uiT(locale, "override.priorityLow")}</option></select></label>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
-          <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300"><input type="checkbox" checked={filters.includeIgnored} onChange={(event) => updateFilters({ includeIgnored: event.target.checked })} />{uiT(locale, "rules.includeIgnored")}</label>
-          <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "rules.matchedCount", { count: rows.length })}</span>
+          <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]"><input type="checkbox" checked={filters.includeIgnored} onChange={(event) => updateFilters({ includeIgnored: event.target.checked })} />{uiT(locale, "rules.includeIgnored")}</label>
+          <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "rules.matchedCount", { count: rows.length })}</span>
         </div>
         <div className="max-h-[320px] divide-y divide-neutral-200 overflow-y-auto border-t border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-          {rows.length === 0 ? <p className="px-3 py-3 text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "inbox.emptyFiltered")}</p> : rows.map((row) => (
+          {rows.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "inbox.emptyFiltered")}</p> : rows.map((row) => (
             <div key={row.email.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
               <div className="min-w-0 space-y-1">
                 <p className="truncate text-xs font-medium">{row.title}</p>
                 <TagBadgeGroup rules={rules} ruleIds={row.items.map((item) => item.ruleId)} extraTags={overrides[row.email.id]?.extraTags} locale={locale} />
-                <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">{row.email.sender} · {formatDateTime(row.email.receivedAt, locale)}</p>
+                <p className="truncate text-[11px] text-[var(--ci-text-muted)]">{row.email.sender} · {formatDateTime(row.email.receivedAt, locale)}</p>
               </div>
               <button type="button" onClick={() => inspectInInbox(row.email.id)} className={BUTTON_CLASS}>{uiT(locale, "rules.inspectInInbox")}</button>
             </div>
@@ -150,12 +150,12 @@ export function RulesPage({ locale }: RulesPageProps) {
         </div>
         <div className="p-3">
           {editorRule !== undefined ? <RuleEditorForm locale={locale} rule={editorRule} onClose={() => setEditorRule(undefined)} /> : null}
-          {rules.length === 0 ? <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">{uiT(locale, "rules.emptyRules")}</p> : (
+          {rules.length === 0 ? <p className="mt-2 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "rules.emptyRules")}</p> : (
             <div className="mt-2 divide-y divide-neutral-200 border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
               {rules.map((rule) => (
                 <div key={rule.id} className="space-y-2 p-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="h-3 w-3 shrink-0 border border-neutral-300 dark:border-neutral-700" style={{ backgroundColor: safeColor(rule.color) }} />
+                    <span className="h-3 w-3 shrink-0 border border-[var(--ci-border-default)]" style={{ backgroundColor: safeColor(rule.color) }} />
                     <span className="min-w-0 flex-1 truncate text-xs font-medium">{rule.name}</span>
                     <span className={BADGE_CLASS}>{priorityLabel(locale, rule.priority)}</span>
                     <span className={BADGE_CLASS}>{displayModeLabel(locale, rule.display_mode)}</span>
@@ -175,12 +175,12 @@ export function RulesPage({ locale }: RulesPageProps) {
 
       <section className={SECTION_CLASS}>
         <div className="border-b border-neutral-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-neutral-800">{uiT(locale, "rules.historyTitle")}</div>
-        <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
+        <ul className="divide-y divide-[var(--ci-border-subtle)]">
           {(snapshots ?? []).slice(0, 10).map((snapshot) => {
             const id = snapshot.id;
             return id === undefined ? null : (
               <li key={id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <div className="min-w-0"><p className="text-[11px] text-neutral-500 dark:text-neutral-400">{formatDateTime(snapshot.createdAt, locale)}</p><p className="truncate text-xs">{snapshot.patchSummary}</p></div>
+                <div className="min-w-0"><p className="text-[11px] text-[var(--ci-text-muted)]">{formatDateTime(snapshot.createdAt, locale)}</p><p className="truncate text-xs">{snapshot.patchSummary}</p></div>
                 <button type="button" onClick={() => void rollback(id)} className={BUTTON_CLASS}>{uiT(locale, "rules.rollback")}</button>
               </li>
             );

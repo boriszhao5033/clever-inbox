@@ -99,4 +99,7 @@ export const uiShellZh = {
   "sync.scope.firstImport": "这是首次导入。请保持此页面打开。你随时可以停止同步，所有已保存的邮件都会被完整保留。",
   "sync.scope.cancel": "取消",
   "sync.scope.start": "开始同步",
+
+  "top.usageBadge": "今日 {used}",
+  "top.usageBadgeTitle": "今日已用 {used} / {limit}",
 } as const;

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, CircleStop, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { ChevronDown, ChevronRight, CircleStop, Maximize2, RefreshCw } from "lucide-react";
 import { uiT, type LocaleCode, type ReportTimeScope, type StoredReport, type UiKey } from "../../index";
 import { getSavedReportCheckpointTs } from "../services/runtimeSupport";
 import { queries, runReportJob, stopActiveJob, store, useJobState } from "../services/runtime";
@@ -34,14 +34,12 @@ interface PendingConfirmation {
 
 let startupReportTriggered = false;
 
-const BUTTON_CLASS =
-  "flex items-center gap-1 rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const STOP_CLASS =
-  "flex items-center gap-1 rounded-sm border border-red-500/70 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950";
-const CHIP_BASE = "rounded-sm border px-1.5 py-0.5 text-[11px]";
-const CHIP_ACTIVE = "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const CHIP_IDLE = "border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const INPUT_CLASS = "rounded-sm border border-neutral-200 bg-white px-1 py-0.5 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
+const COLLAPSED_KEY = "ci.briefing.collapsed";
+const FIT_CONTENT_KEY = "ci.briefing.fitContent";
+const HEIGHT_KEY = "ci.briefing.height";
+const DEFAULT_HEIGHT = 220;
+const MIN_HEIGHT = 110;
+const MAX_HEIGHT = 720;
 
 const SCOPE_MODES: readonly { id: BriefingScopeMode; key: UiKey }[] = [
   { id: "since", key: "briefing.scope.since" },
@@ -50,6 +48,49 @@ const SCOPE_MODES: readonly { id: BriefingScopeMode; key: UiKey }[] = [
   { id: "range", key: "briefing.scope.range" },
   { id: "all", key: "briefing.scope.all" },
 ];
+
+function clampHeight(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_HEIGHT;
+  return Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, value));
+}
+
+function readCollapsed(): boolean {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    return localStorage.getItem(COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function readFitContent(): boolean {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    return localStorage.getItem(FIT_CONTENT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function readHeight(): number {
+  try {
+    if (typeof localStorage === "undefined") return DEFAULT_HEIGHT;
+    const raw = localStorage.getItem(HEIGHT_KEY);
+    if (raw === null) return DEFAULT_HEIGHT;
+    return clampHeight(Number(raw));
+  } catch {
+    return DEFAULT_HEIGHT;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(key, value);
+  } catch {
+    return;
+  }
+}
 
 function isSameLocalDay(timestamp: number, now: Date): boolean {
   const date = new Date(timestamp);
@@ -63,13 +104,61 @@ function formatDate(timestamp: number, locale: LocaleCode): string {
 export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnStartup }: TodayBriefingPanelProps) {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
+  const [fitContent, setFitContent] = useState<boolean>(readFitContent);
+  const [height, setHeight] = useState<number>(readHeight);
+  const [dragging, setDragging] = useState(false);
   const [scope, setScope] = useState<BriefingScopeValue>(defaultBriefingScopeValue);
   const [pending, setPending] = useState<PendingConfirmation | null>(null);
   const [sinceHint, setSinceHint] = useState(false);
+  const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
   const latest = reports[0];
   const hasTodayReport = latest !== undefined && isSameLocalDay(latest.createdAt, new Date());
   const reportRunning = jobState.running && jobState.jobKind === "report";
+
+  useEffect(() => {
+    writeStorage(COLLAPSED_KEY, collapsed ? "1" : "0");
+  }, [collapsed]);
+
+  useEffect(() => {
+    writeStorage(FIT_CONTENT_KEY, fitContent ? "1" : "0");
+  }, [fitContent]);
+
+  useEffect(() => {
+    writeStorage(HEIGHT_KEY, String(clampHeight(height)));
+  }, [height]);
+
+  useEffect(() => {
+    function handleMove(event: MouseEvent): void {
+      const drag = dragRef.current;
+      if (drag === null) return;
+      const next = clampHeight(drag.startHeight + (event.clientY - drag.startY));
+      setHeight(next);
+      setFitContent(false);
+      writeStorage(HEIGHT_KEY, String(next));
+      writeStorage(FIT_CONTENT_KEY, "0");
+    }
+    function handleUp(): void {
+      if (dragRef.current === null) return;
+      dragRef.current = null;
+      setDragging(false);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    }
+    function handleBlur(): void {
+      handleUp();
+    }
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    window.addEventListener("blur", handleBlur);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+      window.removeEventListener("blur", handleBlur);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+  }, []);
 
   async function loadStats(value: BriefingScopeValue): Promise<PendingConfirmation> {
     const [items, emails] = await Promise.all([
@@ -120,95 +209,153 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
     setPending(null);
   }
 
+  function startDrag(event: ReactMouseEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    dragRef.current = { startY: event.clientY, startHeight: height };
+    setDragging(true);
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "ns-resize";
+  }
+
+  function resetHeight(): void {
+    setHeight(DEFAULT_HEIGHT);
+    setFitContent(false);
+    writeStorage(HEIGHT_KEY, String(DEFAULT_HEIGHT));
+    writeStorage(FIT_CONTENT_KEY, "0");
+  }
+
   const disabled = jobState.running || !hasEmails;
   const refreshButton = (
-    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className={BUTTON_CLASS}>
+    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className="ci-btn px-1.5 py-0.5 text-[11px]">
       <RefreshCw size={11} />
       {uiT(locale, "briefing.refresh")}
     </button>
   );
   const generateButton = (
-    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className={BUTTON_CLASS}>
+    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className="ci-btn px-1.5 py-0.5 text-[11px]">
       <RefreshCw size={11} />
       {uiT(locale, "briefing.generateFirst")}
     </button>
   );
   const stopButton = (
-    <button type="button" onClick={stopActiveJob} className={STOP_CLASS}>
+    <button type="button" onClick={stopActiveJob} className="ci-btn ci-btn-danger px-1.5 py-0.5 text-[11px]">
       <CircleStop size={11} />
       {uiT(locale, "top.stop")}
     </button>
   );
+  const collapseLabel = uiT(locale, collapsed ? "briefing.expand" : "briefing.collapse");
+  const collapseButton = (
+    <button
+      type="button"
+      data-testid="briefing-collapse-toggle"
+      aria-expanded={!collapsed}
+      aria-label={collapseLabel}
+      title={collapseLabel}
+      onClick={() => setCollapsed((value) => !value)}
+      className="ci-btn px-1.5 py-0.5 text-[11px]"
+    >
+      {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+      {collapseLabel}
+    </button>
+  );
+  const compactSummary = latest === undefined
+    ? uiT(locale, "briefing.collapsedEmpty")
+    : uiT(locale, "briefing.collapsedSummary", { count: reports.length, date: formatDate(latest.createdAt, locale) });
 
   return (
-    <section className="border border-neutral-200 dark:border-neutral-800">
-      <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-2 py-1 dark:border-neutral-800">
-        <span className="flex min-w-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300">
+    <section className="ci-card overflow-hidden" data-collapsed={collapsed ? "true" : "false"}>
+      <div className={`flex items-center justify-between gap-2 px-2 ${collapsed ? "py-1" : "border-b border-[var(--ci-border-default)] py-1"}`}>
+        <span className="flex min-w-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide ci-text-secondary">
           {uiT(locale, "briefing.title")}
-          {reportRunning ? <span className="font-normal normal-case text-neutral-500 dark:text-neutral-400">{uiT(locale, "briefing.generating")}</span> : null}
+          {reportRunning ? (
+            <span className="font-normal normal-case ci-text-muted">{uiT(locale, "briefing.generating")}</span>
+          ) : (
+            <span className="truncate font-normal normal-case ci-text-muted">{compactSummary}</span>
+          )}
         </span>
         <div className="flex shrink-0 items-center gap-1">
-          {reportRunning ? stopButton : latest !== undefined ? refreshButton : null}
-          <button
-            type="button"
-            onClick={() => setCollapsed((value) => !value)}
-            className="flex items-center gap-0.5 rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900"
-          >
-            {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-            {uiT(locale, collapsed ? "briefing.expand" : "briefing.collapse")}
-          </button>
+          {reportRunning ? stopButton : latest !== undefined && !collapsed ? refreshButton : null}
+          {!collapsed ? (
+            <button
+              type="button"
+              onClick={() => setFitContent((value) => !value)}
+              aria-pressed={fitContent}
+              className={`ci-seg-btn ${fitContent ? "ci-seg-btn-active" : ""}`}
+            >
+              <Maximize2 size={11} />
+              <span className="ml-1">{uiT(locale, "briefing.fitContent")}</span>
+            </button>
+          ) : null}
+          {collapseButton}
         </div>
       </div>
       {collapsed ? null : (
-        <div className="space-y-2 px-2 py-1.5">
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "briefing.scope.label")}</span>
-            {SCOPE_MODES.map((entry) => (
-              <button key={entry.id} type="button" onClick={() => chooseScope(entry.id)} className={`${CHIP_BASE} ${scope.mode === entry.id ? CHIP_ACTIVE : CHIP_IDLE}`}>
-                {uiT(locale, entry.key)}
+        <>
+          <div
+            className={`space-y-2 px-2 py-1.5 ${fitContent ? "max-h-none" : ""}`}
+            style={fitContent ? { maxHeight: "none" } : { height: `${height}px`, overflowY: "auto" }}
+          >
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[11px] ci-text-muted">{uiT(locale, "briefing.scope.label")}</span>
+              {SCOPE_MODES.map((entry) => (
+                <button key={entry.id} type="button" onClick={() => chooseScope(entry.id)} className={`ci-seg-btn ${scope.mode === entry.id ? "ci-seg-btn-active" : ""}`}>
+                  {uiT(locale, entry.key)}
+                </button>
+              ))}
+              <button type="button" onClick={() => uiActions.setActivePage("data")} className="ci-seg-btn">
+                {uiT(locale, "briefing.historyLink")}
               </button>
-            ))}
-            <button type="button" onClick={() => uiActions.setActivePage("data")} className={CHIP_BASE + " " + CHIP_IDLE}>
-              {uiT(locale, "briefing.historyLink")}
-            </button>
-          </div>
-          {scope.mode === "range" ? (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-600 dark:text-neutral-300">
-              <label className="flex items-center gap-1">{uiT(locale, "briefing.scope.from")}<input type="date" value={scope.fromDate} onChange={(event) => setScope((previous) => ({ ...previous, fromDate: event.target.value }))} className={INPUT_CLASS} /></label>
-              <label className="flex items-center gap-1">{uiT(locale, "briefing.scope.to")}<input type="date" value={scope.toDate} onChange={(event) => setScope((previous) => ({ ...previous, toDate: event.target.value }))} className={INPUT_CLASS} /></label>
             </div>
-          ) : null}
-          {sinceHint ? (
-            <p className="border border-neutral-200 px-2 py-1 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-300">{uiT(locale, "briefing.noNewItems")}</p>
-          ) : null}
-          {pending ? (
-            <div className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-              <p className="font-semibold">{uiT(locale, "briefing.scaleWarningTitle")}</p>
-              <p>{uiT(locale, "briefing.scaleWarningBody", { count: pending.stats.matchedCount, span: formatScopeSpan(pending.stats.spanMs, locale) })}</p>
-              <div className="mt-1 flex flex-wrap items-center gap-1">
-                <button type="button" onClick={() => void execute(pending.window.timeScope)} className={BUTTON_CLASS}>{uiT(locale, "briefing.scaleConfirm")}</button>
-                <button type="button" onClick={() => setPending(null)} className={BUTTON_CLASS}>{uiT(locale, "briefing.scaleCancel")}</button>
+            {scope.mode === "range" ? (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] ci-text-secondary">
+                <label className="flex items-center gap-1">{uiT(locale, "briefing.scope.from")}<input type="date" value={scope.fromDate} onChange={(event) => setScope((previous) => ({ ...previous, fromDate: event.target.value }))} className="ci-input w-auto px-1 py-0.5 text-[11px]" /></label>
+                <label className="flex items-center gap-1">{uiT(locale, "briefing.scope.to")}<input type="date" value={scope.toDate} onChange={(event) => setScope((previous) => ({ ...previous, toDate: event.target.value }))} className="ci-input w-auto px-1 py-0.5 text-[11px]" /></label>
               </div>
-            </div>
-          ) : null}
-          {latest === undefined ? (
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-neutral-900 dark:text-neutral-100">{uiT(locale, "briefing.emptyTitle")}</p>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "briefing.emptyBody")}</p>
-              <div className="flex items-center gap-1">{generateButton}</div>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {hasTodayReport ? null : (
-                <p className="border border-neutral-200 px-2 py-1 text-[11px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-                  {uiT(locale, "briefing.previousBanner", { date: formatDate(latest.createdAt, locale) })}
-                </p>
-              )}
-              {hasTodayReport ? null : <div className="flex items-center gap-1">{refreshButton}</div>}
-              <SafeMarkdown content={latest.markdown} />
-            </div>
-          )}
-        </div>
+            ) : null}
+            {sinceHint ? (
+              <p className="ci-badge-neutral px-2 py-1 text-[11px]">{uiT(locale, "briefing.noNewItems")}</p>
+            ) : null}
+            {pending ? (
+              <div className="ci-badge-warn px-2 py-1 text-[11px]">
+                <p className="font-semibold">{uiT(locale, "briefing.scaleWarningTitle")}</p>
+                <p>{uiT(locale, "briefing.scaleWarningBody", { count: pending.stats.matchedCount, span: formatScopeSpan(pending.stats.spanMs, locale) })}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-1">
+                  <button type="button" onClick={() => void execute(pending.window.timeScope)} className="ci-btn px-1.5 py-0.5 text-[11px]">{uiT(locale, "briefing.scaleConfirm")}</button>
+                  <button type="button" onClick={() => setPending(null)} className="ci-btn px-1.5 py-0.5 text-[11px]">{uiT(locale, "briefing.scaleCancel")}</button>
+                </div>
+              </div>
+            ) : null}
+            {latest === undefined ? (
+              <div className="space-y-1">
+                <p className="text-xs font-medium">{uiT(locale, "briefing.emptyTitle")}</p>
+                <p className="text-[11px] ci-text-muted">{uiT(locale, "briefing.emptyBody")}</p>
+                <div className="flex items-center gap-1">{generateButton}</div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {hasTodayReport ? null : (
+                  <p className="ci-badge-neutral px-2 py-1 text-[11px]">
+                    {uiT(locale, "briefing.previousBanner", { date: formatDate(latest.createdAt, locale) })}
+                  </p>
+                )}
+                {hasTodayReport ? null : <div className="flex items-center gap-1">{refreshButton}</div>}
+                <SafeMarkdown content={latest.markdown} />
+              </div>
+            )}
+          </div>
+          <div
+            data-testid="briefing-resize-handle"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={uiT(locale, "briefing.resizeHint")}
+            title={uiT(locale, "briefing.resizeHint")}
+            onMouseDown={startDrag}
+            onDoubleClick={resetHeight}
+            className={`group relative flex h-2 w-full cursor-ns-resize items-center justify-center ci-divider-h ${dragging ? "ci-dragging" : ""}`}
+          >
+            <span className="h-0.5 w-10 bg-[var(--ci-border-default)] transition-colors group-hover:bg-[var(--ci-border-hover)]" />
+          </div>
+        </>
       )}
     </section>
   );

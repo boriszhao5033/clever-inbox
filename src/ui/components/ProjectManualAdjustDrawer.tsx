@@ -11,8 +11,8 @@ export interface ProjectManualAdjustDrawerProps {
   open: boolean;
 }
 
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const FIELD = "border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100";
+const BUTTON = "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const FIELD = "border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-100 dark:focus:border-neutral-100";
 
 export function ProjectManualAdjustDrawer({ project, emails, linkedEmails, locale, open }: ProjectManualAdjustDrawerProps) {
   const [mailId, setMailId] = useState("");
@@ -35,7 +35,7 @@ export function ProjectManualAdjustDrawer({ project, emails, linkedEmails, local
   }
 
   return (
-    <section className="border-b border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-900">
+    <section className="border-b border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-[var(--ci-bg-elevated)]">
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-2">
           <h3 className="text-xs font-semibold">{uiT(locale, "projects.addMailLabel")}</h3>
@@ -47,9 +47,9 @@ export function ProjectManualAdjustDrawer({ project, emails, linkedEmails, local
             <button type="button" onClick={addMail} disabled={mailId.length === 0} className={BUTTON}>{uiT(locale, "projects.addMailBtn")}</button>
           </div>
           <h3 className="mt-1 text-xs font-semibold">{uiT(locale, "projects.linkedMailsLabel", { count: linkedEmails.length })}</h3>
-          <div className="max-h-40 overflow-y-auto border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+          <div className="max-h-40 overflow-y-auto border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)]">
             {linkedEmails.length === 0 ? (
-              <p className="p-2 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "projects.emptyTimeline")}</p>
+              <p className="p-2 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyTimeline")}</p>
             ) : linkedEmails.map((email) => (
               <div key={email.id} className="flex items-center justify-between gap-2 border-b border-neutral-200 px-2 py-1 last:border-b-0 dark:border-neutral-800">
                 <span className="truncate text-[11px]">{email.subject}</span>
@@ -60,9 +60,9 @@ export function ProjectManualAdjustDrawer({ project, emails, linkedEmails, local
         </div>
         <div className="flex flex-col gap-2">
           <h3 className="text-xs font-semibold">{uiT(locale, "projects.columnsLabel")}</h3>
-          <div className="border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+          <div className="border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)]">
             {project.columns.length === 0 ? (
-              <p className="p-2 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "projects.emptyTable")}</p>
+              <p className="p-2 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyTable")}</p>
             ) : project.columns.map((column) => (
               <div key={column.key} className="flex flex-wrap items-center justify-between gap-1 border-b border-neutral-200 px-2 py-1 last:border-b-0 dark:border-neutral-800">
                 <span className="truncate text-[11px]">{column.label}{column.hidden === true ? " ·" : ""}</span>

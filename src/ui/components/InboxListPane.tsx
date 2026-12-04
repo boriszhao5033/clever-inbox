@@ -20,9 +20,9 @@ export interface InboxListPaneProps {
 }
 
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const ACTIVE_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
+  "rounded-sm border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-white ci-active";
 
 function viewportFilters(filters: InboxFilterState): Record<string, string | boolean | null> {
   return {
@@ -79,7 +79,7 @@ export function InboxListPane({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={uiT(locale, "inbox.searchPlaceholder")}
-            className="min-w-0 flex-1 rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"
+            className="min-w-0 flex-1 rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs"
           />
           <button
             type="button"
@@ -103,7 +103,7 @@ export function InboxListPane({
           <button type="button" onClick={() => setView("original")} className={view === "original" ? ACTIVE_CLASS : BUTTON_CLASS}>
             {uiT(locale, "inbox.viewOriginal")}
           </button>
-          <span className="mx-1 h-3 w-px bg-neutral-200 dark:bg-neutral-800" />
+          <span className="mx-1 h-3 w-px bg-[var(--ci-border-default)]" />
           <button type="button" onClick={() => uiActions.setIgnoredDisplayMode("collapsed")} className={uiState.ignoredDisplayMode === "collapsed" ? ACTIVE_CLASS : BUTTON_CLASS}>
             {uiT(locale, "pref.ignoredCollapse")}
           </button>
@@ -137,11 +137,11 @@ export function InboxListPane({
           />
         ))}
         {normal.length === 0 && ignored.length === 0 ? (
-          <p className="px-2 py-3 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "inbox.emptyFiltered")}</p>
+          <p className="px-2 py-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "inbox.emptyFiltered")}</p>
         ) : null}
         {showIgnored ? (
-          <div className="border-t border-neutral-200 dark:border-neutral-800">
-            <button type="button" onClick={() => setIgnoredExpanded((value) => !value)} className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] text-neutral-500 hover:bg-neutral-50 dark:text-neutral-400 dark:hover:bg-neutral-900">
+          <div className="border-t border-[var(--ci-border-default)]">
+            <button type="button" onClick={() => setIgnoredExpanded((value) => !value)} className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:text-neutral-400 dark:hover:bg-neutral-900">
               <span className="w-2 shrink-0">{ignoredExpanded ? "−" : "+"}</span>
               {uiT(locale, "inbox.ignoredGroup", { count: ignored.length })}
             </button>

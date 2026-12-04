@@ -16,11 +16,11 @@ export interface InboxEmailRowProps {
 }
 
 const OPEN_CLASS =
-  "shrink-0 rounded-sm border border-neutral-200 px-1 py-0.5 text-[10px] text-neutral-500 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900";
+  "shrink-0 rounded-sm border border-neutral-200 px-1 py-0.5 text-[10px] text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900";
 
 export function InboxEmailRow({ email, item, rules, locale, view, selected, onSelectEmail, onOpenClient }: InboxEmailRowProps) {
   const selectedClass = selected
-    ? "border-l-2 border-l-neutral-900 bg-neutral-50 dark:border-l-neutral-100 dark:bg-neutral-900"
+    ? "border-l-2 border-l-neutral-900 bg-neutral-50 dark:border-l-neutral-100 dark:bg-[var(--ci-bg-elevated)]"
     : "border-l-2 border-l-transparent";
   const locked = item !== undefined && item.ext["user_locked"] === true;
   const openButton = (
@@ -46,12 +46,12 @@ export function InboxEmailRow({ email, item, rules, locale, view, selected, onSe
           onSelectEmail(email.id);
         }
       }}
-      className={`cursor-pointer border-b border-neutral-200 px-2 py-1.5 hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900 ${selectedClass}`}
+      className={`cursor-pointer border-b border-neutral-200 px-2 py-1.5 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:hover:bg-neutral-900 ${selectedClass}`}
     >
       {view === "cleaned" ? (
         <>
           <div className="flex items-center justify-between gap-1">
-            <p className="truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">{item?.title || email.subject}</p>
+            <p className="truncate text-xs font-medium text-[var(--ci-text-primary)]">{item?.title || email.subject}</p>
             {openButton}
           </div>
           {item !== undefined ? (
@@ -60,8 +60,8 @@ export function InboxEmailRow({ email, item, rules, locale, view, selected, onSe
               {locked ? <span className="border border-amber-500 px-1 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">{uiT(locale, "inbox.lockedBadge")}</span> : null}
             </div>
           ) : null}
-          <p className="mt-0.5 line-clamp-1 text-[11px] text-neutral-600 dark:text-neutral-400">{item?.reason || item?.summary || ""}</p>
-          <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-neutral-500 dark:text-neutral-400">
+          <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--ci-text-secondary)]">{item?.reason || item?.summary || ""}</p>
+          <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[var(--ci-text-muted)]">
             <span className="truncate">{email.sender}</span>
             <span className="shrink-0">{formatShortDate(email.receivedAt, locale)}</span>
           </div>
@@ -69,14 +69,14 @@ export function InboxEmailRow({ email, item, rules, locale, view, selected, onSe
       ) : (
         <>
           <div className="flex items-center justify-between gap-1">
-            <p className="truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">{email.subject}</p>
+            <p className="truncate text-xs font-medium text-[var(--ci-text-primary)]">{email.subject}</p>
             {openButton}
           </div>
-          <p className="truncate text-[11px] text-neutral-600 dark:text-neutral-300">{email.sender}</p>
-          <p className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
+          <p className="truncate text-[11px] text-[var(--ci-text-secondary)]">{email.sender}</p>
+          <p className="truncate text-[10px] text-[var(--ci-text-muted)]">
             {email.folderName} · {formatShortDate(email.receivedAt, locale)}
           </p>
-          <p className="mt-0.5 line-clamp-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+          <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--ci-text-muted)]">
             {email.rawPlainText.replace(/\s+/g, " ").trim().slice(0, 160)}
           </p>
         </>

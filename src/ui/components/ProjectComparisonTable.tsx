@@ -59,11 +59,11 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "projects.cellEditHint")}</p>
-      <div className="overflow-x-auto border border-neutral-200 dark:border-neutral-800">
+      <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "projects.cellEditHint")}</p>
+      <div className="overflow-x-auto border border-[var(--ci-border-default)]">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="bg-neutral-50 dark:bg-neutral-900">
+            <tr className="bg-[var(--ci-bg-elevated)]">
               {visibleColumns.map((column) => {
                 const active = project.sortBy?.columnKey === column.key;
                 const direction = active ? project.sortBy?.direction : null;
@@ -73,7 +73,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
                       title={direction === "desc" ? uiT(locale, "projects.sortDesc") : uiT(locale, "projects.sortAsc")}
                       className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800">
                       <span className="truncate">{column.label}</span>
-                      <span className="shrink-0 text-[10px] text-neutral-500 dark:text-neutral-400">{direction === "asc" ? "↑" : direction === "desc" ? "↓" : ""}</span>
+                      <span className="shrink-0 text-[10px] text-[var(--ci-text-muted)]">{direction === "asc" ? "↑" : direction === "desc" ? "↓" : ""}</span>
                     </button>
                   </th>
                 );
@@ -96,7 +96,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
                             if (event.key === "Enter") { event.preventDefault(); commitEdit(); }
                             if (event.key === "Escape") setEditing(null);
                           }}
-                          className="w-full border border-neutral-900 bg-white px-1 py-0.5 text-xs outline-none dark:border-neutral-100 dark:bg-neutral-900" />
+                          className="w-full border border-neutral-900 bg-white px-1 py-0.5 text-xs outline-none dark:border-neutral-100 dark:bg-[var(--ci-bg-elevated)]" />
                       ) : (
                         <span className="block min-h-[16px] truncate">{cellText(row, column.key)}</span>
                       )}

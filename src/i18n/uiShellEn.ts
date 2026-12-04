@@ -99,4 +99,7 @@ export const uiShellEn = {
   "sync.scope.firstImport": "This is your first import. Keep this page open while it runs. You can stop sync at any time and every message already saved will be kept.",
   "sync.scope.cancel": "Cancel",
   "sync.scope.start": "Start Sync",
+
+  "top.usageBadge": "Today {used}",
+  "top.usageBadgeTitle": "Today used {used} of {limit}",
 } as const;
