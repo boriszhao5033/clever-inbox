@@ -8,9 +8,10 @@ interface MemoryCatalog { index: MemoryCatalogEntry[]; pinnedNotes: PinnedMemory
 type Listener = () => void;
 const STORAGE_KEY = "ci.memories";
 const IMPORT_EVENT = "ci:workspace-imported";
+const COST_POLICY_ID = "mem_default_cost_policy";
 const LISTENERS = new Set<Listener>();
 let counter = 0;
-let notes: MemoryNote[] = readNotes();
+let notes: MemoryNote[] = loadInitialNotes();
 let activeToast: MemoryWriteToastState | null = null;
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null; }
 function isScope(value: unknown): value is MemoryScope {
@@ -42,6 +43,27 @@ function readNotes(): MemoryNote[] {
     for (const entry of parsed) { const note = normalizeNote(entry); if (note !== null) result.push(note); }
     return result;
   } catch { return []; }
+}
+function defaultCostPolicyNote(): MemoryNote {
+  return {
+    id: COST_POLICY_ID,
+    title: "成本与最低开销策略 / Cost & Minimal-Token Policy",
+    content: "优先采用零成本本地修改（改名、改颜色等纯展示调整），避免无谓重跑。需要重跑时，先估算影响范围，并尽量缩小到已命中规则或近 7 天的邮件。\nPrefer zero-cost local edits (names, colors). Before each rerun, estimate the impact and keep the scope to already-matched or last-7-day mail.",
+    scope: "global",
+    pinned: true,
+    updatedAt: Date.now(),
+  };
+}
+function loadInitialNotes(): MemoryNote[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    if (localStorage.getItem(STORAGE_KEY) !== null) return readNotes();
+    const seeded = [defaultCostPolicyNote()];
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+    return seeded;
+  } catch {
+    return readNotes();
+  }
 }
 function persist(): void {
   try { if (typeof localStorage === "undefined") return; localStorage.setItem(STORAGE_KEY, JSON.stringify(notes)); } catch { return; }

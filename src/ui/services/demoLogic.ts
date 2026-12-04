@@ -1,4 +1,4 @@
-type DemoCategory = "course" | "rental" | "internship" | "bills" | "poster" | "other";
+type DemoCategory = "course" | "rental" | "internship" | "bills" | "poster" | "exam" | "other";
 
 interface CatalogRule {
   id: string;
@@ -44,11 +44,12 @@ function parseCatalog(system: string): CatalogRule[] {
 
 function detectCategory(text: string): DemoCategory {
   const body = text.toLowerCase();
+  if (body.includes("query code") || body.includes("final assessment")) return "exam";
   if (body.includes("comp9417") || body.includes("homework")) return "course";
   if (body.includes("rental") || body.includes("anzac parade")) return "rental";
-  if (body.includes("tum-reg") || body.includes("rückmeldung") || body.includes("rueckmeldung") || body.includes("immatrikulation")) return "bills";
+  if (body.includes("tum-reg") || body.includes("rückmeldung") || body.includes("rueckmeldung") || body.includes("immatrikulation") || body.includes("invoice") || body.includes("electricity bill") || body.includes("bill-2026")) return "bills";
   if (body.includes("hackathon") || body.includes("黑客松") || body.includes("poster")) return "poster";
-  if (body.includes("career") || body.includes("workshop") || body.includes("digest") || body.includes("grant-writing")) return "internship";
+  if (body.includes("career") || body.includes("workshop") || body.includes("digest") || body.includes("grant-writing") || body.includes("internship") || body.includes("novatech")) return "internship";
   return "other";
 }
 
@@ -58,6 +59,7 @@ const PREFERRED_RULE: Record<DemoCategory, string | null> = {
   internship: "rule_internship",
   bills: "rule_bills_otp",
   poster: null,
+  exam: "rule_exam_ddl",
   other: null,
 };
 
@@ -79,10 +81,11 @@ const TITLES: Record<DemoCategory, string> = {
   internship: "UNSW Weekly Digest: Career Fair",
   bills: "TUM Re-registration Notice",
   poster: "2026 Hackathon Poster",
+  exam: "COMP9417 Final Assessment Query Code",
   other: "Message",
 };
 
-const SCORES: Record<DemoCategory, number> = { course: 9, rental: 6, internship: 7, bills: 8, poster: 6, other: 5 };
+const SCORES: Record<DemoCategory, number> = { course: 9, rental: 6, internship: 7, bills: 8, poster: 6, exam: 9, other: 5 };
 
 function tier1(system: string, user: string): string {
   const category = detectCategory(user);
@@ -108,11 +111,21 @@ function ruleCategory(system: string): DemoCategory | undefined {
   if (id === "rule_rental") return "rental";
   if (id === "rule_internship") return "internship";
   if (id === "rule_bills_otp") return "bills";
+  if (id === "rule_exam_ddl") return "exam";
   return undefined;
 }
 
 function extraction(category: DemoCategory, zh: boolean): DemoExtraction {
   switch (category) {
+    case "exam":
+      return {
+        title: zh ? "COMP9417 期末评估查询码" : "COMP9417 Final Assessment Query Code",
+        summary: zh ? "COMP9417 期末评估查询码 EXAM-2027-5591 已验证，截止时间 2026-12-18 23:59 AEDT。" : "COMP9417 final assessment query code EXAM-2027-5591 is verified with deadline 2026-12-18 23:59 AEDT.",
+        reason: zh ? "期末评估查询码需要精确核验。" : "Final assessment query code requires exact verification.",
+        deadline: "2026-12-18 23:59 AEDT",
+        action_url: "LINK_1",
+        fields: { course_code: "COMP9417", query_code: "EXAM-2027-5591", deadline_text: "2026-12-18 23:59 AEDT", exam_url: "LINK_1" },
+      };
     case "course":
       return {
         title: zh ? "COMP9417 作业 1" : "COMP9417 Homework 1",
@@ -129,7 +142,7 @@ function extraction(category: DemoCategory, zh: boolean): DemoExtraction {
         reason: zh ? "符合租房关注条件，即使属于推广也会保留。" : "Matches the rental interest and is kept even though it looks promotional.",
         deadline: null,
         action_url: "LINK_1",
-        fields: { address: "18 Anzac Parade, Kensington NSW 2033", rent: "$780/week", inspection_url: "LINK_1" },
+        fields: { address: "12 Barker St, Kensington NSW 2033", rent: "$720/week", distance: "900 m to UNSW", utilities: "Water included; electricity extra", available: "2026-12-12", inspection_url: "LINK_1" },
       };
     case "internship":
       return {
@@ -138,7 +151,7 @@ function extraction(category: DemoCategory, zh: boolean): DemoExtraction {
         reason: zh ? "包含实习与活动机会，值得关注。" : "Contains career and event opportunities worth tracking.",
         deadline: "17 March 2026",
         action_url: "LINK_1",
-        fields: { event_name: "Career Fair 2026", venue: "Roundhouse", event_time: "2pm", event_url: "LINK_1" },
+        fields: { company: "NovaTech Australia", role: "Software Engineering Intern", stage: "Applied", deadline: "2026-10-14 23:59 AEDT", salary: "", location: "Sydney, NSW", next_action: "Wait for the online assessment invitation." },
       };
     case "bills":
       return {
@@ -147,7 +160,7 @@ function extraction(category: DemoCategory, zh: boolean): DemoExtraction {
         reason: zh ? "官方注册通知，包含参考号与缴费截止日期。" : "Official registration notice with a reference number and payment deadline.",
         deadline: "15.05.2026",
         action_url: "LINK_1",
-        fields: { reference: "TUM-REG-2026-4410", due_date: "15.05.2026", portal_url: "LINK_1" },
+        fields: { reference: "BILL-2026-1188", due_date: "2026-12-10", amount: "AUD 248.60", otp_or_ref: "839204", portal_url: "LINK_1" },
       };
     case "poster":
       return {

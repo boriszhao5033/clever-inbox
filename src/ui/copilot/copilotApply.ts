@@ -1,8 +1,11 @@
-﻿import type { GenerateReportParams, PurgeFilter, ReportFilters } from "../../index";
-import { engine, runReportJob, store } from "../services/runtime";
+﻿import { uiT } from "../../index";
+import type { GenerateReportParams, LocaleCode, PurgeFilter, ReportFilters } from "../../index";
+import { engine, runReportJob, runRerunJob, store } from "../services/runtime";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
+import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import { memoryActions, type MemoryNote, type MemoryScope } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type ProjectColumn, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
+import type { RulePatchRerunSelection } from "./rulePatchImpact";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -24,13 +27,30 @@ function findProposal(sessionId: string, turnId: string, proposalId: string): To
 function patchProposal(sessionId: string, turnId: string, proposalId: string, patch: Partial<ToolProposal>): void {
   chatActions.updateProposal(sessionId, turnId, proposalId, patch);
 }
-async function applyRulePatch(proposal: ToolProposal, selected: readonly number[]): Promise<Partial<ToolProposal>> {
+interface RulePatchApplyResult {
+  proposalPatch: Partial<ToolProposal>;
+  rerunIds: readonly string[];
+  appliedCount: number;
+}
+function unlockedIds(emailIds: readonly string[]): string[] {
+  const overrides = getOverridesSnapshot();
+  return [...new Set(emailIds)].filter((emailId) => overrides[emailId] === undefined);
+}
+async function applyRulePatch(
+  proposal: ToolProposal,
+  selected: readonly number[],
+  rerun?: RulePatchRerunSelection,
+): Promise<RulePatchApplyResult> {
   const selectedIndices = selected.length > 0 ? selected : numberArray(proposal.payload["selectedOpIndices"]);
   const result = await engine.applyPatch(proposal.payload["patch"], [...selectedIndices]);
   return {
-    status: "applied",
-    undoData: { snapshotId: result.snapshotId },
-    resultNote: `${result.appliedCount}`,
+    proposalPatch: {
+      status: "applied",
+      undoData: { snapshotId: result.snapshotId },
+      resultNote: `${result.appliedCount}`,
+    },
+    rerunIds: rerun === undefined ? [] : unlockedIds(rerun.emailIds),
+    appliedCount: result.appliedCount,
   };
 }
 async function applyReport(proposal: ToolProposal): Promise<Partial<ToolProposal>> {
@@ -84,12 +104,23 @@ export async function applyToolProposal(
   turnId: string,
   proposalId: string,
   selectedOpIndices: readonly number[] = [],
+  rerun?: RulePatchRerunSelection,
+  locale: LocaleCode = "en-US",
 ): Promise<void> {
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "pending") return;
   try {
-    if (proposal.tool === "propose_rule_patch") patchProposal(sessionId, turnId, proposalId, await applyRulePatch(proposal, selectedOpIndices));
-    else if (proposal.tool === "generate_custom_report") patchProposal(sessionId, turnId, proposalId, await applyReport(proposal));
+    if (proposal.tool === "propose_rule_patch") {
+      const applied = await applyRulePatch(proposal, selectedOpIndices, rerun);
+      patchProposal(sessionId, turnId, proposalId, applied.proposalPatch);
+      if (applied.rerunIds.length > 0) {
+        const started = await runRerunJob([...applied.rerunIds]);
+        const suffix = started
+          ? uiT(locale, "tool.rulePatchRerunResult", { count: applied.rerunIds.length })
+          : uiT(locale, "tool.rulePatchRerunSkipped");
+        patchProposal(sessionId, turnId, proposalId, { resultNote: `${applied.appliedCount} · ${suffix}` });
+      }
+    } else if (proposal.tool === "generate_custom_report") patchProposal(sessionId, turnId, proposalId, await applyReport(proposal));
     else if (proposal.tool === "organize_project_table") patchProposal(sessionId, turnId, proposalId, applyProjectTable(proposal));
     else if (proposal.tool === "write_memory") patchProposal(sessionId, turnId, proposalId, applyMemory(proposal));
     else patchProposal(sessionId, turnId, proposalId, await applyPurge(proposal));

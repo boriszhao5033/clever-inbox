@@ -74,12 +74,16 @@ beforeAll(async () => {
 });
 
 describe("Phase 4B end-to-end", () => {
-  it("loads the offline demo with six emails, extracted items and one briefing", async () => {
-    expect(await store.emails.count()).toBe(6);
-    expect(await store.items.count()).toBeGreaterThanOrEqual(6);
+  it("loads the offline demo with 24 golden emails, extracted items and one briefing", async () => {
+    expect(await store.emails.count()).toBe(24);
+    expect(await store.items.count()).toBeGreaterThanOrEqual(24);
     expect(await store.reports.count()).toBe(1);
     const reports = await queries.listReports();
     expect(reports[0]?.markdown).toContain("Today's Briefing");
+    const emails = await queries.listEmails({ filters: { excludeIgnored: false } });
+    expect([...new Set(emails.map((email) => email.accountId))].sort()).toEqual(["personal_gmail", "uni_work"]);
+    expect(emails.filter((email) => email.isIgnored)).toHaveLength(4);
+    expect(emails.filter((email) => email.errorCode !== undefined)).toHaveLength(1);
   });
 
   it("renders the home dashboard and opens the 50/50 detail with a collapsed override", async () => {

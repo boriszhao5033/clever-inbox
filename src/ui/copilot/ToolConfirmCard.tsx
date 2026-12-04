@@ -1,15 +1,18 @@
 ﻿import { useState } from "react";
 import { uiT } from "../../index";
 import type { LocaleCode, UiKey } from "../../index";
+import { stopActiveJob, useJobState } from "../services/runtime";
 import type { StateChangingTool, ToolProposal } from "../state/chatStore";
 import { applyToolProposal, dismissToolProposal, undoToolProposal } from "./copilotApply";
+import { RulePatchScopeSection } from "./RulePatchScopeSection";
+import type { RulePatchRerunSelection } from "./rulePatchImpact";
 
 export interface ToolConfirmCardProps {
   locale: LocaleCode;
   proposal: ToolProposal;
   sessionId?: string;
   turnId?: string;
-  onConfirm?: (selectedOpIndices: number[]) => void;
+  onConfirm?: (selectedOpIndices: number[], rerun?: RulePatchRerunSelection) => void;
   onUndo?: () => void;
   onDismiss?: () => void;
 }
@@ -64,6 +67,8 @@ function initialSelection(proposal: ToolProposal, diffs: readonly { index: numbe
 export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm, onUndo, onDismiss }: ToolConfirmCardProps) {
   const diffs = diffEntries(proposal);
   const [selected, setSelected] = useState<number[]>(() => initialSelection(proposal, diffs));
+  const [rerun, setRerun] = useState<RulePatchRerunSelection | null>(null);
+  const jobState = useJobState();
   const pending = proposal.status === "pending";
   const isPurge = proposal.tool === "propose_purge";
   const payload = proposal.payload;
@@ -72,8 +77,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     setSelected((current) => current.includes(index) ? current.filter((entry) => entry !== index) : [...current, index]);
   }
   function confirm(): void {
-    if (onConfirm !== undefined) { onConfirm(selected); return; }
-    if (sessionId !== undefined && turnId !== undefined) void applyToolProposal(sessionId, turnId, proposal.id, selected);
+    if (onConfirm !== undefined) { onConfirm(selected, rerun ?? undefined); return; }
+    if (sessionId !== undefined && turnId !== undefined) void applyToolProposal(sessionId, turnId, proposal.id, selected, rerun ?? undefined, locale);
   }
   function undo(): void {
     if (onUndo !== undefined) { onUndo(); return; }
@@ -86,16 +91,22 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   function renderBody(): JSX.Element {
     if (proposal.tool === "propose_rule_patch") {
       return (
-        <ul className="mt-2 flex flex-col gap-1">
-          {diffs.map((diff) => (
-            <li key={diff.index}>
-              <label className="flex items-start gap-2 text-[11px] leading-4">
-                <input type="checkbox" checked={selected.includes(diff.index)} onChange={() => toggle(diff.index)} disabled={!pending} />
-                <span>{diff.label}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="mt-2 flex flex-col gap-1">
+            {diffs.map((diff) => (
+              <li key={diff.index}>
+                <label className="flex items-start gap-2 text-[11px] leading-4">
+                  <input type="checkbox" checked={selected.includes(diff.index)} onChange={() => toggle(diff.index)} disabled={!pending} />
+                  <span>{diff.label}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {pending ? (
+            <RulePatchScopeSection locale={locale} patch={payload["patch"]} selectedOpIndices={selected}
+              radioName={`rule-patch-scope-${proposal.id}`} onSelectionChange={setRerun} />
+          ) : null}
+        </>
       );
     }
     if (isPurge) {
@@ -162,6 +173,11 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       ) : null}
       {proposal.status === "applied" && !isPurge ? (
         <div className="flex items-center gap-1 border-t border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+          {jobState.running ? (
+            <button type="button" className={DANGER} onClick={stopActiveJob}>
+              {uiT(locale, "rerun.stop")}
+            </button>
+          ) : null}
           <button type="button" className={BUTTON} onClick={undo}>
             {uiT(locale, "tool.undo")}
           </button>

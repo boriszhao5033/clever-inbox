@@ -11,7 +11,7 @@ export interface HighPriorityRadarProps {
   onOpenClient: (email: StoredEmail) => void;
 }
 
-const CODE_KEYS = ["otp_or_ref", "assignment_code", "reference"] as const;
+const CODE_KEYS = ["otp_or_ref", "assignment_code", "reference", "query_code"] as const;
 const DUE_KEYS = ["due_date", "deadline"] as const;
 const BUTTON_CLASS =
   "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
