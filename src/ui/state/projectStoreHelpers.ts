@@ -49,6 +49,7 @@ function normalizeProject(value: unknown): TrackedProject | null {
     ? value["rows"].map(normalizeRow).filter((entry): entry is ProjectTableRow => entry !== null) : [];
   return {
     id, name, description: asString(value["description"]),
+    setName: asString(value["setName"]), isIgnored: value["isIgnored"] === true,
     linkedRuleIds: stringArray(value["linkedRuleIds"]), keywordFilters: stringArray(value["keywordFilters"]),
     includedEmailIds: stringArray(value["includedEmailIds"]), excludedEmailIds: stringArray(value["excludedEmailIds"]),
     columns, rows, sortBy: normalizeSort(value["sortBy"]),

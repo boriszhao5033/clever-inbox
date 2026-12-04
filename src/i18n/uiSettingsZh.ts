@@ -169,4 +169,9 @@ export const uiSettingsZh = {
   "onboarding.step3.warn5y": "导入 5 年以上邮件可能耗时更久、消耗更多 Tokens，日常使用建议选择 1–3 年。",
   "onboarding.step3.warn10y": "导入 10 年以上邮件可能包含数万封邮件。系统已启用按日期索引筛选，你随时可以停止同步。",
   "onboarding.step3.firstImport": "这是首次导入。请保持此页面打开。你随时可以停止同步，所有已保存的邮件都会被完整保留。",
+  "settings.section.aiDates": "按邮箱设置最早处理日期",
+  "settings.aiDates.desc": "早于所设日期的历史邮件，在同步与智能处理时会自动跳过。",
+  "settings.aiDates.clear": "清除限制",
+  "settings.aiDates.empty": "暂无可用邮箱账户。",
+  "settings.aiDates.label": "最早可处理日期",
 } as const;

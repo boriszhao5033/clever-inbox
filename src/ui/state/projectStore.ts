@@ -13,6 +13,8 @@ export interface TrackedProject {
   id: string;
   name: string;
   description: string;
+  setName?: string;
+  isIgnored?: boolean;
   linkedRuleIds: string[];
   keywordFilters: string[];
   includedEmailIds: string[];
@@ -25,6 +27,8 @@ export interface TrackedProject {
 export interface NewProjectInput {
   name: string;
   description?: string;
+  setName?: string;
+  isIgnored?: boolean;
   linkedRuleIds?: string[];
   keywordFilters?: string[];
   columns?: ProjectColumn[];
@@ -56,6 +60,8 @@ function createProject(input: NewProjectInput | string): TrackedProject {
     id: nextId("project"),
     name: source.name.trim() || source.name,
     description: source.description ?? "",
+    setName: (source.setName ?? "").trim(),
+    isIgnored: source.isIgnored === true,
     linkedRuleIds: [...(source.linkedRuleIds ?? [])],
     keywordFilters: [...(source.keywordFilters ?? [])],
     includedEmailIds: [],
@@ -70,6 +76,12 @@ function createProject(input: NewProjectInput | string): TrackedProject {
 }
 function updateProject(projectId: string, changes: Partial<Omit<TrackedProject, "id">>): TrackedProject | null {
   return mutateProject(projectId, (project) => ({ ...project, ...changes }));
+}
+function setProjectSet(projectId: string, setName: string): TrackedProject | null {
+  return updateProject(projectId, { setName: setName.trim() });
+}
+function setProjectIgnored(projectId: string, ignored: boolean): TrackedProject | null {
+  return updateProject(projectId, { isIgnored: ignored });
 }
 function deleteProject(projectId: string): void {
   commit(projects.filter((project) => project.id !== projectId));
@@ -162,7 +174,7 @@ export function getProjectsSnapshot(): readonly TrackedProject[] { return projec
 export const projectActions = Object.freeze({
   createProject, updateProject, deleteProject, restoreProjectSnapshot,
   includeEmail, excludeEmail, updateCell, addColumn, toggleColumnHidden,
-  moveColumn, addRow, setSort, applyAiTable,
+  moveColumn, addRow, setSort, applyAiTable, setProjectSet, setProjectIgnored,
 });
 export function useProjectState(): readonly TrackedProject[] {
   return useSyncExternalStore(subscribe, getProjectsSnapshot, getProjectsSnapshot);

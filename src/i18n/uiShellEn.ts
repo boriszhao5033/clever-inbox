@@ -44,6 +44,8 @@ export const uiShellEn = {
   "status.reasonResponse": "The model reply could not be read.",
   "status.retryAll": "Retry All",
   "status.retryOne": "Retry",
+  "status.reasonIncomplete": "Incomplete — waiting for processing",
+  "status.reasonMissingKey": "No API key configured for this task",
   "status.leaveWarning": "A task is still running. Leaving now may interrupt it.",
   "usage.capTitle": "Daily usage limit reached",
   "usage.capBody": "Automatic sync is paused. Continue manually if you still want to process more mail today.",

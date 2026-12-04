@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { CircleStop, Loader, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
 import { uiT, type LocaleCode, type StoredEmail } from "../../index";
-import { isMailClientEnv, queries, runRerunJob, stopActiveJob, useJobState } from "../services/runtime";
+import {
+  forceReprocessEmail, forceReprocessEmails, isMailClientEnv, queries, stopActiveJob, useJobState,
+} from "../services/runtime";
 import { useTokenTelemetry } from "../state/tokenStore";
 import { uiActions, useUiState } from "../state/uiStore";
 
@@ -17,8 +20,16 @@ function errorReason(locale: LocaleCode, email: StoredEmail): string {
       return uiT(locale, "status.reasonConnection");
     case "StructuredParseError":
       return uiT(locale, "status.reasonResponse");
+    case "SenderBlockedError":
+      return uiT(locale, "detail.reprocessBlocked");
+    case "LLMNotInvokedError":
+      return uiT(locale, "detail.reprocessNoModel");
+    case "CoreEngineError":
+      return email.errorMsg?.toLowerCase().includes("key") === true
+        ? uiT(locale, "status.reasonMissingKey")
+        : uiT(locale, "status.reasonIncomplete");
     default:
-      return uiT(locale, "status.error");
+      return uiT(locale, email.errorCode === undefined ? "status.reasonIncomplete" : "status.error");
   }
 }
 
@@ -30,10 +41,16 @@ export function StatusBar({ locale }: StatusBarProps) {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
   const uiState = useUiState();
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryingAll, setRetryingAll] = useState(false);
   const drawerOpen = uiState.failedDrawerOpen;
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
-  const failed = (emails ?? []).filter((email) => email.errorCode !== undefined);
   const running = jobState.running;
+  const failed = (emails ?? []).filter((email) =>
+    email.errorCode !== undefined ||
+    email.status === "failed" ||
+    (!running && !email.isIgnored && (email.status === "fetched" || email.status === "tier1_done")),
+  );
   const idleText = jobState.cancelled ? uiT(locale, "sync.stoppedKept") : jobState.errorMessage ?? uiT(locale, jobState.phaseKey);
   const environment = isMailClientEnv ? uiT(locale, "env.mailClient") : uiT(locale, "env.localDemo");
   const usage = uiT(locale, "status.usage", {
@@ -45,6 +62,26 @@ export function StatusBar({ locale }: StatusBarProps) {
     uiActions.setActivePage("home");
     uiActions.setViewportContext({ selected_email_id: email.id });
     uiActions.setFailedDrawerOpen(false);
+  }
+
+  async function retryOne(email: StoredEmail): Promise<void> {
+    if (retryingId !== null || retryingAll) return;
+    setRetryingId(email.id);
+    try {
+      await forceReprocessEmail(email.id, locale);
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
+  async function retryAll(): Promise<void> {
+    if (retryingAll || retryingId !== null) return;
+    setRetryingAll(true);
+    try {
+      await forceReprocessEmails(failed.map((email) => email.id), locale);
+    } finally {
+      setRetryingAll(false);
+    }
   }
 
   return (
@@ -62,11 +99,11 @@ export function StatusBar({ locale }: StatusBarProps) {
               ) : (
                 <button
                   type="button"
-                  disabled={failed.length === 0}
-                  onClick={() => void runRerunJob(failed.map((email) => email.id))}
+                  disabled={failed.length === 0 || retryingAll || retryingId !== null}
+                  onClick={() => void retryAll()}
                   className={retryClass}
                 >
-                  <RotateCcw size={12} />
+                  {retryingAll ? <Loader size={12} className="animate-spin" /> : <RotateCcw size={12} />}
                   {uiT(locale, "status.retryAll")}
                 </button>
               )}
@@ -88,8 +125,13 @@ export function StatusBar({ locale }: StatusBarProps) {
                     <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">{email.sender}</p>
                     <p className="mt-0.5 text-[11px] text-red-600 dark:text-red-400">{errorReason(locale, email)}</p>
                   </div>
-                  <button type="button" disabled={running} onClick={() => void runRerunJob([email.id])} className={retryClass}>
-                    <RotateCcw size={12} />
+                  <button
+                    type="button"
+                    disabled={running || retryingId !== null || retryingAll}
+                    onClick={() => void retryOne(email)}
+                    className={retryClass}
+                  >
+                    {retryingId === email.id ? <Loader size={12} className="animate-spin" /> : <RotateCcw size={12} />}
                     {uiT(locale, "status.retryOne")}
                   </button>
                 </li>

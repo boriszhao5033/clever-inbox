@@ -1,14 +1,12 @@
-﻿import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { CircleStop, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { restoreLinksInText, t, uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
-import { engine, runRerunJob, stopActiveJob, useJobState } from "../services/runtime";
 import { ManualOverrideDrawer } from "./ManualOverrideDrawer";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { TagBadgeGroup } from "./TagBadgeGroup";
 import { VerifiedFieldPill } from "./VerifiedFieldPill";
+import { EmailDetailHeader, type DetailTab } from "./EmailDetailHeader";
 import {
   clampSplit,
-  formatMessageDate,
   getExtraTags,
   readSplitPercent,
   relatedByContact,
@@ -27,20 +25,16 @@ export interface EmailDetailSplitPaneProps {
   onOpenClient: (email: StoredEmail) => void;
 }
 
-type DetailTab = "cleaned" | "raw";
 type RelatedMode = "contact" | "rule";
 
 const BUTTON_CLASS =
   "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const ACTIVE_CLASS =
   "rounded-sm border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const STOP_CLASS =
-  "flex items-center gap-1 rounded-sm border border-red-500/70 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950";
 const LABEL_CLASS = "text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300";
 
 export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   const { email, allEmails, itemsByEmail, rules, locale, onSelectEmail, onOpenClient } = props;
-  const jobState = useJobState();
   const [split, setSplit] = useState(readSplitPercent);
   const [tab, setTab] = useState<DetailTab>("cleaned");
   const [relatedMode, setRelatedMode] = useState<RelatedMode>("contact");
@@ -82,8 +76,6 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
     );
   }
 
-  const emailId = email.id;
-  const emailIsIgnored = email.isIgnored;
   const primaryItem: ExtractedItem | undefined = (itemsByEmail.get(email.id) ?? [])[0];
   const related = relatedMode === "contact" ? relatedByContact(email, allEmails) : relatedByRule(email, allEmails, itemsByEmail);
   const fields = primaryItem === undefined ? [] : resolveFields(primaryItem, rules);
@@ -95,55 +87,10 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
     document.body.style.cursor = "col-resize";
   }
 
-  async function toggleIgnore(): Promise<void> {
-    try {
-      await engine.setIgnored({ emailIds: [emailId] }, !emailIsIgnored);
-    } catch {
-      return;
-    }
-  }
-
   return (
     <div ref={containerRef} className="flex min-h-0 flex-1">
       <section style={{ width: `${split}%` }} className="flex min-h-0 shrink-0 flex-col">
-        <div className="shrink-0 border-b border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
-          <h2 className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">{email.subject}</h2>
-          <p className="mt-0.5 truncate text-[11px] text-neutral-500 dark:text-neutral-400">{email.sender}</p>
-          <p className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
-            {email.accountName} · {email.folderName} · {formatMessageDate(email.receivedAt, locale)}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-1">
-            <button type="button" onClick={() => setTab("cleaned")} className={tab === "cleaned" ? ACTIVE_CLASS : BUTTON_CLASS}>
-              {uiT(locale, "detail.cleanedTab")}
-            </button>
-            <button type="button" onClick={() => setTab("raw")} className={tab === "raw" ? ACTIVE_CLASS : BUTTON_CLASS}>
-              {uiT(locale, "detail.rawTab")}
-            </button>
-            <button type="button" onClick={() => onOpenClient(email)} className={BUTTON_CLASS}>
-              {uiT(locale, "inbox.openInClient")}
-            </button>
-            <button type="button" onClick={() => void toggleIgnore()} className={BUTTON_CLASS}>
-              {uiT(locale, email.isIgnored ? "detail.unignoreMail" : "detail.ignoreMail")}
-            </button>
-            {jobState.running ? (
-              <button type="button" onClick={stopActiveJob} className={STOP_CLASS}>
-                <CircleStop size={11} />
-                {uiT(locale, "top.stop")}
-              </button>
-            ) : (
-              <button type="button" onClick={() => void runRerunJob([email.id])} className={`flex items-center gap-1 ${BUTTON_CLASS}`}>
-                <RotateCcw size={11} />
-                {uiT(locale, "detail.rerunOne")}
-              </button>
-            )}
-          </div>
-        </div>
-        {email.visionTranscription ? (
-          <div className="shrink-0 border-b border-neutral-200 px-2 py-1 dark:border-neutral-800">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{uiT(locale, "detail.visionNote")}</p>
-            <p className="mt-0.5 whitespace-pre-wrap text-[11px] text-neutral-700 dark:text-neutral-300">{email.visionTranscription}</p>
-          </div>
-        ) : null}
+        <EmailDetailHeader email={email} locale={locale} tab={tab} onTabChange={setTab} onOpenClient={onOpenClient} />
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
           {tab === "cleaned" ? (
             <SafeMarkdown content={restoreLinksInText(email.cleanMarkdown, email.linkMap)} />
@@ -223,5 +170,3 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
     </div>
   );
 }
-
-

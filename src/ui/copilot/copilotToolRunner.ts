@@ -1,6 +1,7 @@
-﻿import { t, uiT } from "../../index";
+import { t, uiT } from "../../index";
 import type { LocaleCode, PurgeFilter, RulePriority } from "../../index";
 import { getManualMarkdown } from "../../docs";
+import { runLocalEmailSearchTool } from "../services/emailSearch";
 import { queries } from "../services/runtime";
 import type { ReadToolTrace, ToolProposal } from "../state/chatStore";
 import { nextId } from "../state/chatStoreHelpers";
@@ -105,6 +106,10 @@ function criteriaText(locale: LocaleCode, filter: PurgeFilter, provided: string)
   return locale.startsWith("zh") ? "30 天以前的邮件" : "Messages older than 30 days";
 }
 export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode): Promise<ToolRunResult> {
+  if (call.tool === "search_local_emails") {
+    const result = await runLocalEmailSearchTool(call.args, locale);
+    return { content: result.content, trace: { tool: "search_local_emails", detail: uiT(locale, "tool.searchEmailsTrace", { count: result.count }) } };
+  }
   if (call.tool === "read_manual") {
     const query = asString(call.args["query"]);
     const excerpt = extractManual(getManualMarkdown(locale), query);

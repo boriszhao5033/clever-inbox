@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   ChatSession, ChatSnapshot, ChatTurn, ReadToolTrace, StateChangingTool, ToolProposal,
 } from "./chatStore";
 
@@ -33,7 +33,7 @@ function recordOf(value: unknown): Record<string, unknown> {
 function normalizeTrace(value: unknown): ReadToolTrace | null {
   if (!isRecord(value)) return null;
   const tool = value["tool"];
-  if (tool !== "read_manual" && tool !== "read_memory") return null;
+  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails") return null;
   return { tool, detail: asString(value["detail"]) };
 }
 function normalizeProposal(value: unknown): ToolProposal | null {
@@ -73,6 +73,10 @@ function normalizeTurn(value: unknown): ChatTurn | null {
   if (Array.isArray(value["proposals"])) {
     const proposals = value["proposals"].map(normalizeProposal).filter((entry): entry is ToolProposal => entry !== null);
     if (proposals.length > 0) turn.proposals = proposals;
+  }
+  const rawError = value["error"];
+  if (isRecord(rawError) && typeof rawError["summary"] === "string" && typeof rawError["retryPrompt"] === "string") {
+    turn.error = { summary: rawError["summary"], retryPrompt: rawError["retryPrompt"] };
   }
   return turn;
 }

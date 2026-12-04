@@ -1,5 +1,16 @@
-﻿import { tokenActions } from "../state/tokenStore";
+import { tokenActions } from "../state/tokenStore";
 import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
+
+let llmAttemptCount = 0;
+let llmSuccessCount = 0;
+
+export function getLlmAttemptCount(): number {
+  return llmAttemptCount;
+}
+
+export function getLlmSuccessCount(): number {
+  return llmSuccessCount;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -29,7 +40,11 @@ async function recordResponseUsage(response: Response, requestBody: BodyInit | n
 }
 
 export async function monitoredFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  llmAttemptCount += 1;
   const response = isDemoEndpoint(input) ? await handleDemoFetch(input, init) : await globalThis.fetch(input, init);
-  if (response.ok) void recordResponseUsage(response.clone(), init?.body).catch(() => undefined);
+  if (response.ok) {
+    llmSuccessCount += 1;
+    void recordResponseUsage(response.clone(), init?.body).catch(() => undefined);
+  }
   return response;
 }

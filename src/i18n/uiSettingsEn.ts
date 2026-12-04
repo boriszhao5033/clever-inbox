@@ -169,4 +169,9 @@ export const uiSettingsEn = {
   "onboarding.step3.warn5y": "Importing more than 5 years of mail may take longer and use more tokens. 1–3 years is recommended for daily use.",
   "onboarding.step3.warn10y": "Importing 10+ years of mail can include tens of thousands of messages. Date-index filtering is active, and you can stop sync at any time.",
   "onboarding.step3.firstImport": "This is your first import. Keep this page open while it runs. You can stop sync at any time and every message already saved will be kept.",
+  "settings.section.aiDates": "AI Earliest Date by Mailbox",
+  "settings.aiDates.desc": "Messages older than the chosen date are skipped during sync and smart processing.",
+  "settings.aiDates.clear": "Clear Limit",
+  "settings.aiDates.empty": "No mailboxes are available yet.",
+  "settings.aiDates.label": "Earliest date",
 } as const;

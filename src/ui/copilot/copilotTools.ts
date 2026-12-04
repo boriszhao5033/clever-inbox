@@ -1,6 +1,8 @@
-﻿import { extractDirtyJson, uiT } from "../../index";
+import { extractDirtyJson, uiT } from "../../index";
 import type { ChatMessage, ExtractedItem, LocaleCode, RulesConfig, StoredEmail } from "../../index";
-import { callSlotText, hasLiveSlotKey } from "../services/copilotRuntime";
+import {
+  COPILOT_WATCHDOG_MS, callSlotText, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
+} from "../services/copilotRuntime";
 import { queries } from "../services/runtime";
 import { chatActions, createTurn, findSession, type ChatTurn, type ReadToolTrace, type ToolName, type ToolProposal } from "../state/chatStore";
 import { getMemorySnapshot } from "../state/memoryStore";
@@ -15,7 +17,7 @@ export const MAX_TOOL_CALLS_PER_TURN = 5;
 export const COPILOT_TIMEOUT_MS = 65_000;
 const TOOL_NAMES: readonly ToolName[] = [
   "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory",
-  "read_memory", "read_manual", "propose_purge",
+  "read_memory", "read_manual", "propose_purge", "search_local_emails",
 ];
 interface TimedSignal { signal: AbortSignal; dispose: () => void; }
 function createTimedSignal(signal: AbortSignal): TimedSignal {
@@ -74,7 +76,10 @@ function parseEnvelope(text: string): ToolCallEnvelope {
 function buildLiveMessages(systemPrompt: string, session: ChatTurn[] | null, summary: string, local: readonly ChatMessage[]): ChatMessage[] {
   const messages: ChatMessage[] = [{ role: "system", content: systemPrompt }];
   if (summary.trim().length > 0) messages.push({ role: "system", content: `Earlier conversation summary:\n${summary}` });
-  for (const turn of session === null ? [] : session.slice(-10)) messages.push({ role: turn.role, content: turn.content });
+  for (const turn of session === null ? [] : session.slice(-10)) {
+    if (turn.error !== undefined && turn.content.trim().length === 0) continue;
+    messages.push({ role: turn.role, content: turn.content });
+  }
   messages.push(...local);
   return messages;
 }
@@ -83,102 +88,141 @@ function selectedEmail(emails: readonly StoredEmail[]): StoredEmail | null {
   if (id === null) return null;
   return emails.find((email) => email.id === id) ?? null;
 }
-function assembleTurn(reply: string, traces: readonly ReadToolTrace[], proposals: readonly ToolProposal[]): ChatTurn {
-  const turn = createTurn("assistant", reply);
+function assembleTurn(reply: string, traces: readonly ReadToolTrace[], proposals: readonly ToolProposal[], createdAt: number): ChatTurn {
+  const turn = createTurn("assistant", reply, { createdAt });
   if (traces.length > 0) turn.traces = [...traces];
   if (proposals.length > 0) turn.proposals = [...proposals];
   return turn;
+}
+function appendStoppedTurn(sessionId: string, locale: LocaleCode, reply: string): void {
+  const content = reply.trim().length > 0 ? reply : uiT(locale, "copilot.stoppedNote");
+  chatActions.appendTurn(sessionId, createTurn("assistant", content, { createdAt: Date.now() }));
 }
 export async function runCopilotTurn(params: {
   sessionId: string;
   userPrompt: string;
   locale: LocaleCode;
   signal: AbortSignal;
+  isUserStop?: () => boolean;
+  watchdogMs?: number;
 }): Promise<void> {
-  const { sessionId, userPrompt, locale, signal } = params;
-  if (findSession(sessionId) === null || userPrompt.trim().length === 0) return;
-  chatActions.appendTurn(sessionId, createTurn("user", userPrompt.trim()));
-  const [emails, items, config] = await Promise.all([
-    queries.listEmails({ filters: { excludeIgnored: false } }),
-    queries.listItems({ filters: { excludeIgnored: false } }),
-    queries.getConfig(),
-  ]);
-  const emailList: readonly StoredEmail[] = emails;
-  const itemList: readonly ExtractedItem[] = items;
-  const rulesConfig: RulesConfig = config;
-  const context = buildCopilotContext(locale, selectedEmail(emailList));
-  const live = await hasLiveSlotKey("chat");
-  const local: ChatMessage[] = [];
+  const { sessionId, userPrompt, locale, signal, isUserStop, watchdogMs } = params;
+  const trimmedPrompt = userPrompt.trim();
+  if (findSession(sessionId) === null || trimmedPrompt.length === 0) return;
+  const userTurn = createTurn("user", trimmedPrompt, { createdAt: Date.now() });
+  chatActions.appendTurn(sessionId, userTurn);
   const traces: ReadToolTrace[] = [];
   const proposals: ToolProposal[] = [];
-  let lastResult: { tool: ToolName; content: string } | null = null;
   let reply = "";
-  let executed = 0;
   let breaker = false;
-  for (let step = 0; step <= MAX_TOOL_CALLS_PER_TURN; step += 1) {
-    if (signal.aborted) return;
-    let envelope: ToolCallEnvelope;
-    if (live) {
-      const current = findSession(sessionId);
-      const timed = createTimedSignal(signal);
-      try {
-        const text = await callSlotText("chat", buildLiveMessages(context.systemPrompt, current?.turns ?? null, current?.compressedSummary ?? "", local), timed.signal);
-        envelope = parseEnvelope(text);
-      } finally {
-        timed.dispose();
+  try {
+    await withCopilotWatchdog(async () => {
+      const [emails, items, config] = await Promise.all([
+        queries.listEmails({ filters: { excludeIgnored: false } }),
+        queries.listItems({ filters: { excludeIgnored: false } }),
+        queries.getConfig(),
+      ]);
+      const emailList: readonly StoredEmail[] = emails;
+      const itemList: readonly ExtractedItem[] = items;
+      const rulesConfig: RulesConfig = config;
+      const context = buildCopilotContext(locale, selectedEmail(emailList));
+      const live = await hasLiveSlotKey("chat");
+      const local: ChatMessage[] = [];
+      let lastResult: { tool: ToolName; content: string } | null = null;
+      let executed = 0;
+      for (let step = 0; step <= MAX_TOOL_CALLS_PER_TURN; step += 1) {
+        if (signal.aborted) return;
+        let envelope: ToolCallEnvelope;
+        if (live) {
+          const current = findSession(sessionId);
+          const timed = createTimedSignal(signal);
+          try {
+            const text = await callSlotText("chat", buildLiveMessages(context.systemPrompt, current?.turns ?? null, current?.compressedSummary ?? "", local), timed.signal);
+            envelope = parseEnvelope(text);
+          } finally {
+            timed.dispose();
+          }
+        } else {
+          const demo = buildDemoStep({
+            userPrompt: trimmedPrompt, locale, viewport: context.viewport, context, config: rulesConfig,
+            emails: emailList, items: itemList, projects: getProjectsSnapshot(), memory: getMemorySnapshot(),
+            priorTraces: traces, proposalCount: proposals.length, lastResult,
+          });
+          envelope = { calls: demo.calls, reply: demo.reply };
+        }
+        if (envelope.reply !== null && envelope.reply.trim().length > 0) reply = envelope.reply.trim();
+        if (envelope.calls.length === 0) break;
+        for (const call of envelope.calls) {
+          if (executed >= MAX_TOOL_CALLS_PER_TURN || signal.aborted) { breaker = executed >= MAX_TOOL_CALLS_PER_TURN; break; }
+          const result = await executeToolCall(call, locale);
+          executed += 1;
+          if (result.trace !== undefined) traces.push(result.trace);
+          if (result.proposal !== undefined) proposals.push(result.proposal);
+          lastResult = { tool: call.tool, content: result.content };
+          local.push({ role: "assistant", content: JSON.stringify({ tool_call: { tool: call.tool, args: call.args } }) });
+          local.push({ role: "user", content: `Tool result (${call.tool}):\n${result.content}` });
+        }
+        if (breaker) break;
+        if (executed >= MAX_TOOL_CALLS_PER_TURN) { breaker = true; break; }
       }
-    } else {
-      const demo = buildDemoStep({
-        userPrompt, locale, viewport: context.viewport, context, config: rulesConfig,
-        emails: emailList, items: itemList, projects: getProjectsSnapshot(), memory: getMemorySnapshot(),
-        priorTraces: traces, proposalCount: proposals.length, lastResult,
-      });
-      envelope = { calls: demo.calls, reply: demo.reply };
+    }, watchdogMs);
+    if (signal.aborted && isUserStop?.() === true) {
+      appendStoppedTurn(sessionId, locale, reply);
+      return;
     }
-    if (envelope.reply !== null && envelope.reply.trim().length > 0) reply = envelope.reply.trim();
-    if (envelope.calls.length === 0) break;
-    for (const call of envelope.calls) {
-      if (executed >= MAX_TOOL_CALLS_PER_TURN || signal.aborted) { breaker = executed >= MAX_TOOL_CALLS_PER_TURN; break; }
-      const result = await executeToolCall(call, locale);
-      executed += 1;
-      if (result.trace !== undefined) traces.push(result.trace);
-      if (result.proposal !== undefined) proposals.push(result.proposal);
-      lastResult = { tool: call.tool, content: result.content };
-      local.push({ role: "assistant", content: JSON.stringify({ tool_call: { tool: call.tool, args: call.args } }) });
-      local.push({ role: "user", content: `Tool result (${call.tool}):\n${result.content}` });
+    if (reply.trim().length === 0 && proposals.length === 0 && traces.length === 0) {
+      throw new Error(uiT(locale, "copilot.emptyReplyError"));
     }
-    if (breaker) break;
-    if (executed >= MAX_TOOL_CALLS_PER_TURN) { breaker = true; break; }
+    chatActions.appendTurn(sessionId, assembleTurn(reply, traces, proposals, Date.now()));
+    if (breaker) chatActions.appendTurn(sessionId, createTurn("assistant", uiT(locale, "copilot.circuitBreakerNotice"), { createdAt: Date.now() }));
+  } catch (err) {
+    if (signal.aborted && isUserStop?.() === true) {
+      appendStoppedTurn(sessionId, locale, reply);
+      return;
+    }
+    console.error("[CleverInbox Copilot]", err);
+    const current = findSession(sessionId);
+    const last = current?.turns[current.turns.length - 1];
+    const alreadyReported = last !== undefined && last.error !== undefined && last.content.trim().length === 0
+      && last.error.retryPrompt === trimmedPrompt && last.createdAt >= userTurn.createdAt;
+    if (!alreadyReported) {
+      chatActions.appendTurn(sessionId, createTurn("assistant", "", {
+        createdAt: Date.now(),
+        error: { summary: summarizeCopilotError(err, locale), retryPrompt: trimmedPrompt },
+      }));
+    }
+  } finally {
   }
-  chatActions.appendTurn(sessionId, assembleTurn(reply, traces, proposals));
-  if (breaker) chatActions.appendTurn(sessionId, createTurn("assistant", uiT(locale, "copilot.circuitBreakerNotice")));
 }
 export async function compressCopilotSession(sessionId: string, locale: LocaleCode, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return;
-  const session = findSession(sessionId);
-  if (session === null) return;
-  const older = session.turns.slice(0, Math.max(0, session.turns.length - 2));
-  if (older.length === 0 && session.compressedSummary.length === 0) return;
-  const configureSlot = await hasLiveSlotKey("config_optimize") ? "config_optimize" : null;
-  const chatSlot = configureSlot === null && await hasLiveSlotKey("chat") ? "chat" : null;
-  const slot = configureSlot ?? chatSlot;
-  const transcript = older.map((turn) => `${turn.role}: ${turn.content}`).join("\n").slice(0, 6_000);
-  if (slot !== null) {
-    const timed = createTimedSignal(signal);
-    try {
-      const summary = await callSlotText(slot, [
-        { role: "system", content: "Summarize the earlier conversation into a compact context note. Keep names, decisions, and pending confirmations." },
-        { role: "user", content: transcript },
-      ], timed.signal);
-      chatActions.applyCompression(sessionId, summary);
-    } finally {
-      timed.dispose();
-    }
-    return;
+  try {
+    await withCopilotWatchdog(async () => {
+      if (signal.aborted) return;
+      const session = findSession(sessionId);
+      if (session === null) return;
+      const older = session.turns.slice(0, Math.max(0, session.turns.length - 2));
+      if (older.length === 0 && session.compressedSummary.length === 0) return;
+      const configureSlot = await hasLiveSlotKey("config_optimize") ? "config_optimize" : null;
+      const chatSlot = configureSlot === null && await hasLiveSlotKey("chat") ? "chat" : null;
+      const slot = configureSlot ?? chatSlot;
+      const transcript = older.map((turn) => `${turn.role}: ${turn.content}`).join("\n").slice(0, 6_000);
+      if (slot !== null) {
+        const timed = createTimedSignal(signal);
+        try {
+          const summary = await callSlotText(slot, [
+            { role: "system", content: "Summarize the earlier conversation into a compact context note. Keep names, decisions, and pending confirmations." },
+            { role: "user", content: transcript },
+          ], timed.signal);
+          chatActions.applyCompression(sessionId, summary);
+        } finally {
+          timed.dispose();
+        }
+        return;
+      }
+      const fallback = `${uiT(locale, "copilot.compressedNote")}\n\n${older.map((turn) => `${turn.role}: ${turn.content}`).join("\n").slice(0, 600)}`;
+      chatActions.applyCompression(sessionId, fallback);
+    }, COPILOT_WATCHDOG_MS);
+  } catch (err) {
+    console.error("[CleverInbox Copilot]", err);
   }
-  const fallback = `${uiT(locale, "copilot.compressedNote")}\n\n${older.map((turn) => `${turn.role}: ${turn.content}`).join("\n").slice(0, 600)}`;
-  chatActions.applyCompression(sessionId, fallback);
 }
-
-
-

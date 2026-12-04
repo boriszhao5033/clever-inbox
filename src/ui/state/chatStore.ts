@@ -1,4 +1,4 @@
-﻿import { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { CHAT_STORAGE_KEY, makeSession, nextId, readInitialSnapshot } from "./chatStoreHelpers";
 
 export type ToolName =
@@ -8,7 +8,8 @@ export type ToolName =
   | "write_memory"
   | "read_memory"
   | "read_manual"
-  | "propose_purge";
+  | "propose_purge"
+  | "search_local_emails";
 
 export type StateChangingTool =
   | "propose_rule_patch"
@@ -18,7 +19,7 @@ export type StateChangingTool =
   | "propose_purge";
 
 export interface ReadToolTrace {
-  tool: "read_manual" | "read_memory";
+  tool: "read_manual" | "read_memory" | "search_local_emails";
   detail: string;
 }
 
@@ -32,6 +33,11 @@ export interface ToolProposal {
   resultNote?: string;
 }
 
+export interface ChatTurnError {
+  summary: string;
+  retryPrompt: string;
+}
+
 export interface ChatTurn {
   id: string;
   role: "user" | "assistant";
@@ -39,6 +45,7 @@ export interface ChatTurn {
   createdAt: number;
   traces?: ReadToolTrace[];
   proposals?: ToolProposal[];
+  error?: ChatTurnError;
 }
 
 export interface ChatSession {
@@ -139,8 +146,14 @@ export function computeSessionContextPercent(session: ChatSession, extraChars = 
   for (const turn of session.turns) chars += turn.content.length;
   return Math.max(0, Math.min(100, Math.round((chars / SESSION_WINDOW_CHARS) * 100)));
 }
-export function createTurn(role: "user" | "assistant", content: string): ChatTurn {
-  return { id: nextId("turn"), role, content, createdAt: Date.now() };
+export function createTurn(role: "user" | "assistant", content: string, opts?: { createdAt?: number; error?: ChatTurnError }): ChatTurn {
+  const turn: ChatTurn = { id: nextId("turn"), role, content, createdAt: opts?.createdAt ?? Date.now() };
+  if (opts?.error !== undefined) turn.error = opts.error;
+  return turn;
+}
+export function formatChatTimestamp(ts: number): string {
+  const date = new Date(ts);
+  return String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
 }
 export function getChatSnapshot(): ChatSnapshot {
   return state;

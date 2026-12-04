@@ -1,4 +1,5 @@
 import { uiT, type LocaleCode, type UiKey } from "../../index";
+import { AccountAiDateSection } from "../components/AccountAiDateSection";
 import { GeneralPrefsSection } from "../components/GeneralPrefsSection";
 import { KeyFileDropzone } from "../components/KeyFileDropzone";
 import { NamedKeysSection } from "../components/NamedKeysSection";
@@ -55,7 +56,12 @@ export function SettingsPage({ locale }: SettingsPageProps) {
           </>
         ) : null}
         {tab === "models" ? <SlotConfigSection locale={locale} /> : null}
-        {tab === "general" ? <GeneralPrefsSection locale={locale} /> : null}
+        {tab === "general" ? (
+          <>
+            <GeneralPrefsSection locale={locale} />
+            <AccountAiDateSection locale={locale} />
+          </>
+        ) : null}
         {tab === "usage" ? <UsageAndRerunSection locale={locale} /> : null}
       </div>
     </main>

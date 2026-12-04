@@ -1,8 +1,9 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen, CircleStop, PanelRightClose, Plus, Send } from "lucide-react";
 import { uiT } from "../../index";
 import type { LocaleCode, UiKey } from "../../index";
-import { chatActions, computeSessionContextPercent, useChatState } from "../state/chatStore";
+import { COPILOT_WATCHDOG_MS, summarizeCopilotError, withCopilotWatchdog } from "../services/copilotRuntime";
+import { chatActions, computeSessionContextPercent, createTurn, findSession, useChatState } from "../state/chatStore";
 import { useUiState } from "../state/uiStore";
 import { CopilotMessageList } from "./CopilotMessageList";
 import { MemoryNotepadModal } from "./MemoryNotepadModal";
@@ -12,6 +13,7 @@ import { COPILOT_TIMEOUT_MS, compressCopilotSession, runCopilotTurn } from "./co
 export interface CopilotSidebarProps {
   locale: LocaleCode;
   onCollapse?: () => void;
+  watchdogMs?: number;
 }
 interface QuickAction { key: UiKey; prompt: string; }
 const QUICK_ACTIONS: readonly QuickAction[] = [
@@ -30,17 +32,18 @@ const STOP = "flex items-center gap-1 rounded-sm border border-red-500 bg-red-50
 const CHIP = "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[10px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const FIELD = "w-full resize-none border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100";
 
-export function CopilotSidebar({ locale, onCollapse }: CopilotSidebarProps) {
+export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHDOG_MS }: CopilotSidebarProps) {
   const chat = useChatState();
   const uiState = useUiState();
   const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
+  const [isSending, setIsSending] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+  const userStoppedRef = useRef(false);
   const submitRef = useRef<(prompt: string) => void>(() => undefined);
   const session = chat.sessions.find((entry) => entry.id === chat.activeSessionId) ?? chat.sessions[0];
-  const busy = sending || compressing;
+  const busy = isSending || compressing;
 
   useEffect(() => {
     function handlePrefill(event: Event): void {
@@ -55,19 +58,43 @@ export function CopilotSidebar({ locale, onCollapse }: CopilotSidebarProps) {
 
   async function submit(prompt: string, clearInput = true): Promise<void> {
     if (session === undefined || busy || prompt.trim().length === 0) return;
+    const trimmedPrompt = prompt.trim();
     const controller = new AbortController();
     controllerRef.current = controller;
-    setSending(true);
+    userStoppedRef.current = false;
+    setIsSending(true);
     if (clearInput) setInput("");
     const timer = setTimeout(() => controller.abort(), COPILOT_TIMEOUT_MS);
     try {
-      await runCopilotTurn({ sessionId: session.id, userPrompt: prompt, locale, signal: controller.signal });
-    } catch {
-      return;
+      await withCopilotWatchdog(
+        () => runCopilotTurn({
+          sessionId: session.id, userPrompt: trimmedPrompt, locale, signal: controller.signal,
+          isUserStop: () => userStoppedRef.current, watchdogMs,
+        }),
+        watchdogMs,
+      );
+    } catch (err) {
+      const current = findSession(session.id);
+      const turns = current?.turns ?? [];
+      const last = turns[turns.length - 1];
+      let lastUserAt = 0;
+      for (const turn of turns) {
+        if (turn.role === "user" && turn.content === trimmedPrompt) lastUserAt = Math.max(lastUserAt, turn.createdAt);
+      }
+      const alreadyReported = last !== undefined && last.error !== undefined && last.content.trim().length === 0
+        && last.error.retryPrompt === trimmedPrompt && last.createdAt >= lastUserAt;
+      if (!alreadyReported) {
+        console.error("[CleverInbox Copilot]", err);
+        chatActions.appendTurn(session.id, createTurn("assistant", "", {
+          createdAt: Date.now(),
+          error: { summary: summarizeCopilotError(err, locale), retryPrompt: trimmedPrompt },
+        }));
+      }
     } finally {
       clearTimeout(timer);
-      if (controllerRef.current === controller) controllerRef.current = null;
-      setSending(false);
+      controllerRef.current = null;
+      userStoppedRef.current = false;
+      setIsSending(false);
     }
   }
   async function compress(): Promise<void> {
@@ -87,6 +114,7 @@ export function CopilotSidebar({ locale, onCollapse }: CopilotSidebarProps) {
     }
   }
   function stop(): void {
+    userStoppedRef.current = true;
     controllerRef.current?.abort();
   }
   submitRef.current = (prompt) => { setInput(prompt); void submit(prompt, false); };
@@ -142,7 +170,7 @@ export function CopilotSidebar({ locale, onCollapse }: CopilotSidebarProps) {
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          <CopilotMessageList locale={locale} session={session} />
+          <CopilotMessageList locale={locale} session={session} busy={busy} onRetry={(retryPrompt) => { void submit(retryPrompt, false); }} />
         </div>
         <div className="flex shrink-0 flex-wrap gap-1 border-t border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
           {QUICK_ACTIONS.map((action) => (
@@ -159,7 +187,7 @@ export function CopilotSidebar({ locale, onCollapse }: CopilotSidebarProps) {
             }} />
           <div className="mt-1 flex items-center justify-between gap-2">
             <span className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
-              {sending ? uiT(locale, "copilot.thinking") : compressing ? uiT(locale, "copilot.compressing") : ""}
+              {isSending ? uiT(locale, "copilot.thinking") : compressing ? uiT(locale, "copilot.compressing") : ""}
             </span>
             {busy ? (
               <button type="button" onClick={stop} className={STOP}>
@@ -179,6 +207,3 @@ export function CopilotSidebar({ locale, onCollapse }: CopilotSidebarProps) {
     </>
   );
 }
-
-
-
