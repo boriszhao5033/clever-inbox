@@ -37,6 +37,17 @@ export interface PurgeResult {
   deletedEmails: number;
   deletedItems: number;
 }
+export type CleanupTombstoneSource = "manual" | "ai";
+export interface CleanupTombstoneRecord {
+  emailId: string;
+  accountId: string;
+  accountName?: string;
+  subject: string;
+  sender: string;
+  receivedAt: number;
+  clearedAt: number;
+  source: CleanupTombstoneSource;
+}
 export class CleverInboxStore extends Dexie {
   secrets!: Table<ModelSlotConfig, SlotName>;
   emails!: Table<StoredEmail, string>;
@@ -47,6 +58,7 @@ export class CleverInboxStore extends Dexie {
   named_keys!: Table<NamedKeyMeta, string>;
   named_secrets!: Table<NamedKeySecretRow, string>;
   slot_bindings!: Table<SlotBinding, SlotName>;
+  tombstones!: Table<CleanupTombstoneRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -67,6 +79,18 @@ export class CleverInboxStore extends Dexie {
       named_keys: "&id, name",
       named_secrets: "&id",
       slot_bindings: "&slot, keyId",
+    });
+    this.version(3).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
     });
   }
   async saveSecret(slotConfig: ModelSlotConfig): Promise<void> {
@@ -176,6 +200,30 @@ export class CleverInboxStore extends Dexie {
         if (item) await this.items.put({ ...item, isIgnored: ignored });
       }
     });
+  }
+  async getTombstoneIdSet(): Promise<Set<string>> {
+    const keys = await this.tombstones.toCollection().primaryKeys();
+    return new Set(keys);
+  }
+  async hasTombstone(emailId: string): Promise<boolean> {
+    return (await this.tombstones.get(emailId)) !== undefined;
+  }
+  async putTombstones(records: readonly CleanupTombstoneRecord[]): Promise<void> {
+    if (records.length === 0) return;
+    await this.tombstones.bulkPut([...records]);
+  }
+  async listTombstones(): Promise<CleanupTombstoneRecord[]> {
+    return this.tombstones.orderBy("clearedAt").reverse().toArray();
+  }
+  async deleteTombstones(emailIds: readonly string[]): Promise<number> {
+    if (emailIds.length === 0) return 0;
+    const rows = await this.tombstones.bulkGet([...emailIds]);
+    const existingCount = rows.filter((row) => row !== undefined).length;
+    await this.tombstones.bulkDelete([...emailIds]);
+    return existingCount;
+  }
+  async clearAllTombstones(): Promise<void> {
+    await this.tombstones.clear();
   }
   async purgeByFilter(filter: PurgeFilter): Promise<PurgeResult> {
     const beforeTs = filter.beforeTs;

@@ -1,8 +1,14 @@
+import { z } from "zod";
 import { t, uiT } from "../../index";
-import type { LocaleCode, PurgeFilter, RulePriority } from "../../index";
+import type { LocaleCode } from "../../index";
 import { getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
 import { queries } from "../services/runtime";
+import { planLocalCleanup } from "../services/localCleanupEngine";
+import type {
+  CleanupMode, CleanupStageCounts, LocalCleanupFilter, LocalCleanupSampleSubject,
+} from "../services/localCleanupEngine";
+import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import type { ReadToolTrace, ToolProposal } from "../state/chatStore";
 import { nextId } from "../state/chatStore";
 import { readMemoryByIdOrQuery } from "../state/memoryStore";
@@ -14,6 +20,29 @@ export interface ToolRunResult {
   proposal?: ToolProposal;
 }
 
+const CLEANUP_STAGES = ["unprocessed", "tier1_only", "failed", "tier2_done"] as const;
+const CLEANUP_PRIORITIES = ["high", "medium", "low"] as const;
+const CLEANUP_MODES = ["hard_clear", "tombstone_clear"] as const;
+const DAY_MS = 86_400_000;
+
+export const ProposeLocalCleanupArgsSchema = z.object({
+  stages: z.array(z.enum(CLEANUP_STAGES)).max(4).optional(),
+  tags: z.array(z.string().trim().min(1).max(80)).max(300).optional(),
+  priorities: z.array(z.enum(CLEANUP_PRIORITIES)).max(3).optional(),
+  accountId: z.string().trim().min(1).max(200).optional(),
+  fromDate: z.string().trim().min(1).max(40).optional(),
+  beforeDate: z.string().trim().min(1).max(40).optional(),
+  fromTs: z.number().finite().nonnegative().optional(),
+  beforeTs: z.number().finite().nonnegative().optional(),
+  olderThanDays: z.number().finite().positive().max(36500).optional(),
+  onlyIgnored: z.boolean().optional(),
+  keyword: z.string().trim().min(1).max(200).optional(),
+  emailIds: z.array(z.string().trim().min(1).max(200)).max(5000).optional(),
+  mode: z.enum(CLEANUP_MODES).optional(),
+  criteriaSummary: z.string().trim().min(1).max(800).optional(),
+}).strip();
+export type ProposeLocalCleanupArgs = z.infer<typeof ProposeLocalCleanupArgsSchema>;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -23,22 +52,61 @@ function asString(value: unknown, fallback = ""): string {
 function asArray(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
-function stringArray(value: unknown): string[] {
-  return asArray(value).filter((entry): entry is string => typeof entry === "string");
+function legacyCleanupArgs(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  if (raw["stages"] !== undefined || raw["tags"] !== undefined || raw["mode"] !== undefined) return raw;
+  const legacy = raw["filter"];
+  if (!isRecord(legacy)) return raw;
+  const args: Record<string, unknown> = {};
+  if (typeof legacy["beforeTs"] === "number") args["beforeTs"] = legacy["beforeTs"];
+  if (Array.isArray(legacy["priorities"])) args["priorities"] = legacy["priorities"];
+  if (legacy["onlyIgnored"] === true) args["onlyIgnored"] = true;
+  if (Array.isArray(legacy["ruleIds"])) {
+    const tags = legacy["ruleIds"].filter((id): id is string => typeof id === "string");
+    if (tags.length > 0) args["tags"] = tags;
+  }
+  if (typeof raw["criteriaLabel"] === "string") args["criteriaSummary"] = raw["criteriaLabel"];
+  return args;
 }
-function priorityArray(value: unknown): RulePriority[] {
-  return asArray(value).filter((entry): entry is RulePriority => entry === "high" || entry === "medium" || entry === "low");
+export function sanitizeCleanupToolArgs(raw: unknown): ProposeLocalCleanupArgs | null {
+  const parsed = ProposeLocalCleanupArgsSchema.safeParse(legacyCleanupArgs(raw));
+  return parsed.success ? parsed.data : null;
 }
-function asPurgeFilter(value: unknown): PurgeFilter {
-  if (!isRecord(value)) return {};
-  const filter: PurgeFilter = {};
-  if (typeof value["beforeTs"] === "number") filter.beforeTs = value["beforeTs"];
-  const ruleIds = asArray(value["ruleIds"]).filter((entry) => typeof entry === "string" || entry === null);
-  if (ruleIds.length > 0) filter.ruleIds = ruleIds as Array<string | null>;
-  const priorities = priorityArray(value["priorities"]);
-  if (priorities.length > 0) filter.priorities = priorities;
-  if (value["onlyIgnored"] === true) filter.onlyIgnored = true;
+function parseDateBoundary(value: string | undefined, endOfDay: boolean): number | undefined {
+  if (value === undefined) return undefined;
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${endOfDay ? "23:59:59.999" : "00:00:00"}` : value;
+  const timestamp = new Date(normalized).getTime();
+  return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+function cleanupArgsToFilter(args: ProposeLocalCleanupArgs): LocalCleanupFilter {
+  const filter: LocalCleanupFilter = {};
+  if (args.stages !== undefined && args.stages.length > 0) filter.stages = args.stages;
+  if (args.tags !== undefined && args.tags.length > 0) filter.tags = args.tags;
+  if (args.priorities !== undefined && args.priorities.length > 0) filter.priorities = args.priorities;
+  if (args.accountId !== undefined) filter.accountId = args.accountId;
+  const fromTs = args.fromTs ?? parseDateBoundary(args.fromDate, false);
+  let beforeTs = args.beforeTs ?? parseDateBoundary(args.beforeDate, true);
+  if (args.olderThanDays !== undefined) beforeTs = Date.now() - args.olderThanDays * DAY_MS;
+  if (fromTs !== undefined) filter.fromTs = fromTs;
+  if (beforeTs !== undefined) filter.beforeTs = beforeTs;
+  if (args.onlyIgnored === true) filter.onlyIgnored = true;
+  if (args.keyword !== undefined) filter.keyword = args.keyword;
+  if (args.emailIds !== undefined && args.emailIds.length > 0) filter.emailIds = args.emailIds;
   return filter;
+}
+function cleanupCriteriaLabel(locale: LocaleCode, filter: LocalCleanupFilter, provided: string | undefined): string {
+  if (provided !== undefined && provided.trim().length > 0) return provided;
+  const zh = locale.startsWith("zh");
+  const parts: string[] = [];
+  if (filter.stages !== undefined && filter.stages.length > 0) parts.push(zh ? `${filter.stages.length} 个处理阶段` : `${filter.stages.length} stages`);
+  if (filter.tags !== undefined && filter.tags.length > 0) parts.push(`${zh ? "标签" : "Tags"}: ${filter.tags.slice(0, 5).join(", ")}`);
+  if (filter.priorities !== undefined && filter.priorities.length > 0) parts.push(`${zh ? "优先级" : "Priority"}: ${filter.priorities.join(", ")}`);
+  if (filter.accountId !== undefined) parts.push(`${zh ? "账户" : "Account"}: ${filter.accountId}`);
+  if (filter.onlyIgnored === true) parts.push(zh ? "仅已忽略邮件" : "Ignored only");
+  if (filter.keyword !== undefined) parts.push(`${zh ? "关键词" : "Keyword"}: ${filter.keyword}`);
+  if (filter.fromTs !== undefined || filter.beforeTs !== undefined) parts.push(zh ? "指定时间范围" : "Date range");
+  if (filter.emailIds !== undefined && filter.emailIds.length > 0) parts.push(zh ? `${filter.emailIds.length} 封指定邮件` : `${filter.emailIds.length} selected messages`);
+  return parts.length > 0 ? parts.join(" · ") : (zh ? "全部本地邮件" : "All local messages");
 }
 function extractManual(markdown: string, query: string): string {
   const lines = markdown.split(/\r?\n/);
@@ -56,54 +124,33 @@ function extractManual(markdown: string, query: string): string {
 function newProposal(tool: ToolProposal["tool"], summary: string, payload: Record<string, unknown>): ToolProposal {
   return { id: nextId("proposal"), tool, status: "pending", summary, payload };
 }
-async function countPurge(filter: PurgeFilter): Promise<{ emailCount: number; itemCount: number }> {
+async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promise<ToolRunResult> {
+  const args = sanitizeCleanupToolArgs(rawArgs);
+  if (args === null) {
+    return { content: "The cleanup request contained invalid arguments and was ignored." };
+  }
+  const filter = cleanupArgsToFilter(args);
   const [emails, items, config] = await Promise.all([
     queries.listEmails({ filters: { excludeIgnored: false } }),
     queries.listItems({ filters: { excludeIgnored: false } }),
     queries.getConfig(),
   ]);
-  const isBefore = (ts: number): boolean => filter.beforeTs === undefined || ts < filter.beforeTs;
-  const priorityRuleIds = new Set(config.rules
-    .filter((rule) => filter.priorities?.includes(rule.priority) === true)
-    .map((rule) => rule.id));
-  const hasRule = filter.ruleIds !== undefined && filter.ruleIds.length > 0;
-  const hasPriority = priorityRuleIds.size > 0;
-  if (!hasRule && !hasPriority) {
-    const targets = emails.filter((email) => isBefore(email.receivedAt) && (filter.onlyIgnored !== true || email.isIgnored));
-    const targetIds = new Set(targets.map((email) => email.id));
-    const itemIds = new Set<string>();
-    for (const item of items) {
-      if (targetIds.has(item.emailId) && isBefore(item.receivedAt)) itemIds.add(item.id);
-      if (filter.onlyIgnored === true && item.isIgnored && isBefore(item.receivedAt)) itemIds.add(item.id);
-    }
-    return { emailCount: targets.length, itemCount: itemIds.size };
-  }
-  const emailById = new Map(emails.map((email) => [email.id, email] as const));
-  const matchedIds = new Set<string>();
-  const matchedEmails = new Set<string>();
-  for (const item of items) {
-    if (!isBefore(item.receivedAt)) continue;
-    if (hasRule && filter.ruleIds?.includes(item.ruleId) !== true) continue;
-    if (hasPriority && (item.ruleId === null || !priorityRuleIds.has(item.ruleId))) continue;
-    if (filter.onlyIgnored === true && !item.isIgnored && emailById.get(item.emailId)?.isIgnored !== true) continue;
-    matchedIds.add(item.id);
-    matchedEmails.add(item.emailId);
-  }
-  let emailCount = 0;
-  for (const emailId of matchedEmails) {
-    const email = emailById.get(emailId);
-    if (email === undefined || !isBefore(email.receivedAt)) continue;
-    if (filter.onlyIgnored === true && !email.isIgnored) continue;
-    if (items.some((item) => item.emailId === emailId && !matchedIds.has(item.id))) continue;
-    emailCount += 1;
-  }
-  return { emailCount, itemCount: matchedIds.size };
-}
-function criteriaText(locale: LocaleCode, filter: PurgeFilter, provided: string): string {
-  if (provided.length > 0) return provided;
-  if (filter.onlyIgnored === true) return locale.startsWith("zh") ? "已忽略的邮件" : "Ignored messages";
-  if (filter.priorities !== undefined && filter.priorities.length > 0) return filter.priorities.join(", ");
-  return locale.startsWith("zh") ? "30 天以前的邮件" : "Messages older than 30 days";
+  const plan = planLocalCleanup({ emails, items, config, overrides: getOverridesSnapshot(), filter });
+  const mode: CleanupMode = args.mode === "tombstone_clear" ? "tombstone_clear" : "hard_clear";
+  const stageCounts: CleanupStageCounts = plan.stageCounts;
+  const sampleSubjects: LocalCleanupSampleSubject[] = plan.sampleSubjects;
+  const payload = {
+    filter,
+    mode,
+    snapshotEmailIds: plan.matchedEmailIds,
+    emailCount: plan.matchedEmails.length,
+    itemCount: plan.matchedItemCount,
+    stageCounts,
+    sampleSubjects,
+    criteriaLabel: cleanupCriteriaLabel(locale, filter, args.criteriaSummary),
+  };
+  const proposal = newProposal("propose_local_cleanup", uiT(locale, "tool.purgeTitle"), payload);
+  return { content: "Prepared a pending local cleanup proposal for confirmation.", proposal };
 }
 export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode): Promise<ToolRunResult> {
   if (call.tool === "search_local_emails") {
@@ -167,17 +214,5 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     const proposal = newProposal("write_memory", payload.title, payload);
     return { content: "Prepared a pending memory note for confirmation.", proposal };
   }
-  const filter = asPurgeFilter(call.args["filter"]);
-  const counts = await countPurge(filter);
-  const payload = {
-    filter,
-    emailCount: counts.emailCount,
-    itemCount: counts.itemCount,
-    criteriaLabel: criteriaText(locale, filter, asString(call.args["criteriaLabel"])),
-  };
-  const proposal = newProposal("propose_purge", uiT(locale, "tool.purgeTitle"), payload);
-  return { content: "Prepared a pending local cleanup proposal for confirmation.", proposal };
+  return buildCleanupProposal(call.args, locale);
 }
-
-
-

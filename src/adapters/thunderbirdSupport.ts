@@ -70,6 +70,7 @@ export interface ThunderbirdAdapterOptions {
   getMinTimestampFloor?: () => Promise<number> | number;
   getAccountMinTimestamps?: () => Promise<Readonly<Record<string, number>>> | Readonly<Record<string, number>>;
   getExistingEmailIds?: () => Promise<ReadonlySet<string>> | ReadonlySet<string>;
+  getBlockedEmailIds?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>;
   hasLocalEmail?: (emailId: string) => Promise<boolean> | boolean;
   getAbortSignal?: () => AbortSignal | undefined;
   shouldRefetchIncompleteEmail?: (emailId: string) => Promise<boolean> | boolean;

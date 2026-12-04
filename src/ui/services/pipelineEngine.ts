@@ -31,6 +31,7 @@ function isAbortLike(error: unknown): boolean {
 
 async function preingestNewEmails(deps: PipelineEngineDeps, opts?: SyncOptions): Promise<string[]> {
   const config = await deps.store.getConfig(deps.locale);
+  const blockedIds = await deps.store.getTombstoneIdSet();
   const ctx = await buildIgnoreContext(deps.store);
   const cursors = await deps.store.listAccountCursors();
   const metas = await deps.adapter.listNew(cursors, opts?.limitPerAccount);
@@ -40,6 +41,11 @@ async function preingestNewEmails(deps: PipelineEngineDeps, opts?: SyncOptions):
   opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: 0, total });
   for (const meta of metas) {
     const emailId = await computeEmailId(meta);
+    if (blockedIds.has(emailId)) {
+      done += 1;
+      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done, total });
+      continue;
+    }
     processedIds.push(emailId);
     const existing = await deps.store.emails.get(emailId);
     if (existing !== undefined && existing.errorCode !== "PartialFetchError") {
@@ -77,7 +83,10 @@ async function preingestNewEmails(deps: PipelineEngineDeps, opts?: SyncOptions):
 
 async function retryPartialEmails(deps: PipelineEngineDeps): Promise<string[]> {
   const emails = await deps.store.emails.toArray();
-  const partials = emails.filter((email) => email.errorCode === "PartialFetchError").slice(0, MAX_PARTIAL_RETRY);
+  const blockedIds = await deps.store.getTombstoneIdSet();
+  const partials = emails
+    .filter((email) => email.errorCode === "PartialFetchError" && !blockedIds.has(email.id))
+    .slice(0, MAX_PARTIAL_RETRY);
   const retriedIds: string[] = [];
   for (const email of partials) {
     try {

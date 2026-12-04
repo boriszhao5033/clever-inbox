@@ -22,6 +22,7 @@ const TITLE_KEYS: Record<StateChangingTool, UiKey> = {
   organize_project_table: "tool.projectTableTitle",
   write_memory: "tool.writeMemoryTitle",
   propose_purge: "tool.purgeTitle",
+  propose_local_cleanup: "tool.purgeTitle",
 };
 const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   pending: "tool.badgePending",
@@ -68,17 +69,30 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   const diffs = diffEntries(proposal);
   const [selected, setSelected] = useState<number[]>(() => initialSelection(proposal, diffs));
   const [rerun, setRerun] = useState<RulePatchRerunSelection | null>(null);
+  const [isApplying, setIsApplying] = useState(false);
   const jobState = useJobState();
   const pending = proposal.status === "pending";
-  const isPurge = proposal.tool === "propose_purge";
+  const isCleanup = proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge";
   const payload = proposal.payload;
+  const emailCount = numberOf(payload["emailCount"]);
+  const stageCounts = recordOf(payload["stageCounts"]);
+  const samples = listOf(payload["sampleSubjects"]).map(recordOf);
+  const blockReimport = textOf(payload["mode"], "hard_clear") === "tombstone_clear";
 
   function toggle(index: number): void {
     setSelected((current) => current.includes(index) ? current.filter((entry) => entry !== index) : [...current, index]);
   }
-  function confirm(): void {
+  async function confirm(): Promise<void> {
+    if (isApplying) return;
     if (onConfirm !== undefined) { onConfirm(selected, rerun ?? undefined); return; }
-    if (sessionId !== undefined && turnId !== undefined) void applyToolProposal(sessionId, turnId, proposal.id, selected, rerun ?? undefined, locale);
+    if (sessionId === undefined || turnId === undefined) return;
+    if (!isCleanup) { void applyToolProposal(sessionId, turnId, proposal.id, selected, rerun ?? undefined, locale); return; }
+    setIsApplying(true);
+    try {
+      await applyToolProposal(sessionId, turnId, proposal.id, selected, rerun ?? undefined, locale);
+    } finally {
+      setIsApplying(false);
+    }
   }
   function undo(): void {
     if (onUndo !== undefined) { onUndo(); return; }
@@ -87,6 +101,37 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   function dismiss(): void {
     if (onDismiss !== undefined) { onDismiss(); return; }
     if (sessionId !== undefined && turnId !== undefined) dismissToolProposal(sessionId, turnId, proposal.id);
+  }
+  function renderCleanupBody(): JSX.Element {
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        <span className="font-medium">{uiT(locale, blockReimport ? "tool.cleanupModeBlock" : "tool.cleanupModeHard")}</span>
+        <span>{uiT(locale, "tool.purgeCriteria", { criteria: textOf(payload["criteriaLabel"]) })}</span>
+        <span className="font-medium text-red-700 dark:text-red-300">
+          {uiT(locale, "tool.purgeCounts", { emails: emailCount, items: numberOf(payload["itemCount"]) })}
+        </span>
+        <span>{uiT(locale, "tool.cleanupStageBreakdown", {
+          unprocessed: numberOf(stageCounts["unprocessed"]),
+          tier1: numberOf(stageCounts["tier1_only"]),
+          failed: numberOf(stageCounts["failed"]),
+          tier2: numberOf(stageCounts["tier2_done"]),
+        })}</span>
+        {samples.length > 0 ? (
+          <div>
+            <span className="font-medium">{uiT(locale, "tool.cleanupSamples")}</span>
+            <ul className="mt-1 list-disc pl-4">
+              {samples.slice(0, 5).map((sample, index) => (
+                <li key={`${textOf(sample["id"], "sample")}_${index}`} className="truncate">
+                  {textOf(sample["subject"], uiT(locale, "inbox.unmatched"))}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {emailCount === 0 ? <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.cleanupZeroMatches")}</span> : null}
+        <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.cleanupSafety")}</span>
+      </div>
+    );
   }
   function renderBody(): JSX.Element {
     if (proposal.tool === "propose_rule_patch") {
@@ -109,17 +154,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         </>
       );
     }
-    if (isPurge) {
-      return (
-        <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
-          <span className="font-medium text-red-700 dark:text-red-300">
-            {uiT(locale, "tool.purgeCounts", { emails: numberOf(payload["emailCount"]), items: numberOf(payload["itemCount"]) })}
-          </span>
-          <span>{uiT(locale, "tool.purgeCriteria", { criteria: textOf(payload["criteriaLabel"]) })}</span>
-          <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.purgePermanentNote")}</span>
-        </div>
-      );
-    }
+    if (isCleanup) return renderCleanupBody();
     if (proposal.tool === "organize_project_table") {
       const columns = listOf(payload["columns"]).map((entry) => textOf(recordOf(entry)["label"])).filter((label) => label.length > 0);
       return (
@@ -162,16 +197,17 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       </div>
       {pending ? (
         <div className="flex items-center gap-1 border-t border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
-          <button type="button" className={isPurge ? DANGER : PRIMARY} disabled={proposal.tool === "propose_rule_patch" && selected.length === 0}
-            onClick={confirm}>
-            {uiT(locale, "tool.confirmApply")}
+          <button type="button" className={isCleanup ? DANGER : PRIMARY}
+            disabled={(proposal.tool === "propose_rule_patch" && selected.length === 0) || (isCleanup && emailCount === 0) || isApplying}
+            onClick={() => void confirm()}>
+            {isCleanup && isApplying ? uiT(locale, "tool.cleanupInFlight") : isCleanup ? uiT(locale, "tool.cleanupConfirm") : uiT(locale, "tool.confirmApply")}
           </button>
-          <button type="button" className={BUTTON} onClick={dismiss}>
+          <button type="button" className={BUTTON} onClick={dismiss} disabled={isApplying}>
             {uiT(locale, "tool.dismiss")}
           </button>
         </div>
       ) : null}
-      {proposal.status === "applied" && !isPurge ? (
+      {proposal.status === "applied" && !isCleanup ? (
         <div className="flex items-center gap-1 border-t border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
           {jobState.running ? (
             <button type="button" className={DANGER} onClick={stopActiveJob}>
@@ -186,4 +222,3 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     </div>
   );
 }
-

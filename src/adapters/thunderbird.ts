@@ -70,6 +70,7 @@ export class ThunderbirdAdapter implements MailAdapter {
     const globalFloor = Math.max(0, Number(await this.options.getMinTimestampFloor?.()) || 0);
     const accountFloors = (await this.options.getAccountMinTimestamps?.()) ?? {};
     const existingIds = this.options.getExistingEmailIds ? await this.options.getExistingEmailIds() : undefined;
+    const blockedIds = this.options.getBlockedEmailIds ? await this.options.getBlockedEmailIds() : undefined;
     const includedAccounts = this.options.getIncludedAccountIds ? await this.options.getIncludedAccountIds() : undefined;
     const includedSet = includedAccounts == null ? null : new Set(includedAccounts);
     const result: EmailMeta[] = [];
@@ -86,7 +87,7 @@ export class ThunderbirdAdapter implements MailAdapter {
         const cursorTs = folderCursor ?? cursorMap.get(`${accountId}\u0000name:${folder.name ?? ""}`) ?? accountCursors.get(accountId) ?? 0;
         const accountFloor = Math.max(0, accountFloors[accountId] ?? 0);
         const effectiveFromTs = Math.max(cursorTs, globalFloor, accountFloor);
-        await this.scanFolder(account, folder, effectiveFromTs, existingIds, signal, found);
+        await this.scanFolder(account, folder, effectiveFromTs, existingIds, blockedIds, signal, found);
       }
       found.sort((left, right) => left.receivedAt - right.receivedAt);
       result.push(...(limitPerAccount !== undefined && limitPerAccount > 0 ? found.slice(0, limitPerAccount) : found));
@@ -135,6 +136,8 @@ export class ThunderbirdAdapter implements MailAdapter {
   async refetchRawEmail(target: RefetchTarget): Promise<RawEmail | null> {
     const signal = this.options.getAbortSignal?.();
     throwIfAborted(signal);
+    const blockedIds = this.options.getBlockedEmailIds ? await this.options.getBlockedEmailIds() : undefined;
+    if (blockedIds?.has(target.id) === true) return null;
     const numericId = await resolveTargetMessageId(
       this.messenger, this.idCache, target,
       (account, types) => this.findFolders(account, types),
@@ -176,6 +179,7 @@ export class ThunderbirdAdapter implements MailAdapter {
     folder: TbFolder,
     effectiveFromTs: number,
     existingIds: ReadonlySet<string> | undefined,
+    blockedIds: ReadonlySet<string> | undefined,
     signal: AbortSignal | undefined,
     out: EmailMeta[],
   ): Promise<void> {
@@ -200,6 +204,7 @@ export class ThunderbirdAdapter implements MailAdapter {
         const author = typeof message.author === "string" ? message.author : "";
         const subject = typeof message.subject === "string" ? message.subject : "";
         const id = await computeEmailId({ accountId: account.id ?? "", headerMessageId, sender: author, receivedAt, subject });
+        if (blockedIds?.has(id) === true) continue;
         if (typeof message.id === "number" && Number.isFinite(message.id)) this.idCache.set(id, message.id);
         const isExisting = existingIds?.has(id) === true
           || (this.options.hasLocalEmail !== undefined && (await this.options.hasLocalEmail(id)) === true);

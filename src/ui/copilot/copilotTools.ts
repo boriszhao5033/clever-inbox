@@ -10,7 +10,7 @@ import { getProjectsSnapshot, type TrackedProject } from "../state/projectStore"
 import { getUiSnapshot, type ViewportContext } from "../state/uiStore";
 import { buildCopilotContext, type CopilotContextBundle } from "./copilotContext";
 import { buildDemoStep } from "./copilotDemoResponder";
-import { executeToolCall } from "./copilotToolRunner";
+import { executeToolCall, sanitizeCleanupToolArgs } from "./copilotToolRunner";
 
 export interface PlannedToolCall {
   tool: ToolName;
@@ -43,7 +43,7 @@ export const MAX_TOOL_CALLS_PER_TURN = 5;
 export const COPILOT_TIMEOUT_MS = 65_000;
 const TOOL_NAMES: readonly ToolName[] = [
   "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory",
-  "read_memory", "read_manual", "propose_purge", "search_local_emails",
+  "read_memory", "read_manual", "propose_purge", "propose_local_cleanup", "search_local_emails",
 ];
 interface TimedSignal { signal: AbortSignal; dispose: () => void; }
 function createTimedSignal(signal: AbortSignal): TimedSignal {
@@ -64,6 +64,15 @@ function argsOf(value: unknown): Record<string, unknown> {
   if (typeof value !== "string") return recordOf(value);
   try { return recordOf(extractDirtyJson(value)); } catch { return {}; }
 }
+function buildValidatedCall(tool: ToolName, rawArgs: unknown): PlannedToolCall | null {
+  if (tool === "propose_local_cleanup" || tool === "propose_purge") {
+    const sanitized = sanitizeCleanupToolArgs(rawArgs);
+    if (sanitized === null) return null;
+    const args: Record<string, unknown> = { ...sanitized };
+    return { tool, args };
+  }
+  return { tool, args: argsOf(rawArgs) };
+}
 function parseEnvelope(text: string): ToolCallEnvelope {
   const trimmed = text.trim();
   if (!trimmed.includes("{")) return { calls: [], reply: trimmed };
@@ -82,10 +91,14 @@ function parseEnvelope(text: string): ToolCallEnvelope {
     const nested = recordOf(call["function"]);
     const tool = asToolName(call["tool"] ?? call["name"] ?? nested["name"]);
     if (tool === null) continue;
-    calls.push({ tool, args: argsOf(call["args"] ?? call["arguments"] ?? call["input"] ?? nested["arguments"]) });
+    const built = buildValidatedCall(tool, call["args"] ?? call["arguments"] ?? call["input"] ?? nested["arguments"]);
+    if (built !== null) calls.push(built);
   }
   const single = asToolName(record["tool"]);
-  if (calls.length === 0 && single !== null) calls.push({ tool: single, args: argsOf(record["args"]) });
+  if (calls.length === 0 && single !== null) {
+    const built = buildValidatedCall(single, record["args"]);
+    if (built !== null) calls.push(built);
+  }
   const reply = typeof record["reply"] === "string" ? record["reply"] : null;
   return { calls, reply: reply ?? (calls.length === 0 ? trimmed : null) };
 }

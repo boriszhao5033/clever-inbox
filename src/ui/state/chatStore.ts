@@ -8,6 +8,7 @@ export type ToolName =
   | "read_memory"
   | "read_manual"
   | "propose_purge"
+  | "propose_local_cleanup"
   | "search_local_emails";
 
 export type StateChangingTool =
@@ -15,7 +16,8 @@ export type StateChangingTool =
   | "generate_custom_report"
   | "organize_project_table"
   | "write_memory"
-  | "propose_purge";
+  | "propose_purge"
+  | "propose_local_cleanup";
 
 export interface ReadToolTrace {
   tool: "read_manual" | "read_memory" | "search_local_emails";
@@ -67,7 +69,7 @@ export interface ChatSnapshot {
 
 export const CHAT_STORAGE_KEY = "ci.chatSessions";
 const PROPOSAL_TOOLS: readonly StateChangingTool[] = [
-  "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory", "propose_purge",
+  "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory", "propose_purge", "propose_local_cleanup",
 ];
 let counter = 0;
 

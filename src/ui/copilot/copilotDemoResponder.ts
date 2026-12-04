@@ -1,5 +1,5 @@
 import { uiT } from "../../index";
-import type { LocaleCode, PurgeFilter, StoredEmail } from "../../index";
+import type { LocaleCode, StoredEmail } from "../../index";
 import type { DemoInput, DemoStep, PlannedToolCall } from "./copilotTools";
 
 function has(text: string, pattern: RegExp): boolean {
@@ -97,21 +97,45 @@ function reportCall(prompt: string): PlannedToolCall {
     },
   };
 }
-function purgeCall(prompt: string, locale: LocaleCode): PlannedToolCall {
+function cleanupCriteria(locale: LocaleCode, args: Record<string, unknown>): string {
+  const zh = locale.startsWith("zh");
+  const parts: string[] = [];
+  if (Array.isArray(args["stages"]) && args["stages"].length > 0) parts.push(zh ? `${args["stages"].length} 个处理阶段` : `${args["stages"].length} stages`);
+  if (Array.isArray(args["priorities"]) && args["priorities"].length > 0) parts.push(`${zh ? "优先级" : "Priority"}: ${args["priorities"].join(", ")}`);
+  if (args["onlyIgnored"] === true) parts.push(zh ? "已忽略邮件" : "Ignored messages");
+  if (typeof args["olderThanDays"] === "number") parts.push(zh ? `${args["olderThanDays"]} 天以前` : `Older than ${args["olderThanDays"]} days`);
+  if (typeof args["keyword"] === "string") parts.push(`${zh ? "关键词" : "Keyword"}: ${args["keyword"]}`);
+  if (args["mode"] === "tombstone_clear") parts.push(zh ? "清除并留痕" : "Clear and block re-import");
+  return parts.length > 0 ? parts.join(" · ") : (zh ? "全部本地邮件" : "All local messages");
+}
+function cleanupCall(prompt: string, locale: LocaleCode): PlannedToolCall {
   const text = prompt.toLowerCase();
-  let filter: PurgeFilter;
-  let criteriaLabel: string;
-  if (has(text, /ignored|spam|忽略|垃圾/)) {
-    filter = { onlyIgnored: true };
-    criteriaLabel = locale.startsWith("zh") ? "已忽略的邮件" : "Ignored messages";
-  } else if (has(text, /low|低优先级|低重要/)) {
-    filter = { priorities: ["low"] };
-    criteriaLabel = locale.startsWith("zh") ? "低优先级邮件" : "Low-priority messages";
-  } else {
-    filter = { beforeTs: Date.now() - 30 * 24 * 60 * 60 * 1000 };
-    criteriaLabel = locale.startsWith("zh") ? "30 天以前的邮件" : "Messages older than 30 days";
+  const args: Record<string, unknown> = {
+    mode: has(text, /留痕|不再同步|屏蔽重导|block re-import|tombstone/) ? "tombstone_clear" : "hard_clear",
+  };
+  const stages: string[] = [];
+  if (has(text, /未处理|未清洗|待处理|pending|unprocessed/)) stages.push("unprocessed");
+  if (has(text, /初筛|快速筛选|screened|tier1/)) stages.push("tier1_only");
+  if (has(text, /失败|异常|错误|failed|error/)) stages.push("failed");
+  if (has(text, /已提取|深度提取|已完成|extracted|tier2/)) stages.push("tier2_done");
+  if (stages.length > 0) args["stages"] = stages;
+  const priorities: string[] = [];
+  if (has(text, /低优先级|低重要|low.?priority|\blow\b/)) priorities.push("low");
+  if (has(text, /高优先级|高重要|high.?priority|\bhigh\b/)) priorities.push("high");
+  if (has(text, /中优先级|中重要|medium.?priority/)) priorities.push("medium");
+  if (priorities.length > 0) args["priorities"] = priorities;
+  if (has(text, /已忽略|忽略|ignored|spam|垃圾/)) args["onlyIgnored"] = true;
+  const daysMatch = /(\d{1,4})\s*(?:天|days?)/.exec(text);
+  if (daysMatch?.[1] !== undefined) {
+    const days = Number(daysMatch[1]);
+    if (Number.isFinite(days) && days > 0) args["olderThanDays"] = days;
+  } else if (has(text, /旧邮件|old mail|older/)) {
+    args["olderThanDays"] = 30;
   }
-  return { tool: "propose_purge", args: { filter, criteriaLabel } };
+  const keywordMatch = /(?:关键词|keyword|关于|about)\s*[:：]?\s*([^\s,，。；;]+)/i.exec(prompt);
+  if (keywordMatch?.[1] !== undefined) args["keyword"] = keywordMatch[1];
+  args["criteriaSummary"] = cleanupCriteria(locale, args);
+  return { tool: "propose_local_cleanup", args };
 }
 function selectedEmailText(input: DemoInput, email: StoredEmail): string {
   const excerpt = compact(email.cleanMarkdown || email.rawPlainText).slice(0, 240);
@@ -138,7 +162,7 @@ function callForPrompt(input: DemoInput): PlannedToolCall | null {
   if (has(prompt, /rule|category|tag|filter|规则|分类|标签|筛选/)) return ruleCall(input.userPrompt);
   if (has(prompt, /table|compare|project|表格|对比|专项|项目/)) return tableCall(input);
   if (has(prompt, /briefing|report|summary|简报|报告|汇总/)) return reportCall(input.userPrompt);
-  if (has(prompt, /clean|purge|delete old|archive|清理|归档|删除旧/)) return purgeCall(input.userPrompt, input.locale);
+  if (has(prompt, /clean|purge|delete old|archive|清理|清除|归档|删除旧|待处理|初筛|提取失败/)) return cleanupCall(input.userPrompt, input.locale);
   return null;
 }
 function finalReply(input: DemoInput): string {

@@ -160,9 +160,14 @@ export default function App() {
             <span className="font-semibold">{uiT(locale, "usage.capTitle")}</span>
             <span className="ml-2">{uiT(locale, "usage.capBody")}</span>
           </span>
-          <button type="button" onClick={tokenActions.overrideTodayCap} className="rounded-sm border border-amber-600 px-2 py-0.5 text-amber-800 hover:bg-amber-100 dark:border-amber-500 dark:text-amber-200 dark:hover:bg-amber-900">
-            {uiT(locale, "usage.continue")}
-          </button>
+          <div className="flex flex-wrap items-center gap-1">
+            <button type="button" onClick={tokenActions.resetTodayUsage} className="rounded-sm border border-amber-700 bg-amber-700 px-2 py-0.5 font-semibold text-white hover:bg-amber-800 dark:border-amber-500 dark:bg-amber-600 dark:text-amber-50 dark:hover:bg-amber-500">
+              {uiT(locale, "usage.resetTodayContinue")}
+            </button>
+            <button type="button" onClick={tokenActions.overrideTodayCap} className="rounded-sm border border-amber-600 px-2 py-0.5 text-amber-800 hover:bg-amber-100 dark:border-amber-500 dark:text-amber-200 dark:hover:bg-amber-900">
+              {uiT(locale, "usage.continue")}
+            </button>
+          </div>
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1">

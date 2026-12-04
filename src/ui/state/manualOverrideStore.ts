@@ -91,6 +91,18 @@ export function unlockEmailOverride(emailId: string): void {
   commit(next);
 }
 
+export function removeEmailOverrides(emailIds: readonly string[]): void {
+  if (emailIds.length === 0) return;
+  let changed = false;
+  const next: ManualOverrideMap = { ...overrides };
+  for (const emailId of emailIds) {
+    if (next[emailId] === undefined) continue;
+    delete next[emailId];
+    changed = true;
+  }
+  if (!changed) return;
+  commit(next);
+}
 export function replaceAllOverrides(map: ManualOverrideMap): void {
   commit({ ...map });
 }

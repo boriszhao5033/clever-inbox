@@ -37,6 +37,7 @@ export function bootstrapBackground(messengerOverride?: BackgroundMessenger): Ba
   const adapter = new ThunderbirdAdapter({
     messenger,
     getIncludedFolderTypes: async () => (await store.getConfig()).global.included_folder_types,
+    getBlockedEmailIds: () => store.getTombstoneIdSet(),
   });
   const engine = createCoreEngine({ store, adapter });
   const queries = createCoreQueries(store);

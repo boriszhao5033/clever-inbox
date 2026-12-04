@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type StoredEmail } from "../../index";
-import { getEmailBodyExtMap, needsLegacyBodyBackfill } from "../services/emailBodyStore";
-import { backfillLegacyBodies } from "../services/runtime";
+import { countLegacyBackfillCandidates } from "../services/emailBodyStore";
+import { runBackfillJob, useJobState } from "../services/runtime";
 
 export interface DataCenterBackfillSectionProps {
   locale: LocaleCode;
@@ -35,14 +35,11 @@ export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfill
   const [progress, setProgress] = useState<BackfillProgress | null>(null);
   const [result, setResult] = useState<{ scanned: number; updated: number } | null>(null);
   const [running, setRunning] = useState(false);
+  const jobState = useJobState();
   const minReceivedAt = Date.now() - windowDays * DAY_MS;
   const windowedEmails = emails.filter((email) => email.receivedAt >= minReceivedAt);
-  const windowedIds = windowedEmails.map((email) => email.id);
-  const windowKey = windowedIds.join("|");
-  const extMap = useLiveQuery(() => getEmailBodyExtMap(windowedIds), [windowKey]) ?? new Map();
-  const candidateCount = windowedEmails
-    .filter((email) => needsLegacyBodyBackfill(email, extMap.get(email.id)))
-    .length;
+  const windowKey = windowedEmails.map((email) => email.id).join("|");
+  const candidateCount = useLiveQuery(() => countLegacyBackfillCandidates(windowedEmails), [windowKey]) ?? 0;
   const pendingCount = Math.min(candidateCount, cap);
 
   async function run(): Promise<void> {
@@ -50,13 +47,15 @@ export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfill
     setRunning(true);
     setResult(null);
     setProgress({ done: 0, total: pendingCount });
+    let lastDone = 0;
+    let lastTotal = pendingCount;
     try {
-      const completed = await backfillLegacyBodies({
+      const started = await runBackfillJob({
         minReceivedAt,
         limit: cap,
-        onProgress: (done, total) => setProgress({ done, total }),
+        onProgress: (done, total) => { lastDone = done; lastTotal = total; setProgress({ done, total }); },
       });
-      setResult({ scanned: completed.scanned, updated: completed.updated });
+      if (started) setResult({ scanned: lastTotal, updated: lastDone });
     } finally {
       setProgress(null);
       setRunning(false);
@@ -89,7 +88,7 @@ export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfill
         <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
           {uiT(locale, "data.backfillCandidates", { count: candidateCount })}
         </span>
-        <button type="button" disabled={running || pendingCount === 0} onClick={() => void run()} className={BUTTON_CLASS}>
+        <button type="button" disabled={running || jobState.running || pendingCount === 0} onClick={() => void run()} className={BUTTON_CLASS}>
           {uiT(locale, "data.backfillBtn")}
         </button>
       </div>

@@ -26,6 +26,7 @@ export class WindowedAdapter implements MailAdapter {
   private includedAccountIds: readonly string[] | null = null;
   private accountMinTimestamps: Readonly<Record<string, number>> = {};
   private onRawFetched?: (raw: RawEmail, context?: RawFetchedContext) => void | Promise<void>;
+  private getBlockedEmailIds?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>;
   private readonly pendingRaw = new Map<string, Promise<void>>();
 
   constructor(inner: MailAdapter, getSignal?: () => AbortSignal | undefined) {
@@ -58,6 +59,9 @@ export class WindowedAdapter implements MailAdapter {
   setOnRawFetched(hook?: (raw: RawEmail, context?: RawFetchedContext) => void | Promise<void>): void {
     this.onRawFetched = hook;
   }
+  setBlockedEmailIdsProvider(provider?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>): void {
+    this.getBlockedEmailIds = provider;
+  }
 
   async listAccounts(): Promise<MailAccountInfo[]> {
     return this.inner.listAccounts ? await this.inner.listAccounts() : [];
@@ -69,8 +73,10 @@ export class WindowedAdapter implements MailAdapter {
     if (this.includedAccountIds !== null && this.includedAccountIds.length === 0) return [];
     const metas = await this.inner.listNew(cursors, limitPerAccount);
     throwIfAborted(signal);
+    const blockedSet = this.getBlockedEmailIds ? await this.getBlockedEmailIds() : undefined;
     const included = this.includedAccountIds === null ? null : new Set(this.includedAccountIds);
     return metas.filter((meta) => {
+      if (blockedSet?.has(meta.id) === true) return false;
       if (this.minTimestampFloor > 0 && meta.receivedAt < this.minTimestampFloor) return false;
       if (included !== null && !included.has(meta.accountId)) return false;
       const floor = this.accountMinTimestamps[meta.accountId] ?? 0;
@@ -105,6 +111,8 @@ export class WindowedAdapter implements MailAdapter {
   }): Promise<RawEmail | null> {
     const signal = this.getSignal?.();
     throwIfAborted(signal);
+    const blockedSet = this.getBlockedEmailIds ? await this.getBlockedEmailIds() : undefined;
+    if (blockedSet?.has(target.id) === true) return null;
     let raw: RawEmail | null;
     try {
       raw = this.inner.refetchRawEmail !== undefined

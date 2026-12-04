@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   uiT,
@@ -12,6 +12,7 @@ import { ArchiveAndBackupSection } from "../components/ArchiveAndBackupSection";
 import { BriefingHistorySection } from "../components/BriefingHistorySection";
 import { DataCenterBackfillSection } from "../components/DataCenterBackfillSection";
 import { engine, formatCoreError, queries } from "../services/runtime";
+import { estimateBodyStoreBytes } from "../services/emailBodyStore";
 import { downloadTextFile } from "../services/workspaceBackup";
 
 export interface DataCenterPageProps {
@@ -60,7 +61,15 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
 
   const accounts = new Map<string, string>();
   for (const email of emails) accounts.set(email.accountId, email.accountName);
-  const totalBytes = new TextEncoder().encode(JSON.stringify({ emails, items, reports })).length;
+  const metaChars = useMemo(() => {
+    let chars = 0;
+    for (const email of emails) chars += email.subject.length + email.sender.length + email.cleanMarkdown.length + email.rawPlainText.length;
+    for (const item of items) chars += item.title.length + item.summary.length + item.reason.length;
+    for (const report of reports) chars += report.markdown.length;
+    return chars;
+  }, [emails, items, reports]);
+  const bodyBytes = useLiveQuery(() => estimateBodyStoreBytes(), []);
+  const totalBytes = metaChars + (bodyBytes?.approxBytes ?? 0);
   const stats = [
     { key: "home.statsEmails" as const, count: emails.length },
     { key: "home.statsItems" as const, count: items.length },

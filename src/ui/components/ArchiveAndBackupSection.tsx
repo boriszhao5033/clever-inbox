@@ -1,20 +1,30 @@
-﻿import { useState, type ChangeEvent } from "react";
+import { useMemo, useState, type ChangeEvent } from "react";
 import {
   uiT,
   type ExtractedItem,
   type LocaleCode,
-  type PurgeFilter,
   type ReportFilters,
   type Rule,
   type RulePriority,
   type StoredEmail,
 } from "../../index";
-import { engine, formatCoreError, store } from "../services/runtime";
+import { engine, formatCoreError } from "../services/runtime";
 import {
   downloadTextFile,
   exportWorkspaceProfileJson,
   importWorkspaceProfileJson,
 } from "../services/workspaceBackup";
+import {
+  ALL_CLEANUP_STAGES,
+  countEmailsByStage,
+  executeLocalCleanup,
+  planLocalCleanup,
+  type CleanupMode,
+  type CleanupStage,
+  type LocalCleanupFilter,
+} from "../services/localCleanupEngine";
+import { getOverridesSnapshot } from "../state/manualOverrideStore";
+import { LocalCleanupTombstoneDrawer } from "./LocalCleanupTombstoneDrawer";
 
 export interface ArchiveAndBackupSectionProps {
   locale: LocaleCode;
@@ -24,134 +34,200 @@ export interface ArchiveAndBackupSectionProps {
 }
 
 const INPUT_CLASS =
-  "rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
+  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100";
 const LABEL_CLASS = "text-[11px] text-neutral-500 dark:text-neutral-400";
 const BUTTON_CLASS =
   "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const DANGER_PRIMARY =
+  "rounded-sm border border-red-600 bg-red-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-700 dark:bg-red-700 dark:hover:bg-red-600";
 const SECTION_CLASS = "mt-4 border border-neutral-200 dark:border-neutral-800";
-const AGE_OPTIONS = [
-  { value: "all", key: "data.purgeAgeAll", days: 0 },
-  { value: "30", key: "data.purgeAge30", days: 30 },
-  { value: "90", key: "data.purgeAge90", days: 90 },
-  { value: "180", key: "data.purgeAge180", days: 180 },
+const DAY_MS = 86_400_000;
+const PRIORITIES: readonly RulePriority[] = ["high", "medium", "low"];
+const TIME_OPTIONS = [
+  { value: "all", key: "data.cleanupTimeAny" },
+  { value: "30", key: "data.cleanupTime30" },
+  { value: "90", key: "data.cleanupTime90" },
+  { value: "180", key: "data.cleanupTime180" },
+  { value: "custom", key: "data.cleanupTimeCustom" },
 ] as const;
-const PRIORITIES: readonly RulePriority[] = ["low", "medium", "high"];
+const STAGE_META = [
+  { stage: "unprocessed", key: "data.cleanupStageUnprocessed" },
+  { stage: "tier1_only", key: "data.cleanupStageScreened" },
+  { stage: "failed", key: "data.cleanupStageFailed" },
+  { stage: "tier2_done", key: "data.cleanupStageExtracted" },
+] as const;
 
-function computePurgePreview(
-  emails: readonly StoredEmail[],
-  items: readonly ExtractedItem[],
-  filter: PurgeFilter,
-  rules: readonly Rule[],
-): { emails: number; items: number } {
-  const before = filter.beforeTs;
-  const isBefore = (timestamp: number): boolean => before === undefined || timestamp < before;
-  const ruleIds = filter.ruleIds;
-  const hasRules = ruleIds !== undefined && ruleIds.length > 0;
-  const priorities = filter.priorities;
-  const hasPriorities = priorities !== undefined && priorities.length > 0;
-  const onlyIgnored = filter.onlyIgnored === true;
-  const emailMap = new Map(emails.map((email) => [email.id, email] as const));
-  if (!hasRules && !hasPriorities) {
-    const targeted = emails.filter((email) => isBefore(email.receivedAt) && (!onlyIgnored || email.isIgnored));
-    const targetedIds = new Set(targeted.map((email) => email.id));
-    const targetedItems = items.filter((item) => targetedIds.has(item.emailId)).length;
-    const orphanIgnored = onlyIgnored
-      ? items.filter((item) => item.isIgnored && isBefore(item.receivedAt) && !targetedIds.has(item.emailId)).length
-      : 0;
-    return { emails: targeted.length, items: targetedItems + orphanIgnored };
-  }
-  const priorityIds = new Set<string>();
-  if (hasPriorities) {
-    for (const rule of rules) if (priorities?.includes(rule.priority) === true) priorityIds.add(rule.id);
-  }
-  const matched = items.filter((item) => {
-    if (!isBefore(item.receivedAt)) return false;
-    if (hasRules && ruleIds?.includes(item.ruleId) !== true) return false;
-    if (hasPriorities && (item.ruleId === null || !priorityIds.has(item.ruleId))) return false;
-    const email = emailMap.get(item.emailId);
-    if (onlyIgnored && item.isIgnored !== true && email?.isIgnored !== true) return false;
-    return true;
-  });
-  const matchedIds = new Set(matched.map((item) => item.id));
-  const affected = new Set<string>();
-  for (const item of matched) {
-    if (items.some((other) => other.emailId === item.emailId && !matchedIds.has(other.id))) continue;
-    const email = emailMap.get(item.emailId);
-    if (email === undefined || !isBefore(email.receivedAt)) continue;
-    if (onlyIgnored && !email.isIgnored) continue;
-    affected.add(email.id);
-  }
-  return { emails: affected.size, items: matched.length };
+type TimeMode = (typeof TIME_OPTIONS)[number]["value"];
+
+function priorityLabelKey(priority: RulePriority): "override.priorityHigh" | "override.priorityMedium" | "override.priorityLow" {
+  if (priority === "high") return "override.priorityHigh";
+  if (priority === "medium") return "override.priorityMedium";
+  return "override.priorityLow";
 }
 
 export function ArchiveAndBackupSection({ locale, emails, items, rules }: ArchiveAndBackupSectionProps) {
-  const [age, setAge] = useState("all");
+  const [stages, setStages] = useState<CleanupStage[]>([...ALL_CLEANUP_STAGES]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [priorities, setPriorities] = useState<RulePriority[]>([]);
-  const [ruleChoice, setRuleChoice] = useState("");
+  const [accountId, setAccountId] = useState("");
+  const [timeMode, setTimeMode] = useState<TimeMode>("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [keyword, setKeyword] = useState("");
   const [onlyIgnored, setOnlyIgnored] = useState(false);
-  const [archivedReady, setArchivedReady] = useState(false);
-  const [directConfirm, setDirectConfirm] = useState(false);
+  const [mode, setMode] = useState<CleanupMode>("hard_clear");
+  const [backupBefore, setBackupBefore] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
 
-  const days = AGE_OPTIONS.find((option) => option.value === age)?.days ?? 0;
-  const ruleIds = ruleChoice.length === 0 ? undefined : ruleChoice === "__unmatched__" ? [null] : [ruleChoice];
-  const purgeFilter: PurgeFilter = {
-    beforeTs: days > 0 ? Date.now() - days * 86400000 : undefined,
-    ruleIds,
-    priorities: priorities.length > 0 ? priorities : undefined,
-    onlyIgnored: onlyIgnored ? true : undefined,
-  };
-  const hasFilter = purgeFilter.beforeTs !== undefined || ruleIds !== undefined || priorities.length > 0 || onlyIgnored;
-  const preview = computePurgePreview(emails, items, purgeFilter, rules);
+  const accounts = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const email of emails) {
+      if (email.accountId.length === 0 || map.has(email.accountId)) continue;
+      map.set(email.accountId, email.accountName || email.accountId);
+    }
+    return [...map.entries()];
+  }, [emails]);
+  const tagOptions = useMemo(() => {
+    const options: { value: string; label: string }[] = [];
+    const seen = new Set<string>();
+    for (const rule of rules) {
+      if (seen.has(rule.id)) continue;
+      seen.add(rule.id);
+      options.push({ value: rule.id, label: rule.name });
+    }
+    const extraTags = new Set<string>();
+    for (const item of items) {
+      const raw = item.ext["extra_tags"];
+      if (!Array.isArray(raw)) continue;
+      for (const entry of raw) {
+        if (typeof entry !== "string") continue;
+        const trimmed = entry.trim();
+        if (trimmed.length > 0) extraTags.add(trimmed);
+      }
+    }
+    for (const tag of [...extraTags].sort()) {
+      const normalized = tag.toLowerCase();
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      options.push({ value: tag, label: tag });
+    }
+    return options;
+  }, [rules, items]);
+  const libraryCounts = useMemo(() => countEmailsByStage(emails), [emails]);
+  const filter = useMemo<LocalCleanupFilter>(() => {
+    let fromTs: number | undefined;
+    let beforeTs: number | undefined;
+    if (timeMode === "custom") {
+      const parsedFrom = fromDate.length > 0 ? new Date(`${fromDate}T00:00:00`).getTime() : undefined;
+      if (parsedFrom !== undefined && Number.isFinite(parsedFrom)) fromTs = parsedFrom;
+      const parsedTo = toDate.length > 0 ? new Date(`${toDate}T23:59:59.999`).getTime() : undefined;
+      if (parsedTo !== undefined && Number.isFinite(parsedTo)) beforeTs = parsedTo;
+    } else if (timeMode !== "all") {
+      const days = Number(timeMode);
+      if (Number.isFinite(days) && days > 0) beforeTs = Date.now() - days * DAY_MS;
+    }
+    return {
+      stages,
+      tags: selectedTags.length > 0 ? selectedTags : undefined,
+      priorities: priorities.length > 0 ? priorities : undefined,
+      accountId: accountId.length > 0 ? accountId : undefined,
+      fromTs,
+      beforeTs,
+      onlyIgnored: onlyIgnored ? true : undefined,
+      keyword: keyword.trim().length > 0 ? keyword.trim() : undefined,
+    };
+  }, [stages, selectedTags, priorities, accountId, timeMode, fromDate, toDate, keyword, onlyIgnored]);
+  const plan = useMemo(
+    () => planLocalCleanup({ emails, items, config: { rules }, overrides: getOverridesSnapshot(), filter }),
+    [emails, items, rules, filter],
+  );
+  const matchedCount = plan.matchedEmails.length;
 
+  function toggleStage(stage: CleanupStage, checked: boolean): void {
+    setStages((current) => checked ? [...current, stage] : current.filter((entry) => entry !== stage));
+  }
   function togglePriority(priority: RulePriority, checked: boolean): void {
-    setPriorities((current) => (checked ? [...current, priority] : current.filter((item) => item !== priority)));
+    setPriorities((current) => checked ? [...current, priority] : current.filter((entry) => entry !== priority));
+  }
+  function toggleTag(value: string, checked: boolean): void {
+    setSelectedTags((current) => checked ? [...current, value] : current.filter((entry) => entry !== value));
   }
 
-  async function archive(): Promise<void> {
+  function buildBackupScope(): { filters: ReportFilters; timeScope?: { mode: "date_range"; fromTs: number; toTs: number } } {
+    const filters: ReportFilters = {};
+    if (accountId.length > 0) filters.accountIds = [accountId];
+    const ruleIds = rules.filter((rule) => selectedTags.includes(rule.id)).map((rule) => rule.id);
+    if (ruleIds.length > 0) filters.ruleIds = ruleIds;
+    const timeScope = filter.fromTs !== undefined || filter.beforeTs !== undefined
+      ? { mode: "date_range" as const, fromTs: filter.fromTs ?? 0, toTs: filter.beforeTs ?? Date.now() }
+      : undefined;
+    return { filters, timeScope };
+  }
+
+  async function downloadFilteredBackup(): Promise<boolean> {
+    const scope = buildBackupScope();
+    let result = await engine.exportData({ kind: "llm_knowledge_bundle", filters: scope.filters, timeScope: scope.timeScope });
+    if (result.recordCount === 0) {
+      result = await engine.exportData({ kind: "cleaned_md", filters: scope.filters, timeScope: scope.timeScope });
+    }
+    if (result.recordCount === 0) {
+      setError(uiT(locale, "inbox.emptyFiltered"));
+      return false;
+    }
+    downloadTextFile(result.filename, result.content, result.mimeType);
+    return true;
+  }
+
+  async function quickBackup(): Promise<void> {
     setError(null);
     setMessage(null);
     try {
-      const filters: ReportFilters = {};
-      const namedRuleIds = purgeFilter.ruleIds?.filter((id): id is string => id !== null);
-      if (namedRuleIds !== undefined && namedRuleIds.length > 0) filters.ruleIds = namedRuleIds;
-      const timeScope = purgeFilter.beforeTs === undefined ? undefined : { mode: "date_range" as const, fromTs: 0, toTs: purgeFilter.beforeTs };
-      let result = await engine.exportData({ kind: "llm_knowledge_bundle", filters, timeScope });
-      if (result.recordCount === 0) result = await engine.exportData({ kind: "cleaned_md", filters, timeScope });
-      if (result.recordCount === 0) {
-        setError(formatCoreError(new Error(uiT(locale, "inbox.emptyFiltered")), locale));
-        return;
-      }
-      downloadTextFile(result.filename, result.content, result.mimeType);
-      setArchivedReady(true);
+      if (await downloadFilteredBackup()) setMessage(uiT(locale, "data.cleanupBackupReady"));
     } catch (err) {
       setError(formatCoreError(err, locale));
     }
   }
 
-  async function purge(): Promise<void> {
-    if (!hasFilter) return;
+  function openConfirm(): void {
+    if (matchedCount === 0 || running) return;
+    setError(null);
+    setMessage(null);
+    setConfirmOpen(true);
+  }
+
+  async function confirmCleanup(): Promise<void> {
+    if (running) return;
+    setRunning(true);
     setError(null);
     setMessage(null);
     try {
-      const result = await store.purgeByFilter(purgeFilter);
-      setMessage(uiT(locale, "data.purgeDone", { emails: result.deletedEmails, items: result.deletedItems }));
-      setArchivedReady(false);
-      setDirectConfirm(false);
+      if (backupBefore && !(await downloadFilteredBackup())) return;
+      const result = await executeLocalCleanup({ filter, mode, source: "manual" });
+      setMessage(mode === "tombstone_clear"
+        ? uiT(locale, "data.cleanupDoneBlock", { emails: result.deletedEmails, items: result.deletedItems, tombstones: result.tombstonesWritten })
+        : uiT(locale, "data.cleanupDone", { emails: result.deletedEmails, items: result.deletedItems }));
+      setConfirmOpen(false);
     } catch (err) {
       setError(formatCoreError(err, locale));
+    } finally {
+      setRunning(false);
     }
   }
 
   async function exportBackup(): Promise<void> {
-    setError(null);
+    setBackupError(null);
+    setBackupMessage(null);
     try {
       const json = await exportWorkspaceProfileJson();
       downloadTextFile("clever-inbox-workspace.json", json, "application/json");
-      setMessage(uiT(locale, "data.backupSuccess"));
+      setBackupMessage(uiT(locale, "data.backupSuccess"));
     } catch (err) {
-      setError(formatCoreError(err, locale));
+      setBackupError(formatCoreError(err, locale));
     }
   }
 
@@ -159,14 +235,14 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (file === undefined) return;
-    setError(null);
-    setMessage(null);
+    setBackupError(null);
+    setBackupMessage(null);
     try {
       const text = await file.text();
       await importWorkspaceProfileJson(text);
-      setMessage(uiT(locale, "data.backupSuccess"));
+      setBackupMessage(uiT(locale, "data.backupSuccess"));
     } catch {
-      setError(uiT(locale, "data.backupInvalid"));
+      setBackupError(uiT(locale, "data.backupInvalid"));
     }
     input.value = "";
   }
@@ -175,24 +251,145 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     <div>
       <section className={SECTION_CLASS}>
         <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
-          <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.purgeTitle")}</h2>
-          <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.purgeDesc")}</p>
+          <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.localCleanupTitle")}</h2>
+          <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.localCleanupDesc")}</p>
         </div>
-        <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "data.purgeAgeLabel")}</span><select value={age} onChange={(event) => setAge(event.target.value)} className={INPUT_CLASS}>{AGE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{uiT(locale, option.key)}</option>)}</select></label>
-          <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "rules.allCategories")}</span><select value={ruleChoice} onChange={(event) => setRuleChoice(event.target.value)} className={INPUT_CLASS}><option value="">{uiT(locale, "rules.allCategories")}</option><option value="__unmatched__">{uiT(locale, "inbox.unmatched")}</option>{rules.map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label>
-          <div className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "override.priority")}</span><div className="flex flex-wrap gap-2 text-[11px] text-neutral-600 dark:text-neutral-300">{PRIORITIES.map((priority) => <label key={priority} className="flex items-center gap-1"><input type="checkbox" checked={priorities.includes(priority)} onChange={(event) => togglePriority(priority, event.target.checked)} />{uiT(locale, priority === "high" ? "override.priorityHigh" : priority === "medium" ? "override.priorityMedium" : "override.priorityLow")}</label>)}</div></div>
-          <label className="flex items-center gap-1 self-end text-[11px] text-neutral-600 dark:text-neutral-300"><input type="checkbox" checked={onlyIgnored} onChange={(event) => setOnlyIgnored(event.target.checked)} />{uiT(locale, "data.purgeOnlyIgnored")}</label>
+        <div className="border-b border-amber-500 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          {uiT(locale, "data.cleanupSafetyBanner")}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
-          <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.purgePreview", { emails: preview.emails, items: preview.items })}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void archive()} disabled={!hasFilter} className={BUTTON_CLASS}>{uiT(locale, "data.archiveStep1")}</button>
-            <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300"><input type="checkbox" checked={directConfirm} onChange={(event) => setDirectConfirm(event.target.checked)} />{uiT(locale, "data.archiveStep2")}</label>
-            <button type="button" onClick={() => void purge()} disabled={!hasFilter || (!archivedReady && !directConfirm)} className={BUTTON_CLASS}>{uiT(locale, "data.archiveStep2")}</button>
+
+        <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold">{uiT(locale, "data.cleanupStagesTitle")}</span>
+            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupLibraryTotal", { count: libraryCounts.total })}</span>
+            <div className="flex flex-wrap items-center gap-1">
+              <button type="button" onClick={() => setStages([...ALL_CLEANUP_STAGES])} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupSelectAllStages")}</button>
+              <button type="button" onClick={() => setStages([])} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupClearStages")}</button>
+            </div>
+          </div>
+          <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
+            {STAGE_META.map((entry) => (
+              <label key={entry.stage} className="flex items-center justify-between gap-2 text-[11px] text-neutral-700 dark:text-neutral-300">
+                <span className="flex items-center gap-1">
+                  <input type="checkbox" checked={stages.includes(entry.stage)} onChange={(event) => toggleStage(entry.stage, event.target.checked)} />
+                  {uiT(locale, entry.key)}
+                </span>
+                <span className="text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupStageCount", { count: libraryCounts[entry.stage] })}</span>
+              </label>
+            ))}
           </div>
         </div>
+
+        <div className="grid grid-cols-1 gap-3 border-b border-neutral-200 p-3 dark:border-neutral-800 lg:grid-cols-2">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold">{uiT(locale, "data.cleanupTagsTitle")}</span>
+              <button type="button" onClick={() => setSelectedTags([])} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupClearTags")}</button>
+            </div>
+            <div className="max-h-40 overflow-y-auto border border-neutral-200 p-1 dark:border-neutral-800">
+              <label className="flex items-center gap-1 text-[11px] text-neutral-700 dark:text-neutral-300">
+                <input type="checkbox" checked={selectedTags.includes("__untagged__")} onChange={(event) => toggleTag("__untagged__", event.target.checked)} />
+                {uiT(locale, "data.cleanupNoTags")}
+              </label>
+              {tagOptions.length === 0 ? null : tagOptions.map((option) => (
+                <label key={option.value} className="flex items-center gap-1 text-[11px] text-neutral-700 dark:text-neutral-300">
+                  <input type="checkbox" checked={selectedTags.includes(option.value)} onChange={(event) => toggleTag(option.value, event.target.checked)} />
+                  <span className="truncate">{option.label}</span>
+                </label>
+              ))}
+            </div>
+            <p className="text-[10px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupTagsHint")}</p>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs font-semibold">{uiT(locale, "data.cleanupPriorityTitle")}</span>
+            <div className="flex flex-wrap gap-3 text-[11px] text-neutral-700 dark:text-neutral-300">
+              {PRIORITIES.map((priority) => (
+                <label key={priority} className="flex items-center gap-1">
+                  <input type="checkbox" checked={priorities.includes(priority)} onChange={(event) => togglePriority(priority, event.target.checked)} />
+                  {uiT(locale, priorityLabelKey(priority))}
+                </label>
+              ))}
+            </div>
+            <p className="text-[10px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupPriorityHint")}</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 border-b border-neutral-200 p-3 dark:border-neutral-800 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1">
+            <span className={LABEL_CLASS}>{uiT(locale, "data.cleanupAccountLabel")}</span>
+            <select value={accountId} onChange={(event) => setAccountId(event.target.value)} className={INPUT_CLASS}>
+              <option value="">{uiT(locale, "inbox.allAccounts")}</option>
+              {accounts.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className={LABEL_CLASS}>{uiT(locale, "data.cleanupTimeLabel")}</span>
+            <select value={timeMode} onChange={(event) => setTimeMode(event.target.value as TimeMode)} className={INPUT_CLASS}>
+              {TIME_OPTIONS.map((option) => <option key={option.value} value={option.value}>{uiT(locale, option.key)}</option>)}
+            </select>
+          </label>
+          {timeMode === "custom" ? (
+            <label className="space-y-1">
+              <span className={LABEL_CLASS}>{uiT(locale, "data.fromDate")}</span>
+              <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className={INPUT_CLASS} />
+            </label>
+          ) : <div />}
+          {timeMode === "custom" ? (
+            <label className="space-y-1">
+              <span className={LABEL_CLASS}>{uiT(locale, "data.toDate")}</span>
+              <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className={INPUT_CLASS} />
+            </label>
+          ) : <div />}
+          <label className="space-y-1 sm:col-span-2">
+            <span className={LABEL_CLASS}>{uiT(locale, "data.cleanupKeywordLabel")}</span>
+            <input value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder={uiT(locale, "data.cleanupKeywordPlaceholder")} className={INPUT_CLASS} />
+          </label>
+          <label className="flex items-center gap-1 self-end text-[11px] text-neutral-700 dark:text-neutral-300">
+            <input type="checkbox" checked={onlyIgnored} onChange={(event) => setOnlyIgnored(event.target.checked)} />
+            {uiT(locale, "data.cleanupOnlyIgnored")}
+          </label>
+        </div>
+
+        <div className="border-b border-neutral-200 p-3 dark:border-neutral-800">
+          <span className="text-xs font-semibold">{uiT(locale, "data.cleanupModeTitle")}</span>
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className={`cursor-pointer border p-2 text-[11px] ${mode === "hard_clear" ? "border-neutral-900 dark:border-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
+              <span className="flex items-center gap-1 font-medium">
+                <input type="radio" name="cleanup-mode" checked={mode === "hard_clear"} onChange={() => setMode("hard_clear")} />
+                {uiT(locale, "data.cleanupModeHard")}
+              </span>
+              <span className="mt-1 block text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupModeHardDesc")}</span>
+            </label>
+            <label className={`cursor-pointer border p-2 text-[11px] ${mode === "tombstone_clear" ? "border-neutral-900 dark:border-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
+              <span className="flex items-center gap-1 font-medium">
+                <input type="radio" name="cleanup-mode" checked={mode === "tombstone_clear"} onChange={() => setMode("tombstone_clear")} />
+                {uiT(locale, "data.cleanupModeBlock")}
+              </span>
+              <span className="mt-1 block text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupModeBlockDesc")}</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1 text-[11px] text-neutral-700 dark:text-neutral-300">
+              <input type="checkbox" checked={backupBefore} onChange={(event) => setBackupBefore(event.target.checked)} />
+              {uiT(locale, "data.cleanupBackupBefore")}
+            </label>
+            <button type="button" onClick={() => void quickBackup()} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupBackupNow")}</button>
+          </div>
+          <button type="button" onClick={openConfirm} disabled={matchedCount === 0 || running} className={DANGER_PRIMARY}>
+            {uiT(locale, "data.cleanupMainButton", { count: matchedCount })}
+          </button>
+        </div>
+        {matchedCount === 0 ? (
+          <p className="px-3 pb-2 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupNoMatches")}</p>
+        ) : null}
+        {error === null ? null : <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{error}</p>}
+        {message === null ? null : <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{message}</p>}
       </section>
+
+      <LocalCleanupTombstoneDrawer locale={locale} />
 
       <section className={SECTION_CLASS}>
         <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
@@ -206,9 +403,40 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
             <input type="file" accept=".json,application/json" onChange={(event) => void importBackup(event)} className="hidden" />
           </label>
         </div>
-        {error === null ? null : <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{error}</p>}
-        {message === null ? null : <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{message}</p>}
+        {backupError === null ? null : <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{backupError}</p>}
+        {backupMessage === null ? null : <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{backupMessage}</p>}
       </section>
+
+      {confirmOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="cleanup-confirm-title">
+          <div className="w-full max-w-lg rounded-sm border border-neutral-300 bg-white p-4 text-neutral-900 shadow-lg dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100">
+            <h3 id="cleanup-confirm-title" className="text-sm font-semibold">{uiT(locale, "data.cleanupConfirmTitle")}</h3>
+            <p className="mt-2 text-xs font-medium">{uiT(locale, "data.cleanupConfirmCounts", { emails: matchedCount, items: plan.matchedItemCount })}</p>
+            <div className="mt-2 text-[11px]">
+              <span className="font-medium">{uiT(locale, "data.cleanupConfirmStages")}</span>
+              <ul className="mt-1 grid grid-cols-1 gap-1 sm:grid-cols-2">
+                {STAGE_META.map((entry) => (
+                  <li key={entry.stage} className="flex items-center justify-between gap-2">
+                    <span>{uiT(locale, entry.key)}</span>
+                    <span className="text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.cleanupStageCount", { count: plan.stageCounts[entry.stage] })}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="mt-2 border border-neutral-200 p-2 text-[11px] dark:border-neutral-800">
+              <p className="font-medium">{uiT(locale, mode === "tombstone_clear" ? "data.cleanupModeBlock" : "data.cleanupModeHard")}</p>
+              <p className="mt-1 text-neutral-500 dark:text-neutral-400">{uiT(locale, mode === "tombstone_clear" ? "data.cleanupModeBlockDesc" : "data.cleanupModeHardDesc")}</p>
+            </div>
+            <p className="mt-2 border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              {uiT(locale, "data.cleanupConfirmSafety")}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              <button type="button" onClick={() => setConfirmOpen(false)} disabled={running} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupCancel")}</button>
+              <button type="button" onClick={() => void confirmCleanup()} disabled={running} className={DANGER_PRIMARY}>{uiT(locale, "data.cleanupConfirmExecute")}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

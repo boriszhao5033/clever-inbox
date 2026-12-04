@@ -254,3 +254,14 @@ export function getAccountAiMinTimestamps(): Record<string, number> {
 export function useAccountAiMinDates(): Record<string, string> {
   return useSyncExternalStore(subscribeAccountDates, getHookSnapshot, getHookSnapshot);
 }
+
+let cleanupEpoch = 0;
+
+export function getCleanupEpoch(): number {
+  return cleanupEpoch;
+}
+
+export function bumpCleanupEpoch(): number {
+  cleanupEpoch += 1;
+  return cleanupEpoch;
+}

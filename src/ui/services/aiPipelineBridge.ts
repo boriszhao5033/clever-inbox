@@ -18,6 +18,13 @@ interface ManualReprocessContext {
 
 const manualReprocessContexts = new Map<string, ManualReprocessContext>();
 export const recentTier1Events = new Map<string, MicroSummaryTier1Event>();
+export function evictPipelineBridgeCache(emailIds?: readonly string[]): void {
+  if (emailIds === undefined) {
+    recentTier1Events.clear();
+    return;
+  }
+  for (const emailId of emailIds) recentTier1Events.delete(emailId);
+}
 
 export function markManualReprocessContext(emailId: string, previousExtractionEmpty: boolean): void {
   manualReprocessContexts.set(emailId, { previousEmpty: previousExtractionEmpty });
@@ -89,16 +96,19 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
 async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: StoredEmailBodyExt): Promise<void> {
   const email = await store.emails.get(emailId);
   if (email === undefined) return;
+  if (await store.hasTombstone(emailId)) return;
   const structured = getCachedStructured(emailId);
+  const latest = await store.emails.get(emailId);
+  if (latest === undefined || (await store.hasTombstone(emailId))) return;
   await store.emails.put({
-    ...email,
-    cleanMarkdown: ext.cleanViewMarkdown.trim().length > 0 ? ext.cleanViewMarkdown : email.cleanMarkdown,
-    rawPlainText: structured?.rawPlainText ?? email.rawPlainText,
-    linkMap: structured?.linkMap ?? email.linkMap,
-    attachments: structured?.attachments ?? email.attachments,
-    specialType: structured?.specialType ?? email.specialType,
-    otpCode: structured?.otpCode ?? email.otpCode,
-    otpSentence: structured?.otpSentence ?? email.otpSentence,
+    ...latest,
+    cleanMarkdown: ext.cleanViewMarkdown.trim().length > 0 ? ext.cleanViewMarkdown : latest.cleanMarkdown,
+    rawPlainText: structured?.rawPlainText ?? latest.rawPlainText,
+    linkMap: structured?.linkMap ?? latest.linkMap,
+    attachments: structured?.attachments ?? latest.attachments,
+    specialType: structured?.specialType ?? latest.specialType,
+    otpCode: structured?.otpCode ?? latest.otpCode,
+    otpSentence: structured?.otpSentence ?? latest.otpSentence,
   });
   invalidateEmailIndex(store);
 }
@@ -188,7 +198,12 @@ export async function finalizePipelineBatch(
       if (ext.ingestionStatus === "partial_error") {
         current = { ...current, status: "failed", errorCode: "PartialFetchError" };
       }
-      if (projectionChanged(current, email)) await store.emails.put(current);
+      if (projectionChanged(current, email)) {
+        const latest = await store.emails.get(email.id);
+        if (latest !== undefined && !(await store.hasTombstone(email.id))) {
+          await store.emails.put(current);
+        }
+      }
     }
     if (current.isIgnored || current.status !== "tier2_done") continue;
     const existingItems = await store.items.where("emailId").equals(email.id).toArray();
@@ -197,6 +212,8 @@ export async function finalizePipelineBatch(
     const microItem = createMicroSummaryItem(current, current.syncBatchId, {
       locale, ext, rules: config.rules, tier1Event: recentTier1Events.get(current.id),
     });
+    const latestEmail = await store.emails.get(current.id);
+    if (latestEmail === undefined || (await store.hasTombstone(current.id))) continue;
     await store.saveEmailItems(current.id, [microItem]);
   }
   invalidateEmailIndex(store);

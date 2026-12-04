@@ -50,6 +50,7 @@ export const uiShellEn = {
   "usage.capTitle": "Daily usage limit reached",
   "usage.capBody": "Automatic sync is paused. Continue manually if you still want to process more mail today.",
   "usage.continue": "Continue Manually",
+  "usage.resetTodayContinue": "Reset Today's Usage & Continue",
   "home.statsEmails": "Local emails {count}",
   "home.statsItems": "Extracted items {count}",
   "home.statsReports": "Briefings generated {count}",

@@ -1,4 +1,4 @@
-﻿import { act, type ReactElement } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { uiT, type StoredEmail } from "../src/index";
@@ -155,7 +155,7 @@ describe("Phase 4C copilot demo tools", () => {
   it("creates a pending purge proposal with numeric counts and a criteria label", async () => {
     const sessionId = startSession(); await ask(sessionId, "Suggest cleanup");
     const found = latestProposal(sessionId);
-    expect(found.proposal.tool).toBe("propose_purge");
+    expect(found.proposal.tool).toBe("propose_local_cleanup");
     expect(found.proposal.status).toBe("pending");
     expect(typeof found.proposal.payload["emailCount"]).toBe("number");
     expect(typeof found.proposal.payload["itemCount"]).toBe("number");

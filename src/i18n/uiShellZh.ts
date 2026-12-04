@@ -50,6 +50,7 @@ export const uiShellZh = {
   "usage.capTitle": "今日用量已达提醒上限",
   "usage.capBody": "自动同步已暂停。如仍需继续处理今日邮件，可手动继续。",
   "usage.continue": "手动继续",
+  "usage.resetTodayContinue": "重置今日用量并继续",
   "home.statsEmails": "本地邮件 {count}",
   "home.statsItems": "提取条目 {count}",
   "home.statsReports": "已生成简报 {count}",

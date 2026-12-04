@@ -1,11 +1,14 @@
 import { uiT } from "../../index";
-import type { GenerateReportParams, LocaleCode, PurgeFilter, ReportFilters } from "../../index";
+import type { GenerateReportParams, LocaleCode, ReportFilters, RulePriority } from "../../index";
 import { engine, runReportJob, runRerunJob, store } from "../services/runtime";
+import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
 import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import { memoryActions, type MemoryNote, type MemoryScope } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type ProjectColumn, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
+
+const inFlightProposalIds = new Set<string>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -26,6 +29,42 @@ function findProposal(sessionId: string, turnId: string, proposalId: string): To
 }
 function patchProposal(sessionId: string, turnId: string, proposalId: string, patch: Partial<ToolProposal>): void {
   chatActions.updateProposal(sessionId, turnId, proposalId, patch);
+}
+function isCleanupStage(value: unknown): value is CleanupStage {
+  return value === "unprocessed" || value === "tier1_only" || value === "failed" || value === "tier2_done";
+}
+function isPriority(value: unknown): value is RulePriority {
+  return value === "high" || value === "medium" || value === "low";
+}
+function asCleanupFilter(value: unknown): LocalCleanupFilter {
+  if (!isRecord(value)) return {};
+  const filter: LocalCleanupFilter = {};
+  if (Array.isArray(value["stages"])) {
+    const stages = value["stages"].filter(isCleanupStage);
+    if (stages.length > 0) filter.stages = stages;
+  }
+  if (Array.isArray(value["tags"])) {
+    const tags = value["tags"].filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+    if (tags.length > 0) filter.tags = tags;
+  }
+  if (Array.isArray(value["priorities"])) {
+    const priorities = value["priorities"].filter(isPriority);
+    if (priorities.length > 0) filter.priorities = priorities;
+  }
+  if (typeof value["accountId"] === "string" && value["accountId"].trim().length > 0) filter.accountId = value["accountId"].trim();
+  if (typeof value["fromTs"] === "number" && Number.isFinite(value["fromTs"])) filter.fromTs = value["fromTs"];
+  if (typeof value["beforeTs"] === "number" && Number.isFinite(value["beforeTs"])) filter.beforeTs = value["beforeTs"];
+  if (value["onlyIgnored"] === true) filter.onlyIgnored = true;
+  if (typeof value["keyword"] === "string" && value["keyword"].trim().length > 0) filter.keyword = value["keyword"].trim();
+  if (Array.isArray(value["emailIds"])) {
+    const ids = value["emailIds"].filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+    if (ids.length > 0) filter.emailIds = ids;
+  }
+  return filter;
+}
+function cleanupSnapshot(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
 }
 interface RulePatchApplyResult {
   proposalPatch: Partial<ToolProposal>;
@@ -90,13 +129,25 @@ function applyMemory(proposal: ToolProposal): Partial<ToolProposal> {
     resultNote: result.note.title,
   };
 }
-async function applyPurge(proposal: ToolProposal): Promise<Partial<ToolProposal>> {
-  const filter = isRecord(proposal.payload["filter"]) ? proposal.payload["filter"] as PurgeFilter : {};
-  const result = await store.purgeByFilter(filter);
+async function applyCleanup(proposal: ToolProposal, locale: LocaleCode): Promise<Partial<ToolProposal>> {
+  const filter = asCleanupFilter(proposal.payload["filter"]);
+  const mode: CleanupMode = proposal.payload["mode"] === "tombstone_clear" ? "tombstone_clear" : "hard_clear";
+  const snapshotEmailIds = cleanupSnapshot(proposal.payload["snapshotEmailIds"]);
+  const { executeLocalCleanup } = await import("../services/localCleanupEngine");
+  const result = await executeLocalCleanup({ filter, explicitEmailIds: snapshotEmailIds, mode, source: "ai" });
+  const resultNote = result.deletedEmails === 0
+    ? uiT(locale, "tool.cleanupAppliedZero")
+    : mode === "tombstone_clear" && result.tombstonesWritten > 0
+      ? uiT(locale, "tool.cleanupAppliedBlock", { emails: result.deletedEmails, items: result.deletedItems })
+      : uiT(locale, "tool.cleanupApplied", { emails: result.deletedEmails, items: result.deletedItems });
   return {
     status: "applied",
-    undoData: { deletedEmails: result.deletedEmails, deletedItems: result.deletedItems },
-    resultNote: `${result.deletedEmails}/${result.deletedItems}`,
+    undoData: {
+      deletedEmails: result.deletedEmails,
+      deletedItems: result.deletedItems,
+      tombstonesWritten: result.tombstonesWritten,
+    },
+    resultNote,
   };
 }
 export async function applyToolProposal(
@@ -109,6 +160,8 @@ export async function applyToolProposal(
 ): Promise<void> {
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "pending") return;
+  if (inFlightProposalIds.has(proposalId)) return;
+  inFlightProposalIds.add(proposalId);
   try {
     if (proposal.tool === "propose_rule_patch") {
       const applied = await applyRulePatch(proposal, selectedOpIndices, rerun);
@@ -123,10 +176,12 @@ export async function applyToolProposal(
     } else if (proposal.tool === "generate_custom_report") patchProposal(sessionId, turnId, proposalId, await applyReport(proposal));
     else if (proposal.tool === "organize_project_table") patchProposal(sessionId, turnId, proposalId, applyProjectTable(proposal));
     else if (proposal.tool === "write_memory") patchProposal(sessionId, turnId, proposalId, applyMemory(proposal));
-    else patchProposal(sessionId, turnId, proposalId, await applyPurge(proposal));
+    else if (proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge") patchProposal(sessionId, turnId, proposalId, await applyCleanup(proposal, locale));
   } catch (error) {
     const message = error instanceof Error ? error.message : "The action could not be applied.";
     patchProposal(sessionId, turnId, proposalId, { resultNote: message });
+  } finally {
+    inFlightProposalIds.delete(proposalId);
   }
 }
 export async function undoToolProposal(sessionId: string, turnId: string, proposalId: string): Promise<void> {
@@ -160,5 +215,3 @@ export function dismissToolProposal(sessionId: string, turnId: string, proposalI
   if (proposal === null || proposal.status !== "pending") return;
   patchProposal(sessionId, turnId, proposalId, { status: "dismissed" });
 }
-
-

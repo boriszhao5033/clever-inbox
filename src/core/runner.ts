@@ -160,13 +160,16 @@ export async function runSyncNew(deps: RunnerDeps, opts?: RunnerRunOptions): Pro
   const { store, adapter } = deps;
   const batchId = makeBatchId();
   const config = await store.getConfig(deps.initialLocale);
+  const blockedIds = await store.getTombstoneIdSet();
   const queued = new Map<string, StoredEmail>();
   const interrupted = (await store.emails.toArray()).filter((email) =>
-    (email.status === "fetched" || email.status === "tier1_done") && !email.isIgnored && email.errorCode === undefined);
+    (email.status === "fetched" || email.status === "tier1_done") && !email.isIgnored && email.errorCode === undefined
+    && !blockedIds.has(email.id));
   for (const email of interrupted) { const resumed = { ...email, syncBatchId: batchId }; await store.emails.put(resumed); queued.set(resumed.id, resumed); }
   const metas = await adapter.listNew(await store.listAccountCursors(), opts?.limitPerAccount);
   for (const meta of metas) {
     const emailId = await computeEmailId(meta);
+    if (blockedIds.has(emailId)) continue;
     const existing = await store.emails.get(emailId);
     if (existing !== undefined) {
       let current = existing;

@@ -10,6 +10,7 @@ import {
   saveEmailBodyExt,
   type StoredEmailBodyExt,
 } from "./emailBodyStore";
+import { getCleanupEpoch } from "./runtimeSupport";
 
 const structuredCache = new Map<string, StructuredCleanResult>();
 
@@ -19,6 +20,14 @@ export function getCachedStructured(emailId: string): StructuredCleanResult | un
 
 export function rememberStructured(emailId: string, structured: StructuredCleanResult): void {
   structuredCache.set(emailId, structured);
+}
+
+export function evictStructuredCache(emailIds?: readonly string[]): void {
+  if (emailIds === undefined) {
+    structuredCache.clear();
+    return;
+  }
+  for (const emailId of emailIds) structuredCache.delete(emailId);
 }
 
 export function resolveStructured(
@@ -81,11 +90,10 @@ export async function persistDualFormatFromRaw(
   blockedSenders?: readonly string[],
   existingEmail?: StoredEmail,
 ): Promise<{ cleaned: StructuredCleanResult; ext: StoredEmailBodyExt }> {
+  const epoch = getCleanupEpoch();
   const computedId = await computeEmailId(raw);
   const emailId = existingEmail?.id ?? (raw.id.trim().length > 0 ? raw.id : computedId);
   const cleaned = cleanEmailStructured(raw, { blockedSenders });
-  rememberStructured(emailId, cleaned);
-  rememberStructured(computedId, cleaned);
   const compactHtml = shouldTriggerCompactHtml(cleaned.telemetry, {
     hasBodyHtml: raw.htmlBody.trim().length > 0,
   })
@@ -107,12 +115,17 @@ export async function persistDualFormatFromRaw(
     updatedAt: Date.now(),
   });
   const ext = buildExt(emailId);
+  if (getCleanupEpoch() !== epoch || (await store.hasTombstone(emailId))) {
+    return { cleaned, ext };
+  }
+  rememberStructured(emailId, cleaned);
+  rememberStructured(computedId, cleaned);
   await saveBodyIfChanged(ext);
   if (computedId !== emailId) await saveBodyIfChanged(buildExt(computedId));
-  const target = existingEmail ?? (await store.emails.get(emailId));
-  if (target !== undefined) {
+  const latest = await store.emails.get(emailId);
+  if (latest !== undefined && getCleanupEpoch() === epoch && !(await store.hasTombstone(emailId))) {
     await store.emails.put({
-      ...target,
+      ...latest,
       cleanMarkdown: cleaned.cleanMarkdown,
       rawPlainText: cleaned.rawPlainText,
       linkMap: cleaned.linkMap,
@@ -149,6 +162,7 @@ export async function backfillSingleEmailBody(
   deps: { store: CleverInboxStore; adapter: MailAdapter },
   emailId: string,
 ): Promise<boolean> {
+  if (await deps.store.hasTombstone(emailId)) return false;
   const email = await deps.store.emails.get(emailId);
   if (email === undefined) return false;
   const raw = await readRaw(deps.adapter, email);
@@ -179,12 +193,13 @@ export async function backfillLegacyBodies(
   opts?: BackfillProgressOptions,
 ): Promise<BackfillResult> {
   const emails = await deps.store.emails.toArray();
+  const blockedIds = await deps.store.getTombstoneIdSet();
   const minReceivedAt = opts?.minReceivedAt;
   const scoped = minReceivedAt === undefined
     ? emails
     : emails.filter((email) => email.receivedAt >= minReceivedAt);
   const extMap = await getEmailBodyExtMap(scoped.map((email) => email.id));
-  let candidates = scoped.filter((email) => needsLegacyBodyBackfill(email, extMap.get(email.id)));
+  let candidates = scoped.filter((email) => !blockedIds.has(email.id) && needsLegacyBodyBackfill(email, extMap.get(email.id)));
   if (opts?.limit !== undefined) candidates = candidates.slice(0, opts.limit);
   let updated = 0;
   let skipped = 0;

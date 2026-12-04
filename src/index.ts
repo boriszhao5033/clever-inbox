@@ -2,7 +2,7 @@ export { createCoreEngine, createCoreQueries } from "./core/engine";
 export type { CoreEngineDeps, CoreReadQueries } from "./core/engine";
 
 export { CleverInboxStore, MAX_CONFIG_SNAPSHOTS } from "./core/store";
-export type { MaskedSlotSummary, PurgeFilter, PurgeResult } from "./core/store";
+export type { CleanupTombstoneRecord, CleanupTombstoneSource, MaskedSlotSummary, PurgeFilter, PurgeResult } from "./core/store";
 
 export { cleanEmail, computeEmailId, isSenderBlocked } from "./core/cleaner";
 export {

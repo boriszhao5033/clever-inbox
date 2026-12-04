@@ -51,11 +51,13 @@ const baseAdapter: MailAdapter = isMailClientEnv
       getMinTimestampFloor: () => windowedAdapter.getMinTimestampFloor(),
       getAccountMinTimestamps: () => getAccountAiMinTimestamps(),
       getExistingEmailIds: async () => new Set((await store.emails.toCollection().primaryKeys()).map(String)),
+      getBlockedEmailIds: () => store.getTombstoneIdSet(),
       shouldRefetchIncompleteEmail: (id) => isEmailPartialError(id),
       getAbortSignal: () => activeController?.signal,
     })
   : new MockAdapter();
 export const windowedAdapter = new WindowedAdapter(baseAdapter, () => activeController?.signal);
+windowedAdapter.setBlockedEmailIdsProvider(() => store.getTombstoneIdSet());
 windowedAdapter.setOnRawFetched(async (raw, context) => {
   const config = await store.getConfig();
   const emailId = context?.emailId ?? raw.id;
@@ -74,7 +76,7 @@ export const engine: CoreEngineAPI = createPipelineEngine({
   rawEngine, store, adapter: windowedAdapter, locale: DETECTED_BROWSER_LOCALE,
 });
 
-export type JobKind = "sync" | "report" | "rerun";
+export type JobKind = "sync" | "report" | "rerun" | "backfill";
 export interface JobState {
   running: boolean; jobKind: JobKind | null; phaseKey: UiKey; completed: number; total: number;
   cancelled: boolean; errorMessage: string | null;
@@ -237,6 +239,18 @@ export function backfillSingleEmailBody(emailId: string): Promise<boolean> {
   return runBackfillSingle({ store, adapter: windowedAdapter }, emailId);
 }
 export function backfillLegacyBodies(opts?: BackfillProgressOptions): Promise<{ scanned: number; updated: number; skipped: number }> {
-  return runBackfillLegacy({ store, adapter: windowedAdapter }, opts);
+  return runBackfillLegacy({ store, adapter: windowedAdapter }, {
+    ...opts,
+    signal: opts?.signal ?? activeController?.signal,
+  });
+}
+export async function runBackfillJob(opts?: BackfillProgressOptions): Promise<boolean> {
+  if (jobState.running) return false;
+  return runJob("backfill", async () => {
+    await runBackfillLegacy({ store, adapter: windowedAdapter }, {
+      ...opts,
+      signal: opts?.signal ?? activeController?.signal,
+    });
+  });
 }
 export { loadOfflineDemoWorkspace } from "./demoWorkspace";

@@ -20,7 +20,7 @@ import { exportData } from "./exporter";
 import type { LLMClientOptions } from "./llmClient";
 import { runGenerateReport, runRerunAI, runSyncNew } from "./runner";
 import { selectScopedData } from "./scopeFilter";
-import type { CleverInboxStore, MaskedSlotSummary } from "./store";
+import type { CleanupTombstoneRecord, CleverInboxStore, MaskedSlotSummary } from "./store";
 
 export interface CoreEngineDeps {
   store: CleverInboxStore;
@@ -56,6 +56,7 @@ export interface CoreReadQueries {
     filters?: ReportFilters;
   }): Promise<ExtractedItem[]>;
   listReports(): Promise<StoredReport[]>;
+  listTombstones(): Promise<CleanupTombstoneRecord[]>;
   previewPatch(
     rawInput: unknown,
     selectedOpIndices?: readonly number[],
@@ -85,6 +86,7 @@ export function createCoreQueries(store: CleverInboxStore, initialLocale?: Local
       const reports = await store.reports.toArray();
       return reports.sort((left, right) => right.createdAt - left.createdAt);
     },
+    listTombstones: () => store.listTombstones(),
     previewPatch: async (rawInput, selectedOpIndices) =>
       validateAndDiffPatch(await store.getConfig(initialLocale), rawInput, selectedOpIndices),
     buildAIPack: async (locale) => buildExternalAIPack(await store.getConfig(initialLocale), locale),

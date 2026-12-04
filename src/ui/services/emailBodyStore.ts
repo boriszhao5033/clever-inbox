@@ -59,6 +59,28 @@ export async function getEmailBodyExtMap(
 export async function clearEmailBodyExts(): Promise<void> {
   await bodyStore.bodies.clear();
 }
+export async function bulkDeleteEmailBodyExts(
+  emailIds: readonly string[],
+  db: CleverInboxBodyDB = bodyStore,
+): Promise<void> {
+  if (emailIds.length === 0) return;
+  await db.bodies.bulkDelete([...emailIds]);
+}
+
+export async function estimateBodyStoreBytes(
+  db: CleverInboxBodyDB = bodyStore,
+): Promise<{ count: number; approxBytes: number }> {
+  let count = 0;
+  let approxBytes = 0;
+  await db.bodies.each((row) => {
+    count += 1;
+    approxBytes += row.bodyHtml.length
+      + row.bodyPlain.length
+      + row.cleanViewMarkdown.length
+      + (row.compactHtml?.length ?? 0);
+  });
+  return { count, approxBytes };
+}
 
 export async function isEmailPartialError(emailId: string): Promise<boolean> {
   return (await getEmailBodyExt(emailId))?.ingestionStatus === "partial_error";
@@ -73,4 +95,21 @@ export function needsLegacyBodyBackfill(email: StoredEmail, ext: StoredEmailBody
     && ext.cleanViewMarkdown.trim().length === 0
     && email.rawPlainText.trim().length < 120
     && ext.ingestionStatus !== "encrypted";
+}
+export async function countLegacyBackfillCandidates(
+  emails: readonly StoredEmail[],
+  db: CleverInboxBodyDB = bodyStore,
+): Promise<number> {
+  const batchSize = 200;
+  let count = 0;
+  for (let start = 0; start < emails.length; start += batchSize) {
+    const batch = emails.slice(start, start + batchSize);
+    const rows = await db.bodies.bulkGet(batch.map((email) => email.id));
+    for (let index = 0; index < batch.length; index += 1) {
+      const email = batch[index];
+      if (email === undefined) continue;
+      if (needsLegacyBodyBackfill(email, rows[index])) count += 1;
+    }
+  }
+  return count;
 }
