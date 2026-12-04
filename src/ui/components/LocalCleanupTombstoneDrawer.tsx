@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode } from "../../index";
-import { queries } from "../services/runtime";
+import { queries, useCleanupRunning, useJobState } from "../services/runtime";
 import {
   clearAllTombstoneRecords,
   filterTombstoneRecords,
@@ -27,7 +27,11 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
   const [limit, setLimit] = useState(100);
   const [confirmClear, setConfirmClear] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const jobState = useJobState();
+  const cleanupRunning = useCleanupRunning();
+  const locked = jobState.running || cleanupRunning;
 
   const list = records ?? [];
   const accounts = useMemo(() => {
@@ -50,25 +54,31 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
   const canShowMore = matched.length > shown.length;
 
   async function removeRecords(emailIds: readonly string[]): Promise<void> {
-    if (busy || emailIds.length === 0) return;
+    if (busy || locked || emailIds.length === 0) return;
     setBusy(true);
     setMessage(null);
+    setError(null);
     try {
       const removed = await removeTombstoneRecords(emailIds);
       setMessage(uiT(locale, "data.blockedRemoved", { count: removed }));
+    } catch {
+      setError(uiT(locale, "status.error"));
     } finally {
       setBusy(false);
     }
   }
 
   async function clearAll(): Promise<void> {
-    if (busy) return;
+    if (busy || locked) return;
     setBusy(true);
     setMessage(null);
+    setError(null);
     try {
       await clearAllTombstoneRecords();
       setConfirmClear(false);
       setMessage(uiT(locale, "data.blockedCleared"));
+    } catch {
+      setError(uiT(locale, "status.error"));
     } finally {
       setBusy(false);
     }
@@ -118,7 +128,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
               {hasFilter && matched.length > 0 ? (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || locked}
                   onClick={() => void removeRecords(matched.map((record) => record.emailId))}
                   className={BUTTON_CLASS}
                 >
@@ -128,7 +138,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
               {list.length > 0 ? (
                 confirmClear ? (
                   <>
-                    <button type="button" disabled={busy} onClick={() => void clearAll()} className={DANGER_BUTTON}>
+                    <button type="button" disabled={busy || locked} onClick={() => void clearAll()} className={DANGER_BUTTON}>
                       {uiT(locale, "data.blockedClearConfirm")}
                     </button>
                     <button type="button" onClick={() => setConfirmClear(false)} className={BUTTON_CLASS}>
@@ -136,7 +146,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
                     </button>
                   </>
                 ) : (
-                  <button type="button" onClick={() => setConfirmClear(true)} className={DANGER_BUTTON}>
+                  <button type="button" onClick={() => setConfirmClear(true)} disabled={busy || locked} className={DANGER_BUTTON}>
                     {uiT(locale, "data.blockedClearAll")}
                   </button>
                 )
@@ -148,6 +158,9 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
           ) : null}
           {message !== null ? (
             <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{message}</p>
+          ) : null}
+          {error !== null ? (
+            <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{error}</p>
           ) : null}
           {list.length === 0 ? (
             <p className="px-3 pb-3 text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "data.blockedEmpty")}</p>
@@ -165,7 +178,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
                   </div>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || locked}
                     onClick={() => void removeRecords([record.emailId])}
                     className={BUTTON_CLASS}
                   >

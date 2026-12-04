@@ -57,16 +57,32 @@ export const PHASE_KEYS: Record<SyncProgressEvent["phase"], UiKey> = {
   tier2: "status.extracting", done: "status.syncDone", error: "status.error",
 };
 
-export async function cleanupAbortedEmails(store: CleverInboxStore): Promise<void> {
-  for (const email of await store.emails.toArray()) {
-    if (email.errorCode !== "LLMAbortError" && email.errorCode !== "AbortError") continue;
-    await store.emails.put({
-      ...email,
-      status: email.status === "failed" ? "fetched" : email.status,
-      errorCode: undefined,
-      errorMsg: undefined,
-    });
-  }
+const cleanupInFlight = new WeakMap<CleverInboxStore, Promise<void>>();
+
+export function cleanupAbortedEmails(store: CleverInboxStore): Promise<void> {
+  const existing = cleanupInFlight.get(store);
+  if (existing !== undefined) return existing;
+  const task = (async (): Promise<void> => {
+    const blockedIds = await store.getTombstoneIdSet();
+    for (const email of await store.emails.toArray()) {
+      if (blockedIds.has(email.id)) continue;
+      if (email.errorCode !== "LLMAbortError" && email.errorCode !== "AbortError") continue;
+      const latest = await store.emails.get(email.id);
+      if (latest === undefined) continue;
+      await store.emails.put({
+        ...latest,
+        status: latest.status === "failed" ? "fetched" : latest.status,
+        errorCode: undefined,
+        errorMsg: undefined,
+      });
+    }
+  })();
+  cleanupInFlight.set(store, task);
+  void task.then(
+    () => { if (cleanupInFlight.get(store) === task) cleanupInFlight.delete(store); },
+    () => { if (cleanupInFlight.get(store) === task) cleanupInFlight.delete(store); },
+  );
+  return task;
 }
 
 interface ReportSummaryRow {

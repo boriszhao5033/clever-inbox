@@ -140,7 +140,7 @@ function recordTokens(tokens: number): void {
 }
 function setDailySoftCap(cap: number): void {
   if (!Number.isFinite(cap) || cap < 0) return;
-  commit((current) => ({ ...current, dailySoftCap: Math.floor(cap) }));
+  commit((current) => ({ ...current, dailySoftCap: Math.max(1_000, Math.round(cap)) }));
 }
 function overrideTodayCap(): void {
   commit((current) => ({ ...current, overriddenDay: current.dayKey }));

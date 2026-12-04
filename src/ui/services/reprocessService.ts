@@ -7,10 +7,10 @@ import {
 } from "./aiPipelineBridge";
 import { resolveStructured } from "./bodyBackfillService";
 import { evaluateIgnoreGate } from "./ignoreGate";
-import { getLlmSuccessCount } from "./runtimeSupport";
+import { getCleanupEpoch, getLlmSuccessCount } from "./runtimeSupport";
 import {
   adapter, beginJob, DETECTED_BROWSER_LOCALE, engine, formatCoreError, getJobState,
-  handleProgress, releaseJobController, setJobState, store,
+  handleProgress, isCleanupRunning, releaseJobController, setJobState, store,
 } from "./runtime";
 
 
@@ -175,10 +175,11 @@ export async function forceReprocessEmails(
 ): Promise<ReprocessResult> {
   const targetIds = [...new Set(emailIds.filter((id) => id.trim().length > 0))];
   const uiLocale = locale ?? DETECTED_BROWSER_LOCALE;
-  if (getJobState().running) return failureResult(targetIds, uiT(uiLocale, "detail.reprocessBusy"));
+  if (getJobState().running || isCleanupRunning()) return failureResult(targetIds, uiT(uiLocale, "detail.reprocessBusy"));
   if (targetIds.length === 0) return failureResult([], uiT(uiLocale, "detail.reprocessEmpty"));
 
   const controller = beginJob("rerun");
+  const startEpoch = getCleanupEpoch();
   const processedIds: string[] = [];
   const failedIds: string[] = [];
   const reasons: string[] = [];
@@ -190,7 +191,15 @@ export async function forceReprocessEmails(
     if (!reasons.includes(reason)) reasons.push(reason);
   }
 
+  async function shouldSkipWrite(emailId: string): Promise<boolean> {
+    if (controller.signal.aborted) return true;
+    if (getCleanupEpoch() !== startEpoch) return true;
+    if ((await store.emails.get(emailId)) === undefined) return true;
+    return store.hasTombstone(emailId);
+  }
+
   async function applyFailure(entry: PreparedEntry, errorCode: string, reason: string): Promise<void> {
+    if (await shouldSkipWrite(entry.id)) return;
     const status = entry.backup.items.length > 0 ? entry.backup.email.status : "failed";
     await store.saveEmailItems(entry.id, entry.backup.items);
     await store.emails.put({ ...entry.backup.email, status, errorCode, errorMsg: reason });
@@ -212,18 +221,24 @@ export async function forceReprocessEmails(
       const backup: ReprocessBackup = { email, items: previousItems.filter(isUsableItem) };
       const decision = evaluateIgnoreGate(email, ignoreCtx, { allowSingleManualReprocess: opts?.singleManual === true });
       if (decision.reason === "blocked_sender" && !single) {
-        await store.emails.put({ ...email, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined });
+        if (!(await shouldSkipWrite(id))) {
+          await store.emails.put({ ...email, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined });
+        }
         continue;
       }
       if (decision.reason === "blocked_sender") {
         const reason = uiT(uiLocale, "detail.reprocessBlocked");
         const status = backup.items.length > 0 ? email.status : "failed";
-        await store.emails.put({ ...email, status, errorCode: "SenderBlockedError", errorMsg: reason, isIgnored: false });
-        markFailed(id, reason);
+        if (!(await shouldSkipWrite(id))) {
+          await store.emails.put({ ...email, status, errorCode: "SenderBlockedError", errorMsg: reason, isIgnored: false });
+          markFailed(id, reason);
+        }
         continue;
       }
       if (decision.ignored) {
-        await store.emails.put({ ...email, isIgnored: true });
+        if (!(await shouldSkipWrite(id))) {
+          await store.emails.put({ ...email, isIgnored: true });
+        }
         continue;
       }
       if (opts?.singleManual === true) {
@@ -249,6 +264,7 @@ export async function forceReprocessEmails(
       } else {
         clean = cleanForReprocess(email, null, blockedSenders);
       }
+      if (await shouldSkipWrite(id)) continue;
       await store.saveEmailItems(id, []);
       await store.emails.put(resetEmailForReprocess(email, clean));
       prepared.push({ id, backup });

@@ -104,7 +104,17 @@ export function removeEmailOverrides(emailIds: readonly string[]): void {
   commit(next);
 }
 export function replaceAllOverrides(map: ManualOverrideMap): void {
-  commit({ ...map });
+  const next: ManualOverrideMap = {};
+  for (const [key, value] of Object.entries(map)) {
+    if (value === null || typeof value !== "object") continue;
+    const record = value as unknown as Record<string, unknown>;
+    if (typeof record["emailId"] !== "string") continue;
+    const emailId = record["emailId"].trim();
+    if (emailId.length === 0) continue;
+    if (record["user_locked"] !== true) continue;
+    next[emailId.length > 0 ? emailId : key] = { ...(record as unknown as EmailManualOverride), emailId };
+  }
+  commit(next);
 }
 
 export function useManualOverrides(): ManualOverrideMap {
@@ -121,10 +131,12 @@ export function mergeEmailItemsWithOverride(
   items: readonly ExtractedItem[],
   override: EmailManualOverride | undefined,
 ): ExtractedItem[] {
-  if (override === undefined) return [...items];
-  const extra = override.extraTags ?? [];
+  const candidate = override as unknown;
+  if (candidate === null || typeof candidate !== "object") return [...items];
+  const safe = candidate as EmailManualOverride;
+  const extra = safe.extraTags ?? [];
   const lockedExt = { user_locked: true, extra_tags: extra };
-  const overrideFields = override.fields ?? {};
+  const overrideFields = safe.fields ?? {};
   if (items.length === 0) {
     const fields = { ...overrideFields };
     const verifyMap: Record<string, VerifyStatus> = {};
@@ -135,13 +147,13 @@ export function mergeEmailItemsWithOverride(
       {
         id: `${email.id}::manual`,
         emailId: email.id,
-        ruleId: override.ruleId ?? null,
+        ruleId: safe.ruleId ?? null,
         syncBatchId: email.syncBatchId,
         receivedAt: email.receivedAt,
-        title: override.title ?? email.subject,
-        summary: override.summary ?? "",
+        title: safe.title ?? email.subject,
+        summary: safe.summary ?? "",
         reason: "",
-        importanceScore: override.importanceScore ?? 5,
+        importanceScore: safe.importanceScore ?? 5,
         deadline: null,
         actionUrl: null,
         fields,
@@ -161,10 +173,10 @@ export function mergeEmailItemsWithOverride(
     }
     return {
       ...item,
-      ruleId: override.ruleId === undefined ? item.ruleId : override.ruleId,
-      importanceScore: override.importanceScore ?? item.importanceScore,
-      title: override.title ?? item.title,
-      summary: override.summary ?? item.summary,
+      ruleId: safe.ruleId === undefined ? item.ruleId : safe.ruleId,
+      importanceScore: safe.importanceScore ?? item.importanceScore,
+      title: safe.title ?? item.title,
+      summary: safe.summary ?? item.summary,
       fields,
       verifyMap,
       ext,

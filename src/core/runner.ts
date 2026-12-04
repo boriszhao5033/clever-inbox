@@ -39,13 +39,24 @@ function makeItem(email: StoredEmail, batchId: string, suffix: string, patch: Pa
   return { id: `${email.id}::${suffix}`, emailId: email.id, ruleId: null, syncBatchId: batchId, receivedAt: email.receivedAt,
     title: email.subject, summary: "", reason: "", importanceScore: 5, fields: {}, verifyMap: {}, isIgnored: false, ext: {}, ...patch };
 }
-async function saveStatus(store: CleverInboxStore, email: StoredEmail, status: StoredEmail["status"]): Promise<void> {
-  await store.emails.put({ ...email, status, errorCode: undefined, errorMsg: undefined });
+async function isEmailStillAlive(store: CleverInboxStore, emailId: string): Promise<boolean> {
+  return (await store.emails.get(emailId)) !== undefined && !(await store.hasTombstone(emailId));
 }
-async function runPool<T>(items: readonly T[], worker: (item: T) => Promise<void>): Promise<void> {
+async function shouldSkipWrite(deps: RunnerDeps, emailId: string): Promise<boolean> {
+  if (deps.llmOptions?.signal?.aborted === true) return true;
+  return !(await isEmailStillAlive(deps.store, emailId));
+}
+async function saveStatus(deps: RunnerDeps, email: StoredEmail, status: StoredEmail["status"]): Promise<void> {
+  if (await shouldSkipWrite(deps, email.id)) return;
+  await deps.store.emails.put({ ...email, status, errorCode: undefined, errorMsg: undefined });
+}
+async function runPool<T>(items: readonly T[], worker: (item: T) => Promise<void>, shouldStop?: () => boolean): Promise<void> {
   let cursor = 0;
   const runners = Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
-    while (cursor < items.length) { const item = items[cursor]; cursor += 1; if (item !== undefined) await worker(item); }
+    while (cursor < items.length) {
+      if (shouldStop?.() === true) break;
+      const item = items[cursor]; cursor += 1; if (item !== undefined) await worker(item);
+    }
   });
   await Promise.all(runners);
 }
@@ -58,10 +69,12 @@ async function runTier1(deps: RunnerDeps, config: RulesConfig, batchId: string, 
   }).map((event) => ({ ...event, matched_rule_id: event.matched_rule_id ?? null, link_keys: event.link_keys ?? [] }));
   const pending = kept.map((event, index) => makeItem(email, batchId, `t1_${index}`, {
     ruleId: event.matched_rule_id, title: event.temp_title, summary: event.excerpt, importanceScore: event.importance_score, ext: { tier1Pending: true, event } }));
-  if (preserveExistingItems) await deps.store.putEmailItems(pending);
-  else await deps.store.saveEmailItems(email.id, pending);
-  await saveStatus(deps.store, email, "tier1_done");
-  email.status = "tier1_done";
+  if (!(await shouldSkipWrite(deps, email.id))) {
+    if (preserveExistingItems) await deps.store.putEmailItems(pending);
+    else await deps.store.saveEmailItems(email.id, pending);
+    await saveStatus(deps, email, "tier1_done");
+    email.status = "tier1_done";
+  }
   return kept;
 }
 async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: string, input: StoredEmail, preserveExistingItems = false): Promise<void> {
@@ -69,8 +82,10 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
   let email = input;
   if (email.status === "tier2_done") return;
   if (isSenderBlocked(email.sender, config.global.blocked_senders)) {
-    await store.saveEmailItems(email.id, []);
-    await store.emails.put({ ...email, isIgnored: true, status: "tier2_done" });
+    if (!(await shouldSkipWrite(deps, email.id))) {
+      await store.saveEmailItems(email.id, []);
+      await store.emails.put({ ...email, isIgnored: true, status: "tier2_done" });
+    }
     return;
   }
   if (email.specialType === "otp_fasttrack") {
@@ -82,21 +97,25 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
       fields: otpCode ? { otp_or_ref: otpCode } : {},
       verifyMap: otpCode ? { otp_or_ref: verifyFieldValue(otpCode, email.rawPlainText) } : {},
       noticeKey: "email.otp_fasttrack_reason" });
-    await store.saveEmailItems(email.id, [item]);
-    await saveStatus(store, email, "tier2_done");
+    if (!(await shouldSkipWrite(deps, email.id))) {
+      await store.saveEmailItems(email.id, [item]);
+      await saveStatus(deps, email, "tier2_done");
+    }
     return;
   }
   if (email.specialType === "image_only") {
     if (!config.global.auto_vision_for_image_only) {
       const item = makeItem(email, batchId, "image", { summary: restoreLinksInText(email.cleanMarkdown, email.linkMap), noticeKey: "email.image_only_notice" });
-      await store.saveEmailItems(email.id, [item]);
-      await saveStatus(store, email, "tier2_done");
+      if (!(await shouldSkipWrite(deps, email.id))) {
+        await store.saveEmailItems(email.id, [item]);
+        await saveStatus(deps, email, "tier2_done");
+      }
       return;
     }
     const visionSlot = await resolveRequiredSlot(store, "vision", true);
     const transcription = await callTextLLM(visionSlot, buildVisionMessages(email), deps.llmOptions);
     email = { ...email, visionTranscription: transcription };
-    await store.emails.put(email);
+    if (!(await shouldSkipWrite(deps, email.id))) await store.emails.put(email);
   }
   const aiEmail = withVision(email);
   const nowIso = new Date().toISOString();
@@ -108,7 +127,13 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
   } else events = await runTier1(deps, config, batchId, aiEmail, preserveExistingItems);
   const eligible = events.map((event) => ({ event, rule: findRule(config, event.matched_rule_id) }))
     .filter(({ event, rule }) => event.importance_score >= config.global.tier2_threshold || rule?.override_spam === true);
-  if (eligible.length === 0) { await store.saveEmailItems(email.id, []); await saveStatus(store, email, "tier2_done"); return; }
+  if (eligible.length === 0) {
+    if (!(await shouldSkipWrite(deps, email.id))) {
+      await store.saveEmailItems(email.id, []);
+      await saveStatus(deps, email, "tier2_done");
+    }
+    return;
+  }
   const tier2Slot = await resolveRequiredSlot(store, "tier2", true);
   const finalItems: ExtractedItem[] = [];
   for (let index = 0; index < eligible.length; index += 1) {
@@ -122,8 +147,10 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
       importanceScore: entry.event.importance_score, deadline: output.deadline ?? null, actionUrl: restored.actionUrl,
       fields: restored.fields, verifyMap: restored.verifyMap }));
   }
-  await store.saveEmailItems(email.id, finalItems);
-  await saveStatus(store, email, "tier2_done");
+  if (!(await shouldSkipWrite(deps, email.id))) {
+    await store.saveEmailItems(email.id, finalItems);
+    await saveStatus(deps, email, "tier2_done");
+  }
 }
 function buildFallbackItem(email: StoredEmail, batchId: string): ExtractedItem {
   return makeItem(email, batchId, "fallback", { summary: restoreLinksInText(withVision(email).cleanMarkdown.slice(0, 280), email.linkMap), noticeKey: "email.parse_fallback", isParseFallback: true });
@@ -139,13 +166,14 @@ async function runQueue(deps: RunnerDeps, config: RulesConfig, batchId: string, 
   await runPool([...emails], async (queuedEmail) => {
     try { await processEmail(deps, config, batchId, queuedEmail, restore?.has(queuedEmail.id) === true); processedCount += 1; emit("done", queuedEmail.id); }
     catch (error) {
+      if (await shouldSkipWrite(deps, queuedEmail.id)) return;
       const latest = (await deps.store.emails.get(queuedEmail.id)) ?? queuedEmail;
       if (error instanceof StructuredParseError) {
         const snapshot = restore?.get(latest.id);
         if (snapshot !== undefined && (snapshot.items.length > 0 || snapshot.email.status === "tier2_done")) {
           await markFailure(deps.store, latest, error, snapshot); failedCount += 1; emit("error", latest.id);
         } else {
-          await deps.store.saveEmailItems(latest.id, [buildFallbackItem(latest, batchId)]); await saveStatus(deps.store, latest, "tier2_done");
+          await deps.store.saveEmailItems(latest.id, [buildFallbackItem(latest, batchId)]); await saveStatus(deps, latest, "tier2_done");
           processedCount += 1; emit("done", latest.id, "email.parse_fallback");
         }
       } else {
@@ -153,7 +181,7 @@ async function runQueue(deps: RunnerDeps, config: RulesConfig, batchId: string, 
         await markFailure(deps.store, latest, failure, restore?.get(latest.id)); failedCount += 1; emit("error", latest.id);
       }
     }
-  });
+  }, () => deps.llmOptions?.signal?.aborted === true);
   return { batchId, processedCount, failedCount };
 }
 export async function runSyncNew(deps: RunnerDeps, opts?: RunnerRunOptions): Promise<RunResult> {
@@ -166,8 +194,10 @@ export async function runSyncNew(deps: RunnerDeps, opts?: RunnerRunOptions): Pro
     (email.status === "fetched" || email.status === "tier1_done") && !email.isIgnored && email.errorCode === undefined
     && !blockedIds.has(email.id));
   for (const email of interrupted) { const resumed = { ...email, syncBatchId: batchId }; await store.emails.put(resumed); queued.set(resumed.id, resumed); }
-  const metas = await adapter.listNew(await store.listAccountCursors(), opts?.limitPerAccount);
+  const { cursors, rewoundAccounts } = await store.getEffectiveSyncCursors();
+  const metas = await adapter.listNew(cursors, opts?.limitPerAccount);
   for (const meta of metas) {
+    if (deps.llmOptions?.signal?.aborted === true) break;
     const emailId = await computeEmailId(meta);
     if (blockedIds.has(emailId)) continue;
     const existing = await store.emails.get(emailId);
@@ -189,6 +219,9 @@ export async function runSyncNew(deps: RunnerDeps, opts?: RunnerRunOptions): Pro
       status: "fetched", syncBatchId: batchId, isIgnored: cleaned.isBlockedSender };
     await store.emails.put(stored); queued.set(stored.id, stored);
   }
+  if (rewoundAccounts.length > 0 && deps.llmOptions?.signal?.aborted !== true) {
+    await store.clearSyncRewinds(rewoundAccounts);
+  }
   return runQueue(deps, config, batchId, [...queued.values()], opts);
 }
 export async function runRerunAI(deps: RunnerDeps, emailIds: readonly string[], opts?: RunnerRunOptions): Promise<RunResult> {
@@ -197,7 +230,9 @@ export async function runRerunAI(deps: RunnerDeps, emailIds: readonly string[], 
   const config = await store.getConfig(deps.initialLocale);
   const emails: StoredEmail[] = [];
   const restore = new Map<string, RerunSnapshot>();
+  const blockedIds = await store.getTombstoneIdSet();
   for (const emailId of new Set(emailIds)) {
+    if (blockedIds.has(emailId)) continue;
     const email = await store.emails.get(emailId);
     if (email === undefined) continue;
     const previousItems = await store.items.where("emailId").equals(email.id).toArray();
@@ -221,11 +256,27 @@ function compactItem(item: ExtractedItem, sender: string): CompactItem {
 }
 function fitBudget(items: CompactItem[], maxInputChars: number): number {
   let truncatedCount = 0;
-  while (items.length > 1 && JSON.stringify(items).length > maxInputChars) { items.pop(); truncatedCount += 1; }
+  const lengths = items.map((item) => JSON.stringify(item).length);
+  let total = lengths.reduce((sum, length) => sum + length, 0) + Math.max(0, lengths.length - 1) + 2;
+  while (items.length > 1 && total > maxInputChars) {
+    const removedLength = lengths.pop() ?? 0;
+    items.pop();
+    total -= removedLength + 1;
+    truncatedCount += 1;
+  }
   const first = items[0];
-  if (first !== undefined && JSON.stringify(items).length > maxInputChars) {
+  if (first !== undefined && total > maxInputChars) {
+    let firstLength = lengths[0] ?? 0;
     first.fields = {};
-    while (first.summary.length > 0 && JSON.stringify(items).length > maxInputChars) first.summary = first.summary.slice(0, Math.floor(first.summary.length / 2));
+    let nextLength = JSON.stringify(first).length;
+    total += nextLength - firstLength;
+    firstLength = nextLength;
+    while (first.summary.length > 0 && total > maxInputChars) {
+      first.summary = first.summary.slice(0, Math.floor(first.summary.length / 2));
+      nextLength = JSON.stringify(first).length;
+      total += nextLength - firstLength;
+      firstLength = nextLength;
+    }
   }
   return truncatedCount;
 }

@@ -1,3 +1,4 @@
+import { computeEmailId } from "../../index";
 import type {
   CleanupTombstoneRecord, CleanupTombstoneSource, CleverInboxStore, ExtractedItem,
   Rule, RulePriority, StoredEmail, StoredReport,
@@ -7,11 +8,11 @@ import {
   getOverridesSnapshot, mergeEmailItemsWithOverride, removeEmailOverrides,
   type ManualOverrideMap,
 } from "../state/manualOverrideStore";
-import { awaitAllRawPersistence, evictStructuredCache } from "./bodyBackfillService";
+import { evictStructuredCache } from "./bodyBackfillService";
 import { evictPipelineBridgeCache } from "./aiPipelineBridge";
 import { invalidateEmailIndex } from "./emailLookupIndex";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
-import { adapter, getJobState, stopActiveJob, store as runtimeStore } from "./runtime";
+import { setCleanupRunning, stopAndDrainActiveJob, store as runtimeStore } from "./runtime";
 import { bumpCleanupEpoch } from "./runtimeSupport";
 export { bumpCleanupEpoch, getCleanupEpoch } from "./runtimeSupport";
 
@@ -133,6 +134,10 @@ function isFinitePositive(value: number | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
+function isFiniteNonNegative(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 function normalizeKeyword(value: string | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim().toLowerCase();
@@ -229,7 +234,8 @@ function buildLocalCleanupPlan(input: LocalCleanupPlanInput): LocalCleanupPlan {
   const priorityFilter = resolvePriorityFilter(filter?.priorities);
   const accountFilter = normalizeAccountId(filter?.accountId);
   const fromTs = isFinitePositive(filter?.fromTs) ? filter.fromTs : undefined;
-  const beforeTs = isFinitePositive(filter?.beforeTs) ? filter.beforeTs : undefined;
+  const beforeTs = isFiniteNonNegative(filter?.beforeTs) ? filter.beforeTs : undefined;
+  const invalidRange = fromTs !== undefined && beforeTs !== undefined && fromTs > beforeTs;
   const onlyIgnored = filter?.onlyIgnored === true;
   const keyword = normalizeKeyword(filter?.keyword);
   const idFilter = normalizeIdFilter(filter?.emailIds);
@@ -237,6 +243,7 @@ function buildLocalCleanupPlan(input: LocalCleanupPlanInput): LocalCleanupPlan {
   let matchedItemCount = 0;
   const matchedEmails: StoredEmail[] = [];
   for (const email of emails) {
+    if (invalidRange) break;
     const stage = classifyEmailCleanupStage(email);
     if (stageFilter !== null && !stageFilter.has(stage)) continue;
     if (fromTs !== undefined && email.receivedAt < fromTs) continue;
@@ -360,13 +367,14 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
     const targetBodyDb = params.bodyDb ?? bodyStore;
     const usingDefaultStore = params.store === undefined;
 
-    if (usingDefaultStore && params.stopRunningJobs !== false && getJobState().running) {
-      stopActiveJob();
-      await awaitAllRawPersistence(adapter);
-    }
-    bumpCleanupEpoch();
+    try {
+      if (usingDefaultStore) setCleanupRunning(true);
+      bumpCleanupEpoch();
+      if (usingDefaultStore && params.stopRunningJobs !== false) {
+        await stopAndDrainActiveJob();
+      }
 
-    const [emails, items, config] = await Promise.all([
+      const [emails, items, config] = await Promise.all([
       targetStore.emails.toArray(),
       targetStore.items.toArray(),
       targetStore.getConfig(),
@@ -390,6 +398,11 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
 
     const ids = targetEmails.map((email) => email.id);
     const idsSet = new Set(ids);
+    const bodyIds = new Set(ids);
+    for (const email of targetEmails) {
+      const alias = await computeEmailId(email);
+      if (alias !== email.id) bodyIds.add(alias);
+    }
     const clearedAt = Date.now();
     const tombstones: CleanupTombstoneRecord[] = targetEmails.map((email) => ({
       emailId: email.id,
@@ -439,7 +452,18 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
       },
     );
 
-    await bulkDeleteEmailBodyExts(ids, targetBodyDb);
+    await bulkDeleteEmailBodyExts([...bodyIds], targetBodyDb);
+
+    if (params.mode === "hard_clear" && deletedEmails > 0) {
+      const minByAccount = new Map<string, number>();
+      for (const email of targetEmails) {
+        const previous = minByAccount.get(email.accountId);
+        if (previous === undefined || email.receivedAt < previous) minByAccount.set(email.accountId, email.receivedAt);
+      }
+      for (const [accountId, minReceivedAt] of minByAccount) {
+        await targetStore.recordSyncRewind(accountId, Math.max(0, minReceivedAt - 1));
+      }
+    }
 
     if (usingDefaultStore) {
       removeEmailOverrides(ids);
@@ -454,6 +478,9 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
     invalidateEmailIndex(targetStore);
 
     return { deletedEmails, deletedItems, tombstonesWritten, mode: params.mode, stageCounts };
+    } finally {
+      if (usingDefaultStore) setCleanupRunning(false);
+    }
   });
 }
 

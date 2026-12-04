@@ -121,6 +121,14 @@ function extractManual(markdown: string, query: string): string {
   if (start < 0) start = 0;
   return lines.slice(start, start + 28).join("\n").trim().slice(0, 1_400);
 }
+const proposalSnapshotMap = new Map<string, readonly string[]>();
+
+export function getProposalSnapshot(proposalId: string): readonly string[] | undefined {
+  return proposalSnapshotMap.get(proposalId);
+}
+export function deleteProposalSnapshot(proposalId: string): void {
+  proposalSnapshotMap.delete(proposalId);
+}
 function newProposal(tool: ToolProposal["tool"], summary: string, payload: Record<string, unknown>): ToolProposal {
   return { id: nextId("proposal"), tool, status: "pending", summary, payload };
 }
@@ -139,17 +147,22 @@ async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promi
   const mode: CleanupMode = args.mode === "tombstone_clear" ? "tombstone_clear" : "hard_clear";
   const stageCounts: CleanupStageCounts = plan.stageCounts;
   const sampleSubjects: LocalCleanupSampleSubject[] = plan.sampleSubjects;
-  const payload = {
+  const snapshotComplete = plan.matchedEmailIds.length <= 500;
+  const maxReceivedAt = plan.matchedEmails.reduce((highest, email) => Math.max(highest, email.receivedAt), 0);
+  const payload: Record<string, unknown> = {
     filter,
     mode,
-    snapshotEmailIds: plan.matchedEmailIds,
     emailCount: plan.matchedEmails.length,
     itemCount: plan.matchedItemCount,
     stageCounts,
     sampleSubjects,
     criteriaLabel: cleanupCriteriaLabel(locale, filter, args.criteriaSummary),
+    snapshotComplete,
   };
+  if (snapshotComplete) payload["snapshotEmailIds"] = plan.matchedEmailIds;
+  else payload["snapshotMaxReceivedAt"] = maxReceivedAt > 0 ? maxReceivedAt : Date.now();
   const proposal = newProposal("propose_local_cleanup", uiT(locale, "tool.purgeTitle"), payload);
+  proposalSnapshotMap.set(proposal.id, plan.matchedEmailIds);
   return { content: "Prepared a pending local cleanup proposal for confirmation.", proposal };
 }
 export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode): Promise<ToolRunResult> {

@@ -67,15 +67,18 @@ export async function selectScopedData(
   const excludeEmailIds = filters?.excludeEmailIds;
   const ruleIds = filters?.ruleIds;
   const keyword = filters?.eventKeyword?.trim().toLowerCase();
+  const accountIdSet = accountIds !== undefined && accountIds.length > 0 ? new Set(accountIds) : null;
+  const excludeEmailIdSet = excludeEmailIds !== undefined && excludeEmailIds.length > 0 ? new Set(excludeEmailIds) : null;
+  const ruleIdSet = ruleIds !== undefined && ruleIds.length > 0 ? new Set(ruleIds) : null;
 
   const baseOk = (email: StoredEmail): boolean => {
     if (excludeIgnored && email.isIgnored) return false;
-    if (accountIds !== undefined && accountIds.length > 0 && !accountIds.includes(email.accountId)) return false;
+    if (accountIdSet !== null && !accountIdSet.has(email.accountId)) return false;
     if (senderQueries !== undefined && senderQueries.length > 0) {
       const sender = email.sender.toLowerCase();
       if (!senderQueries.some((query) => sender.includes(query.toLowerCase()))) return false;
     }
-    if (excludeEmailIds !== undefined && excludeEmailIds.length > 0 && excludeEmailIds.includes(email.id)) return false;
+    if (excludeEmailIdSet !== null && excludeEmailIdSet.has(email.id)) return false;
     return true;
   };
 
@@ -86,25 +89,35 @@ export async function selectScopedData(
     if (parent === undefined) continue;
     if (!inScope(parent.receivedAt, parent.syncBatchId, scope, prevTo) || !baseOk(parent)) continue;
     if (excludeIgnored && item.isIgnored) continue;
-    if (ruleIds !== undefined && ruleIds.length > 0 && (item.ruleId === null || !ruleIds.includes(item.ruleId))) continue;
+    if (ruleIdSet !== null && (item.ruleId === null || !ruleIdSet.has(item.ruleId))) continue;
     if (keyword !== undefined && keyword.length > 0 && !matchesKeyword(item, keyword)) continue;
     items.push(item);
   }
 
-  const hasItemFilters = (ruleIds !== undefined && ruleIds.length > 0) || (keyword !== undefined && keyword.length > 0);
+  const hasItemFilters = ruleIdSet !== null || (keyword !== undefined && keyword.length > 0);
   const matchingEmailIds = new Set(items.map((item) => item.emailId));
   const emails = allEmails.filter((email) =>
     inScope(email.receivedAt, email.syncBatchId, scope, prevTo) && baseOk(email) && (!hasItemFilters || matchingEmailIds.has(email.id)),
   );
 
-  const times: number[] = [];
-  for (const email of emails) times.push(email.receivedAt);
-  for (const item of items) times.push(item.receivedAt);
   const now = Date.now();
+  let minTs = Number.POSITIVE_INFINITY;
+  let maxTs = Number.NEGATIVE_INFINITY;
+  let hasTime = false;
+  for (const email of emails) {
+    hasTime = true;
+    if (email.receivedAt < minTs) minTs = email.receivedAt;
+    if (email.receivedAt > maxTs) maxTs = email.receivedAt;
+  }
+  for (const item of items) {
+    hasTime = true;
+    if (item.receivedAt < minTs) minTs = item.receivedAt;
+    if (item.receivedAt > maxTs) maxTs = item.receivedAt;
+  }
   return {
     emails, items, emailMap,
-    coveredFromTs: times.length > 0 ? Math.min(...times) : now,
-    coveredToTs: times.length > 0 ? Math.max(...times) : now,
+    coveredFromTs: hasTime ? minTs : now,
+    coveredToTs: hasTime ? maxTs : now,
     latestPreviousReport,
   };
 }

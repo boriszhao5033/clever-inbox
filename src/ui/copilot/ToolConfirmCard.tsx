@@ -130,6 +130,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         ) : null}
         {emailCount === 0 ? <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.cleanupZeroMatches")}</span> : null}
         <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.cleanupSafety")}</span>
+        <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.purgePermanentNote")}</span>
       </div>
     );
   }

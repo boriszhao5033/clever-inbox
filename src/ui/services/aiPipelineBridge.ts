@@ -2,7 +2,7 @@ import type { CleverInboxStore, ExtractedItem, GenerateReportParams, LocaleCode,
 import { getAccountAiMinTimestamps } from "./runtimeSupport";
 import { distillCompactHtml, shouldTriggerCompactHtml } from "./compactHtmlDistiller";
 import { getCachedStructured } from "./bodyBackfillService";
-import { getEmailBodyExt, type StoredEmailBodyExt } from "./emailBodyStore";
+import { getEmailBodyExtMap, type StoredEmailBodyExt } from "./emailBodyStore";
 import { invalidateEmailIndex } from "./emailLookupIndex";
 import { evaluateIgnoreGate, filterBriefingCandidates, type IgnoreGateContext } from "./ignoreGate";
 import { createMicroSummaryItem, type MicroSummaryTier1Event } from "./microSummaryService";
@@ -180,8 +180,18 @@ export async function finalizePipelineBatch(
     : (await Promise.all(targetIds.map((id) => store.emails.get(id))))
       .filter((email): email is StoredEmail => email !== undefined);
   const config = await store.getConfig(locale);
+  const extMap = await getEmailBodyExtMap(emails.map((email) => email.id));
+  const itemsByEmail = new Map<string, ExtractedItem[]>();
+  if (emails.length > 0) {
+    const rows = await store.items.where("emailId").anyOf(emails.map((email) => email.id)).toArray();
+    for (const row of rows) {
+      const bucket = itemsByEmail.get(row.emailId);
+      if (bucket === undefined) itemsByEmail.set(row.emailId, [row]);
+      else bucket.push(row);
+    }
+  }
   for (const email of emails) {
-    const ext = await getEmailBodyExt(email.id);
+    const ext = extMap.get(email.id);
     let current = email;
     if (ext !== undefined) {
       const structured = getCachedStructured(email.id);
@@ -206,7 +216,7 @@ export async function finalizePipelineBatch(
       }
     }
     if (current.isIgnored || current.status !== "tier2_done") continue;
-    const existingItems = await store.items.where("emailId").equals(email.id).toArray();
+    const existingItems = itemsByEmail.get(email.id) ?? [];
     const usableItems = existingItems.filter((item) => item.ext["tier1Pending"] !== true && item.summary.trim().length > 0);
     if (usableItems.length > 0) continue;
     const microItem = createMicroSummaryItem(current, current.syncBatchId, {

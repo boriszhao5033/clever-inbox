@@ -1,8 +1,7 @@
-import { useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useState } from "react";
 import { uiT, type LocaleCode, type StoredEmail } from "../../index";
 import { countLegacyBackfillCandidates } from "../services/emailBodyStore";
-import { runBackfillJob, useJobState } from "../services/runtime";
+import { runBackfillJob, useCleanupRunning, useJobState } from "../services/runtime";
 
 export interface DataCenterBackfillSectionProps {
   locale: LocaleCode;
@@ -36,10 +35,18 @@ export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfill
   const [result, setResult] = useState<{ scanned: number; updated: number } | null>(null);
   const [running, setRunning] = useState(false);
   const jobState = useJobState();
+  const cleanupRunning = useCleanupRunning();
+  const [candidateCount, setCandidateCount] = useState(0);
   const minReceivedAt = Date.now() - windowDays * DAY_MS;
-  const windowedEmails = emails.filter((email) => email.receivedAt >= minReceivedAt);
-  const windowKey = windowedEmails.map((email) => email.id).join("|");
-  const candidateCount = useLiveQuery(() => countLegacyBackfillCandidates(windowedEmails), [windowKey]) ?? 0;
+  useEffect(() => {
+    let cancelled = false;
+    const cutoff = Date.now() - windowDays * DAY_MS;
+    const windowedEmails = emails.filter((email) => email.receivedAt >= cutoff);
+    void countLegacyBackfillCandidates(windowedEmails)
+      .then((count) => { if (!cancelled) setCandidateCount(count); })
+      .catch(() => { if (!cancelled) setCandidateCount(0); });
+    return () => { cancelled = true; };
+  }, [windowDays, emails.length]);
   const pendingCount = Math.min(candidateCount, cap);
 
   async function run(): Promise<void> {
@@ -88,7 +95,7 @@ export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfill
         <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
           {uiT(locale, "data.backfillCandidates", { count: candidateCount })}
         </span>
-        <button type="button" disabled={running || jobState.running || pendingCount === 0} onClick={() => void run()} className={BUTTON_CLASS}>
+        <button type="button" disabled={running || jobState.running || cleanupRunning || pendingCount === 0} onClick={() => void run()} className={BUTTON_CLASS}>
           {uiT(locale, "data.backfillBtn")}
         </button>
       </div>

@@ -17,7 +17,7 @@ import { createPipelineEngine } from "./pipelineEngine";
 import {
   backfillLegacyBodies as runBackfillLegacy,
   backfillSingleEmailBody as runBackfillSingle,
-  persistDualFormatFromRaw,
+  persistDualFormatFromRaw, awaitAllRawPersistence,
   type BackfillProgressOptions,
 } from "./bodyBackfillService";
 import { forceReprocessEmails } from "./reprocessService";
@@ -91,6 +91,24 @@ function subscribeJob(listener: () => void): () => void {
   jobListeners.add(listener);
   return () => { jobListeners.delete(listener); };
 }
+const cleanupListeners = new Set<() => void>();
+let cleanupRunning = false;
+let activeJobPromise: Promise<unknown> | null = null;
+function cleanupSnapshot(): boolean { return cleanupRunning; }
+function subscribeCleanup(listener: () => void): () => void {
+  cleanupListeners.add(listener);
+  return () => { cleanupListeners.delete(listener); };
+}
+export function isCleanupRunning(): boolean { return cleanupRunning; }
+export function setCleanupRunning(active: boolean): void {
+  if (cleanupRunning === active) return;
+  cleanupRunning = active;
+  for (const listener of cleanupListeners) listener();
+  for (const listener of jobListeners) listener();
+}
+export function useCleanupRunning(): boolean {
+  return useSyncExternalStore(subscribeCleanup, cleanupSnapshot, cleanupSnapshot);
+}
 export function getJobState(): JobState { return jobState; }
 export function setJobState(patch: Partial<JobState>): void {
   jobState = { ...jobState, ...patch };
@@ -131,29 +149,42 @@ export function releaseJobController(controller: AbortController): boolean {
 }
 async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise<boolean> {
   const controller = beginJob(kind);
-  try {
-    await operation();
-    if (controller.signal.aborted) await cleanupAbortedEmails(store);
-    if (activeController !== controller) return false;
-    setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null });
-    return true;
-  } catch (error) {
-    if (controller.signal.aborted) await cleanupAbortedEmails(store);
-    if (activeController !== controller) return false;
-    if (controller.signal.aborted) {
-      setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+  const task = (async (): Promise<boolean> => {
+    try {
+      await operation();
+      if (controller.signal.aborted) {
+        await cleanupAbortedEmails(store);
+        if (activeController !== controller) return false;
+        setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+        return false;
+      }
+      if (activeController !== controller) return false;
+      setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null });
+      return true;
+    } catch (error) {
+      if (controller.signal.aborted) await cleanupAbortedEmails(store);
+      if (activeController !== controller) return false;
+      if (controller.signal.aborted) {
+        setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+        return false;
+      }
+      console.error("[CleverInbox]", error);
+      setJobState({ running: false, jobKind: null, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE) });
       return false;
+    } finally {
+      if (activeController === controller) { activeController = null; clearJobTimeout(); }
     }
-    console.error("[CleverInbox]", error);
-    setJobState({ running: false, jobKind: null, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE) });
-    return false;
+  })();
+  activeJobPromise = task;
+  try {
+    return await task;
   } finally {
-    if (activeController === controller) { activeController = null; clearJobTimeout(); }
+    if (activeJobPromise === task) activeJobPromise = null;
   }
 }
 export async function runSyncJob(opts: { manualOverride?: boolean; minTimestampFloor?: number; accountIds?: readonly string[] | null } = {}): Promise<boolean> {
   if (getTokenSnapshot().isSoftCapReached && opts.manualOverride !== true) return false;
-  if (jobState.running) return false;
+  if (jobState.running || isCleanupRunning()) return false;
   if (opts.manualOverride === true) tokenActions.overrideTodayCap();
   windowedAdapter.setMinTimestampFloor(opts.minTimestampFloor ?? 0);
   windowedAdapter.setIncludedAccountIds(opts.accountIds ?? null);
@@ -169,10 +200,18 @@ export async function runRerunJob(emailIds: string[]): Promise<boolean> {
   return (await forceReprocessEmails(emailIds)).ok;
 }
 export function stopActiveJob(): void {
+  const hadActive = activeController !== null || jobState.running;
   activeController?.abort();
   clearJobTimeout();
-  setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+  if (hadActive) setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
   void cleanupAbortedEmails(store);
+}
+export async function stopAndDrainActiveJob(): Promise<void> {
+  stopActiveJob();
+  const pending = activeJobPromise;
+  if (pending !== null) await pending.catch(() => undefined);
+  await cleanupAbortedEmails(store);
+  await awaitAllRawPersistence(adapter);
 }
 export async function testModelConnection(slotConfig: ModelSlotConfig, signal: AbortSignal): Promise<void> {
   await callTextLLM(slotConfig, [{ role: "user", content: "Reply with OK." }], {
@@ -199,7 +238,7 @@ export function useJobState(): JobState {
   return useSyncExternalStore(subscribeJob, jobSnapshot, jobSnapshot);
 }
 export async function runReportJob(params: GenerateReportParams): Promise<StoredReport | null> {
-  if (jobState.running) return null;
+  if (jobState.running || isCleanupRunning()) return null;
   const controller = beginJob("report");
   try {
     const effective = await resolveReportScope(params, {
@@ -245,11 +284,16 @@ export function backfillLegacyBodies(opts?: BackfillProgressOptions): Promise<{ 
   });
 }
 export async function runBackfillJob(opts?: BackfillProgressOptions): Promise<boolean> {
-  if (jobState.running) return false;
+  if (jobState.running || isCleanupRunning()) return false;
   return runJob("backfill", async () => {
+    const userOnProgress = opts?.onProgress;
     await runBackfillLegacy({ store, adapter: windowedAdapter }, {
       ...opts,
       signal: opts?.signal ?? activeController?.signal,
+      onProgress: (done, total) => {
+        handleProgress({ batchId: "backfill", phase: "fetching", completed: done, total });
+        userOnProgress?.(done, total);
+      },
     });
   });
 }

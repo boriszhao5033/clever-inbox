@@ -7,6 +7,7 @@ import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import { memoryActions, type MemoryNote, type MemoryScope } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type ProjectColumn, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
+import { deleteProposalSnapshot, getProposalSnapshot } from "./copilotToolRunner";
 
 const inFlightProposalIds = new Set<string>();
 
@@ -130,11 +131,26 @@ function applyMemory(proposal: ToolProposal): Partial<ToolProposal> {
   };
 }
 async function applyCleanup(proposal: ToolProposal, locale: LocaleCode): Promise<Partial<ToolProposal>> {
-  const filter = asCleanupFilter(proposal.payload["filter"]);
+  let filter = asCleanupFilter(proposal.payload["filter"]);
   const mode: CleanupMode = proposal.payload["mode"] === "tombstone_clear" ? "tombstone_clear" : "hard_clear";
-  const snapshotEmailIds = cleanupSnapshot(proposal.payload["snapshotEmailIds"]);
+  const memorySnapshot = getProposalSnapshot(proposal.id);
+  let explicitEmailIds: string[] | undefined;
+  if (memorySnapshot !== undefined) {
+    explicitEmailIds = [...memorySnapshot];
+  } else if (proposal.payload["snapshotComplete"] !== false) {
+    explicitEmailIds = cleanupSnapshot(proposal.payload["snapshotEmailIds"]);
+  } else {
+    const snapshotMaxReceivedAt = asNumber(proposal.payload["snapshotMaxReceivedAt"]);
+    if (snapshotMaxReceivedAt !== null) {
+      filter = {
+        ...filter,
+        beforeTs: filter.beforeTs === undefined ? snapshotMaxReceivedAt : Math.min(filter.beforeTs, snapshotMaxReceivedAt),
+      };
+    }
+  }
   const { executeLocalCleanup } = await import("../services/localCleanupEngine");
-  const result = await executeLocalCleanup({ filter, explicitEmailIds: snapshotEmailIds, mode, source: "ai" });
+  const result = await executeLocalCleanup({ filter, explicitEmailIds, mode, source: "ai" });
+  deleteProposalSnapshot(proposal.id);
   const resultNote = result.deletedEmails === 0
     ? uiT(locale, "tool.cleanupAppliedZero")
     : mode === "tombstone_clear" && result.tombstonesWritten > 0
@@ -178,8 +194,8 @@ export async function applyToolProposal(
     else if (proposal.tool === "write_memory") patchProposal(sessionId, turnId, proposalId, applyMemory(proposal));
     else if (proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge") patchProposal(sessionId, turnId, proposalId, await applyCleanup(proposal, locale));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "The action could not be applied.";
-    patchProposal(sessionId, turnId, proposalId, { resultNote: message });
+    const { formatCoreError } = await import("../services/runtime");
+    patchProposal(sessionId, turnId, proposalId, { resultNote: formatCoreError(error, locale) });
   } finally {
     inFlightProposalIds.delete(proposalId);
   }

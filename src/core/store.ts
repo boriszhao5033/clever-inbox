@@ -37,6 +37,11 @@ export interface PurgeResult {
   deletedEmails: number;
   deletedItems: number;
 }
+export interface SyncRewindRecord {
+  accountId: string;
+  rewindToTs: number;
+  updatedAt: number;
+}
 export type CleanupTombstoneSource = "manual" | "ai";
 export interface CleanupTombstoneRecord {
   emailId: string;
@@ -59,6 +64,7 @@ export class CleverInboxStore extends Dexie {
   named_secrets!: Table<NamedKeySecretRow, string>;
   slot_bindings!: Table<SlotBinding, SlotName>;
   tombstones!: Table<CleanupTombstoneRecord, string>;
+  sync_rewinds!: Table<SyncRewindRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -91,6 +97,20 @@ export class CleverInboxStore extends Dexie {
       named_secrets: "&id",
       slot_bindings: "&slot, keyId",
       tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+    });
+    this.version(4).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
     });
   }
   async saveSecret(slotConfig: ModelSlotConfig): Promise<void> {
@@ -218,12 +238,59 @@ export class CleverInboxStore extends Dexie {
   async deleteTombstones(emailIds: readonly string[]): Promise<number> {
     if (emailIds.length === 0) return 0;
     const rows = await this.tombstones.bulkGet([...emailIds]);
-    const existingCount = rows.filter((row) => row !== undefined).length;
+    const existing = rows.filter((row): row is CleanupTombstoneRecord => row !== undefined);
     await this.tombstones.bulkDelete([...emailIds]);
-    return existingCount;
+    await this.recordRewindsForRemoved(existing);
+    return existing.length;
   }
   async clearAllTombstones(): Promise<void> {
+    const existing = await this.tombstones.toArray();
     await this.tombstones.clear();
+    await this.recordRewindsForRemoved(existing);
+  }
+  async recordSyncRewind(accountId: string, rewindToTs: number): Promise<void> {
+    const id = typeof accountId === "string" ? accountId.trim() : "";
+    if (id.length === 0) return;
+    const safeTs = typeof rewindToTs === "number" && Number.isFinite(rewindToTs)
+      ? Math.max(0, Math.floor(rewindToTs))
+      : 0;
+    const existing = await this.sync_rewinds.get(id);
+    const nextTs = existing === undefined ? safeTs : Math.min(existing.rewindToTs, safeTs);
+    await this.sync_rewinds.put({ accountId: id, rewindToTs: nextTs, updatedAt: Date.now() });
+  }
+  async getEffectiveSyncCursors(): Promise<{ cursors: EmailCursor[]; rewoundAccounts: string[] }> {
+    const cursors = await this.listAccountCursors();
+    const rewinds = await this.sync_rewinds.toArray();
+    if (rewinds.length === 0) return { cursors, rewoundAccounts: [] };
+    const rewindMap = new Map<string, number>();
+    for (const rewind of rewinds) rewindMap.set(rewind.accountId, rewind.rewindToTs);
+    const rewoundAccounts: string[] = [];
+    const adjusted = cursors.map((cursor) => {
+      const rewindToTs = rewindMap.get(cursor.accountId);
+      if (rewindToTs === undefined || rewindToTs >= cursor.lastTimestamp) return cursor;
+      if (!rewoundAccounts.includes(cursor.accountId)) rewoundAccounts.push(cursor.accountId);
+      return { ...cursor, lastTimestamp: rewindToTs };
+    });
+    return { cursors: adjusted, rewoundAccounts };
+  }
+  async clearSyncRewinds(accountIds?: readonly string[]): Promise<void> {
+    if (accountIds === undefined) {
+      await this.sync_rewinds.clear();
+      return;
+    }
+    const ids = [...new Set(accountIds.filter((id) => typeof id === "string" && id.trim().length > 0))];
+    if (ids.length === 0) return;
+    await this.sync_rewinds.bulkDelete(ids);
+  }
+  private async recordRewindsForRemoved(records: readonly CleanupTombstoneRecord[]): Promise<void> {
+    const minByAccount = new Map<string, number>();
+    for (const record of records) {
+      const previous = minByAccount.get(record.accountId);
+      if (previous === undefined || record.receivedAt < previous) minByAccount.set(record.accountId, record.receivedAt);
+    }
+    for (const [accountId, minReceivedAt] of minByAccount) {
+      await this.recordSyncRewind(accountId, Math.max(0, minReceivedAt - 1));
+    }
   }
   async purgeByFilter(filter: PurgeFilter): Promise<PurgeResult> {
     const beforeTs = filter.beforeTs;

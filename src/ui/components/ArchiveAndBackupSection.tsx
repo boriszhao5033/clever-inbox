@@ -3,12 +3,11 @@ import {
   uiT,
   type ExtractedItem,
   type LocaleCode,
-  type ReportFilters,
   type Rule,
   type RulePriority,
   type StoredEmail,
 } from "../../index";
-import { engine, formatCoreError } from "../services/runtime";
+import { formatCoreError } from "../services/runtime";
 import {
   downloadTextFile,
   exportWorkspaceProfileJson,
@@ -23,7 +22,7 @@ import {
   type CleanupStage,
   type LocalCleanupFilter,
 } from "../services/localCleanupEngine";
-import { getOverridesSnapshot } from "../state/manualOverrideStore";
+import { useManualOverrides } from "../state/manualOverrideStore";
 import { LocalCleanupTombstoneDrawer } from "./LocalCleanupTombstoneDrawer";
 
 export interface ArchiveAndBackupSectionProps {
@@ -78,6 +77,8 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
   const [mode, setMode] = useState<CleanupMode>("hard_clear");
   const [backupBefore, setBackupBefore] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmedEmailIds, setConfirmedEmailIds] = useState<string[]>([]);
+  const [confirmedItemCount, setConfirmedItemCount] = useState(0);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +120,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     return options;
   }, [rules, items]);
   const libraryCounts = useMemo(() => countEmailsByStage(emails), [emails]);
+  const overrides = useManualOverrides();
   const filter = useMemo<LocalCleanupFilter>(() => {
     let fromTs: number | undefined;
     let beforeTs: number | undefined;
@@ -143,10 +145,11 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     };
   }, [stages, selectedTags, priorities, accountId, timeMode, fromDate, toDate, keyword, onlyIgnored]);
   const plan = useMemo(
-    () => planLocalCleanup({ emails, items, config: { rules }, overrides: getOverridesSnapshot(), filter }),
-    [emails, items, rules, filter],
+    () => planLocalCleanup({ emails, items, config: { rules }, overrides, filter }),
+    [emails, items, rules, overrides, filter],
   );
   const matchedCount = plan.matchedEmails.length;
+  const invalidDateRange = filter.fromTs !== undefined && filter.beforeTs !== undefined && filter.fromTs > filter.beforeTs;
 
   function toggleStage(stage: CleanupStage, checked: boolean): void {
     setStages((current) => checked ? [...current, stage] : current.filter((entry) => entry !== stage));
@@ -158,28 +161,54 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     setSelectedTags((current) => checked ? [...current, value] : current.filter((entry) => entry !== value));
   }
 
-  function buildBackupScope(): { filters: ReportFilters; timeScope?: { mode: "date_range"; fromTs: number; toTs: number } } {
-    const filters: ReportFilters = {};
-    if (accountId.length > 0) filters.accountIds = [accountId];
-    const ruleIds = rules.filter((rule) => selectedTags.includes(rule.id)).map((rule) => rule.id);
-    if (ruleIds.length > 0) filters.ruleIds = ruleIds;
-    const timeScope = filter.fromTs !== undefined || filter.beforeTs !== undefined
-      ? { mode: "date_range" as const, fromTs: filter.fromTs ?? 0, toTs: filter.beforeTs ?? Date.now() }
-      : undefined;
-    return { filters, timeScope };
-  }
-
   async function downloadFilteredBackup(): Promise<boolean> {
-    const scope = buildBackupScope();
-    let result = await engine.exportData({ kind: "llm_knowledge_bundle", filters: scope.filters, timeScope: scope.timeScope });
-    if (result.recordCount === 0) {
-      result = await engine.exportData({ kind: "cleaned_md", filters: scope.filters, timeScope: scope.timeScope });
-    }
-    if (result.recordCount === 0) {
+    const targetEmails = plan.matchedEmails;
+    if (targetEmails.length === 0) {
       setError(uiT(locale, "inbox.emptyFiltered"));
       return false;
     }
-    downloadTextFile(result.filename, result.content, result.mimeType);
+    const targetIds = new Set(targetEmails.map((email) => email.id));
+    const itemsByEmail = new Map<string, ExtractedItem[]>();
+    for (const item of items) {
+      if (!targetIds.has(item.emailId)) continue;
+      const bucket = itemsByEmail.get(item.emailId);
+      if (bucket === undefined) itemsByEmail.set(item.emailId, [item]);
+      else bucket.push(item);
+    }
+    const payload = {
+      format: "clever-inbox-local-backup",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      emailCount: targetEmails.length,
+      itemCount: [...itemsByEmail.values()].reduce((sum, bucket) => sum + bucket.length, 0),
+      emails: targetEmails.map((email) => ({
+        id: email.id,
+        accountId: email.accountId,
+        accountName: email.accountName,
+        folderName: email.folderName,
+        subject: email.subject,
+        sender: email.sender,
+        receivedAt: email.receivedAt,
+        status: email.status,
+        isIgnored: email.isIgnored,
+        cleanMarkdown: email.cleanMarkdown,
+        rawPlainText: email.rawPlainText,
+        items: (itemsByEmail.get(email.id) ?? []).map((item) => ({
+          id: item.id,
+          ruleId: item.ruleId,
+          title: item.title,
+          summary: item.summary,
+          reason: item.reason,
+          importanceScore: item.importanceScore,
+          deadline: item.deadline ?? null,
+          actionUrl: item.actionUrl ?? null,
+          fields: item.fields,
+          isIgnored: item.isIgnored,
+        })),
+      })),
+    };
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`clever-inbox-backup-${stamp}.json`, JSON.stringify(payload, null, 2), "application/json");
     return true;
   }
 
@@ -197,6 +226,8 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     if (matchedCount === 0 || running) return;
     setError(null);
     setMessage(null);
+    setConfirmedEmailIds(plan.matchedEmailIds);
+    setConfirmedItemCount(plan.matchedItemCount);
     setConfirmOpen(true);
   }
 
@@ -207,9 +238,9 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     setMessage(null);
     try {
       if (backupBefore && !(await downloadFilteredBackup())) return;
-      const result = await executeLocalCleanup({ filter, mode, source: "manual" });
+      const result = await executeLocalCleanup({ filter, mode, source: "manual", explicitEmailIds: confirmedEmailIds });
       setMessage(mode === "tombstone_clear"
-        ? uiT(locale, "data.cleanupDoneBlock", { emails: result.deletedEmails, items: result.deletedItems, tombstones: result.tombstonesWritten })
+        ? uiT(locale, "data.cleanupDoneBlock", { emails: result.deletedEmails, items: result.deletedItems, blocked: result.tombstonesWritten })
         : uiT(locale, "data.cleanupDone", { emails: result.deletedEmails, items: result.deletedItems }));
       setConfirmOpen(false);
     } catch (err) {
@@ -349,6 +380,9 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
             {uiT(locale, "data.cleanupOnlyIgnored")}
           </label>
         </div>
+        {invalidDateRange ? (
+          <p className="px-3 pb-2 text-[11px] text-red-600 dark:text-red-400">{uiT(locale, "data.cleanupDateRangeInvalid")}</p>
+        ) : null}
 
         <div className="border-b border-neutral-200 p-3 dark:border-neutral-800">
           <span className="text-xs font-semibold">{uiT(locale, "data.cleanupModeTitle")}</span>
@@ -411,7 +445,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="cleanup-confirm-title">
           <div className="w-full max-w-lg rounded-sm border border-neutral-300 bg-white p-4 text-neutral-900 shadow-lg dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100">
             <h3 id="cleanup-confirm-title" className="text-sm font-semibold">{uiT(locale, "data.cleanupConfirmTitle")}</h3>
-            <p className="mt-2 text-xs font-medium">{uiT(locale, "data.cleanupConfirmCounts", { emails: matchedCount, items: plan.matchedItemCount })}</p>
+            <p className="mt-2 text-xs font-medium">{uiT(locale, "data.cleanupConfirmCounts", { emails: confirmedEmailIds.length, items: confirmedItemCount })}</p>
             <div className="mt-2 text-[11px]">
               <span className="font-medium">{uiT(locale, "data.cleanupConfirmStages")}</span>
               <ul className="mt-1 grid grid-cols-1 gap-1 sm:grid-cols-2">
@@ -432,7 +466,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
               <button type="button" onClick={() => setConfirmOpen(false)} disabled={running} className={BUTTON_CLASS}>{uiT(locale, "data.cleanupCancel")}</button>
-              <button type="button" onClick={() => void confirmCleanup()} disabled={running} className={DANGER_PRIMARY}>{uiT(locale, "data.cleanupConfirmExecute")}</button>
+              <button type="button" onClick={() => void confirmCleanup()} disabled={running || confirmedEmailIds.length === 0} className={DANGER_PRIMARY}>{uiT(locale, "data.cleanupConfirmExecute")}</button>
             </div>
           </div>
         </div>

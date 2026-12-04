@@ -33,7 +33,7 @@ async function preingestNewEmails(deps: PipelineEngineDeps, opts?: SyncOptions):
   const config = await deps.store.getConfig(deps.locale);
   const blockedIds = await deps.store.getTombstoneIdSet();
   const ctx = await buildIgnoreContext(deps.store);
-  const cursors = await deps.store.listAccountCursors();
+  const { cursors } = await deps.store.getEffectiveSyncCursors();
   const metas = await deps.adapter.listNew(cursors, opts?.limitPerAccount);
   const processedIds: string[] = [];
   let done = 0;
