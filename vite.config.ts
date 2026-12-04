@@ -19,6 +19,7 @@ function dashboardRootPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: "./",
   plugins: [react(), tailwindcss(), dashboardRootPlugin()],
   build: {
     outDir: "dist",

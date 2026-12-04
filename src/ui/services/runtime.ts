@@ -1,4 +1,4 @@
-﻿import { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, CoreEngineError, MockAdapter, PatchValidationError, ThunderbirdAdapter,
   callTextLLM, createCoreEngine, createCoreQueries, resolveLocale, t, uiT,
@@ -15,9 +15,13 @@ export const DETECTED_BROWSER_LOCALE = resolveLocale(
   typeof navigator !== "undefined" && navigator.language ? navigator.language : "en-US",
 );
 
-interface MessengerProbe { readonly messenger?: { readonly accounts?: unknown } }
-function detectMailClient(): boolean {
-  const accounts = (globalThis as unknown as MessengerProbe).messenger?.accounts;
+interface MessengerProbe {
+  readonly messenger?: { readonly accounts?: unknown };
+  readonly browser?: { readonly accounts?: unknown };
+}
+export function detectMailClient(host: unknown = globalThis): boolean {
+  const scope = host as MessengerProbe;
+  const accounts = scope.messenger?.accounts ?? scope.browser?.accounts;
   return typeof accounts === "object" && accounts !== null;
 }
 export const isMailClientEnv = detectMailClient();
@@ -219,5 +223,6 @@ export async function openEmailInClient(platformMessageId: string | undefined): 
 }
 
 export { loadOfflineDemoWorkspace } from "./demoWorkspace";
+
 
 

@@ -1,12 +1,45 @@
-﻿# Clever Inbox (智件箱)
+# Clever Inbox (智件箱)
 
 [简体中文](./README.zh-CN.md) | [UI Contract](./UI_CONTRACT.md)
 
 ## Overview
 
-**Clever Inbox (智件箱)** is a local-first, zero-server, BYOK (Bring Your Own Key), schema-driven AI email intelligence core. It targets **Thunderbird 128+** and ships as a **Manifest V3** extension. This milestone contains only the frozen TypeScript core: there is no frontend UI framework and no `src/ui/` implementation. The final artifact is a local Thunderbird `.xpi` package built from `dist/`.
+**Clever Inbox (智件箱)** is a local-first, zero-server, BYOK (Bring Your Own Key), schema-driven AI email intelligence engine. It ships the complete **Sharp Minimal** React + Tailwind workspace UI, the global Copilot, and a **Thunderbird 128+ Manifest V3** extension packaged as a local `.xpi`. The UI runs against a built-in `MockAdapter` for an offline browser demo and switches to the real Thunderbird adapter automatically inside the extension.
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
+
+## Workspace & Copilot Capabilities
+
+- **Home** — Radar, Briefing, Split-View, and Manual Lock keep the highest-signal items in view while you triage.
+- **Projects** — a chronological Timeline plus an AI Comparison Table for side-by-side decision support.
+- **Rules** — form-based rule editing with a 10-snapshot rollback ring buffer, so every change is reversible.
+- **Data Center** — five secret-free exports and a complete workspace `.json` backup.
+- **Key Management** — write-only 8-slot BYOK storage; saved keys are never displayed back to the UI.
+- **Global Copilot Sidebar** — scoped memory notepad, Undo toast, `ToolConfirmCard` for risky actions, and a 5-call circuit breaker.
+
+## Quickstart: Browser Offline Demo Mode
+
+```bash
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offline Demo Responder work immediately: no API keys, no network calls, and no Thunderbird required. To try live models, open **Settings** and add your own keys through the write-only BYOK slot manager.
+
+## Thunderbird 128+ `.xpi` Packaging & Installation
+
+```bash
+npm run package:xpi
+```
+
+This builds `dist/` and writes `clever-inbox-v0.1.0.xpi` to the project root. Install it in Thunderbird:
+
+1. Open **Add-ons and Themes**.
+2. Open the gear menu and choose **Install Add-on From File...**.
+3. Select `clever-inbox-v0.1.0.xpi`.
+4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
+
+Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
 
 ## Non-Negotiable Architectural Guarantees
 
@@ -79,15 +112,17 @@ Install dependencies once, then run the gates:
 
 ```bash
 npm install
+npm run typecheck
 npm test
-npx tsc --noEmit
 npm run build
+npm run package:xpi
 npm run smoke
 ```
 
-- `npm test` runs the full Vitest suite, including mocked end-to-end runner coverage.
-- `npx tsc --noEmit` enforces strict TypeScript with zero errors.
-- `npm run build` emits a clean MV3 `dist/` directory that can be zipped directly as a local Thunderbird `.xpi` extension.
+- `npm run typecheck` enforces strict TypeScript with zero errors.
+- `npm test` runs the full Vitest suite, including the Phase 5 `.xpi` packaging checks and mocked end-to-end runner coverage.
+- `npm run build` emits a clean MV3 `dist/` directory.
+- `npm run package:xpi` builds and writes the installable `clever-inbox-v0.1.0.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock LLM responder by default. No network access and no API key are required.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint, pass credentials through environment variables:

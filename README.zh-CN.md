@@ -1,12 +1,45 @@
-﻿# Clever Inbox（智件箱）
+# Clever Inbox（智件箱）
 
 [English](./README.md) | [UI 接口契约](./UI_CONTRACT.md)
 
 ## 项目概览
 
-**Clever Inbox（智件箱）** 是一个本地优先、零云端、BYOK（Bring Your Own Key，自带 API Key）、Schema 驱动的 AI 邮件智能核心。目标运行载体为 **Thunderbird 128+**，以 **Manifest V3** 扩展形式交付。本阶段只包含已冻结的 TypeScript 核心：不引入任何前端 UI 框架，也不实现 `src/ui/`。最终产物是由 `dist/` 打包而成的本地 Thunderbird `.xpi` 扩展。
+**Clever Inbox（智件箱）** 是一个本地优先、零云端、BYOK（Bring Your Own Key，自带 API Key）、Schema 驱动的 AI 邮件智能引擎。它提供完整的 **Sharp Minimal** React + Tailwind 工作区 UI、全局 Copilot，并以 **Thunderbird 128+ Manifest V3** 扩展形式交付为本地 `.xpi`。UI 在浏览器中默认使用内置 `MockAdapter` 进入离线演示模式，在扩展内则自动切换到真实 Thunderbird 适配器。
 
 所有邮件均在本机完成获取、清洗、分类与抽取，模型请求由本地运行时直接发往用户自行配置的 OpenAI 兼容端点。没有自建后端、没有遥测链路、没有云端数据库。
+
+## 工作区与 Copilot 能力
+
+- **首页** —— Radar、Briefing、分栏视图（Split-View）与手动锁定（Manual Lock），让高价值邮件始终可见。
+- **项目** —— 按时间排列的 Timeline 与用于并排决策的 AI 对比表（AI Comparison Table）。
+- **规则** —— 表单化规则编辑，配合 10 个快照的回滚环形缓冲，每次改动都可撤销。
+- **数据中心** —— 5 种无密钥导出格式，以及完整的工作区 `.json` 备份。
+- **密钥管理** —— 只写不读的 8 槽位 BYOK 存储；已保存的密钥不会回显到界面。
+- **全局 Copilot 侧边栏** —— 带作用域的记忆记事本、Undo 提示、用于高风险操作的 `ToolConfirmCard`，以及 5 次调用熔断器。
+
+## 快速开始：浏览器离线演示模式
+
+```bash
+npm install
+npm run dev
+```
+
+打开 `http://localhost:5173/dashboard.html`。内置 `MockAdapter` 与离线 Demo Responder 开箱即用：无需 API Key、无需联网、也无需 Thunderbird。若要体验真实模型，请在 **设置** 中通过只写不读的 BYOK 槽位管理器添加自己的密钥。
+
+## Thunderbird 128+ `.xpi` 打包与安装
+
+```bash
+npm run package:xpi
+```
+
+该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.0.xpi`。安装步骤：
+
+1. 打开 **附加组件和主题（Add-ons and Themes）**。
+2. 打开齿轮菜单并选择 **从文件安装附加组件（Install Add-on From File...）**。
+3. 选择 `clever-inbox-v0.1.0.xpi`。
+4. 点击工具栏按钮 **Clever Inbox（智件箱）** 打开 `dashboard.html`。
+
+在 Thunderbird 内 UI 使用真实的 `ThunderbirdAdapter`；在普通浏览器中则回退到离线演示适配器。
 
 ## 不可妥协的架构保证
 
@@ -79,15 +112,17 @@ t("fr-FR", "verify.verified"); // 回退到 en-US 文案
 
 ```bash
 npm install
+npm run typecheck
 npm test
-npx tsc --noEmit
 npm run build
+npm run package:xpi
 npm run smoke
 ```
 
-- `npm test` 运行完整的 Vitest 测试套件，包含基于 Mock 的端到端 runner 覆盖。
-- `npx tsc --noEmit` 以严格模式检查 TypeScript，要求零错误。
-- `npm run build` 产出干净的 MV3 `dist/` 目录，可直接压缩为本地 Thunderbird `.xpi` 扩展。
+- `npm run typecheck` 以严格模式检查 TypeScript，要求零错误。
+- `npm test` 运行完整的 Vitest 测试套件，包含 Phase 5 `.xpi` 打包校验与基于 Mock 的端到端 runner 覆盖。
+- `npm run build` 产出干净的 MV3 `dist/` 目录。
+- `npm run package:xpi` 构建并生成可安装的 `clever-inbox-v0.1.0.xpi` 到项目根目录。
 - `npm run smoke` 默认使用 `MockAdapter` 与离线 Mock LLM 响应器运行 CLI 冒烟测试，不需要网络，也不需要 API Key。
 
 如需对 OpenAI 兼容端点进行真实 BYOK 冒烟测试，通过环境变量传入凭证：

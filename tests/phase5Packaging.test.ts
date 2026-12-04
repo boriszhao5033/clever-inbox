@@ -1,0 +1,170 @@
+import { execFileSync, execSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { inflateRawSync } from "node:zlib";
+import { beforeAll, describe, expect, it } from "vitest";
+import { CleverInboxStore, ThunderbirdAdapter } from "../src/index";
+import { bootstrapBackground, type BackgroundMessenger } from "../src/background/index";
+import { detectMailClient } from "../src/ui/services/runtime";
+
+const ROOT = process.cwd();
+const XPI_NAME = "clever-inbox-v0.1.0.xpi";
+const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js"];
+
+interface ZipEntry {
+  name: string;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localOffset: number;
+}
+
+function findEocd(buffer: Buffer): number {
+  for (let offset = buffer.length - 22; offset >= 0; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === 0x06054b50) return offset;
+  }
+  throw new Error("EOCD record not found");
+}
+
+function readCentralDirectory(buffer: Buffer): ZipEntry[] {
+  const eocd = findEocd(buffer);
+  const total = buffer.readUInt16LE(eocd + 10);
+  const directorySize = buffer.readUInt32LE(eocd + 12);
+  const directoryOffset = buffer.readUInt32LE(eocd + 16);
+  expect(directoryOffset + directorySize).toBe(eocd);
+  const entries: ZipEntry[] = [];
+  let cursor = directoryOffset;
+  for (let index = 0; index < total; index += 1) {
+    expect(buffer.readUInt32LE(cursor)).toBe(0x02014b50);
+    const method = buffer.readUInt16LE(cursor + 10);
+    const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const nameLength = buffer.readUInt16LE(cursor + 28);
+    const extraLength = buffer.readUInt16LE(cursor + 30);
+    const commentLength = buffer.readUInt16LE(cursor + 32);
+    const localOffset = buffer.readUInt32LE(cursor + 42);
+    const name = buffer.toString("utf8", cursor + 46, cursor + 46 + nameLength);
+    entries.push({ name, method, compressedSize, uncompressedSize, localOffset });
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  expect(cursor).toBe(directoryOffset + directorySize);
+  return entries;
+}
+
+function extract(buffer: Buffer, entry: ZipEntry): Buffer {
+  const local = entry.localOffset;
+  expect(buffer.readUInt32LE(local)).toBe(0x04034b50);
+  const nameLength = buffer.readUInt16LE(local + 26);
+  const extraLength = buffer.readUInt16LE(local + 28);
+  const start = local + 30 + nameLength + extraLength;
+  const payload = buffer.subarray(start, start + entry.compressedSize);
+  const data = entry.method === 0 ? Buffer.from(payload) : inflateRawSync(payload);
+  expect(data.length).toBe(entry.uncompressedSize);
+  return data;
+}
+
+function ensureArchive(): Buffer {
+  if (!existsSync(join(ROOT, "dist", "manifest.json"))) {
+    execSync("npm run build", { cwd: ROOT, stdio: "ignore" });
+  }
+  execFileSync(process.execPath, [join(ROOT, "scripts", "package-xpi.mjs")], { cwd: ROOT, stdio: "ignore" });
+  return readFileSync(join(ROOT, XPI_NAME));
+}
+
+function createMessenger(): {
+  messenger: BackgroundMessenger;
+  created: Array<{ url: string }>;
+  click: () => void;
+} {
+  const created: Array<{ url: string }> = [];
+  const listeners: Array<() => void> = [];
+  const messenger: BackgroundMessenger = {
+    accounts: { list: async () => [] },
+    messages: {
+      list: async () => ({ messages: [] }),
+      continueList: async () => ({ messages: [] }),
+      get: async (messageId) => ({ id: messageId, author: "", subject: "", date: 0 }),
+      getFull: async () => ({}),
+    },
+    messageDisplay: { open: async () => undefined },
+    action: { onClicked: { addListener: (listener) => { listeners.push(listener); } } },
+    tabs: { create: async (properties) => { created.push(properties); return undefined; } },
+  };
+  return {
+    messenger,
+    created,
+    click: () => {
+      const listener = listeners[0];
+      if (listener === undefined) throw new Error("action.onClicked listener was not registered");
+      listener();
+    },
+  };
+}
+
+describe("Phase 5 xpi packaging", () => {
+  let archive: Buffer = Buffer.alloc(0);
+  let entries: ZipEntry[] = [];
+
+  beforeAll(() => {
+    archive = ensureArchive();
+    entries = readCentralDirectory(archive);
+  });
+
+  it("writes clever-inbox-v0.1.0.xpi to the project root", () => {
+    expect(existsSync(join(ROOT, XPI_NAME))).toBe(true);
+    expect(archive.length).toBeGreaterThan(10_000);
+    expect(archive.readUInt32LE(0)).toBe(0x04034b50);
+  });
+
+  it("stores root-relative entries with valid signatures and assets", () => {
+    expect(entries.length).toBeGreaterThan(4);
+    for (const entry of entries) {
+      expect(entry.name.includes("\\")).toBe(false);
+      expect(entry.name.startsWith("dist/")).toBe(false);
+      expect(entry.name.startsWith("/")).toBe(false);
+    }
+    const names = entries.map((entry) => entry.name);
+    for (const required of REQUIRED) expect(names).toContain(required);
+    expect(names.some((name) => name.endsWith(".css"))).toBe(true);
+    expect(names.filter((name) => name.endsWith(".js")).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("round-trips manifest.json and dashboard.html without dist nesting", () => {
+    const manifestEntry = entries.find((entry) => entry.name === "manifest.json");
+    const dashboardEntry = entries.find((entry) => entry.name === "dashboard.html");
+    expect(manifestEntry).toBeDefined();
+    expect(dashboardEntry).toBeDefined();
+    if (manifestEntry === undefined || dashboardEntry === undefined) return;
+    const manifest = JSON.parse(extract(archive, manifestEntry).toString("utf8")) as {
+      manifest_version: number;
+      browser_specific_settings: { gecko: { id: string; strict_min_version: string } };
+      background: { scripts: string[] };
+    };
+    expect(manifest.manifest_version).toBe(3);
+    expect(manifest.browser_specific_settings.gecko.id).toBe("clever-inbox@local.extension");
+    expect(manifest.browser_specific_settings.gecko.strict_min_version).toBe("128.0");
+    expect(manifest.background.scripts).toEqual(["background.js"]);
+    const dashboard = extract(archive, dashboardEntry).toString("utf8");
+    expect(dashboard).toMatch(/<script[^>]*type="module"[^>]*src="\.\/dashboard\.js"/);
+  });
+});
+
+describe("background bootstrap and mail client detection", () => {
+  it("binds store, adapter, engine and queries and opens the dashboard on click", () => {
+    const fake = createMessenger();
+    const runtime = bootstrapBackground(fake.messenger);
+    expect(runtime.store).toBeInstanceOf(CleverInboxStore);
+    expect(runtime.adapter).toBeInstanceOf(ThunderbirdAdapter);
+    expect(runtime.engine.syncNew).toBeTypeOf("function");
+    expect(runtime.queries.getConfig).toBeTypeOf("function");
+    fake.click();
+    expect(fake.created).toEqual([{ url: "dashboard.html" }]);
+  });
+
+  it("detects messenger.accounts and browser.accounts but not a plain window", () => {
+    expect(detectMailClient({})).toBe(false);
+    expect(detectMailClient({ window: {}, document: {} })).toBe(false);
+    expect(detectMailClient({ messenger: { accounts: {} } })).toBe(true);
+    expect(detectMailClient({ browser: { accounts: [] } })).toBe(true);
+  });
+});

@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "package:xpi": "npm run build && node scripts/package-xpi.mjs"
   },
   "dependencies": {
     "dexie": "^4.0.11",
