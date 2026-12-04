@@ -1,6 +1,7 @@
-import type {
+﻿import type {
   EmailCursor,
   EmailMeta,
+  MailAccountInfo,
   MailAdapter,
   RawEmail,
 } from "../types/adapter";
@@ -39,6 +40,18 @@ export class MockAdapter implements MailAdapter {
 
   constructor(emails: readonly RawEmail[] = DEFAULT_MOCK_EMAILS) {
     this.emails = emails;
+  }
+
+  async listAccounts(): Promise<MailAccountInfo[]> {
+    const accounts: MailAccountInfo[] = [];
+    const seen = new Set<string>();
+    for (const email of this.emails) {
+      const id = email.accountId;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      accounts.push({ id, name: email.accountName || id });
+    }
+    return accounts;
   }
 
   async listNew(

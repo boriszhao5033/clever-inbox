@@ -223,7 +223,7 @@ describe("ThunderbirdAdapter", () => {
         { id: "f-trash", name: "Trash", type: "trash" },
       ] }] },
       messages: {
-        list: async (folderId) => { listCalls.push(folderId); return pages.get(folderId) ?? { messages: [] }; },
+        list: async (folder) => { const id = typeof folder === "string" ? folder : folder.id ?? ""; listCalls.push(id); return pages.get(id) ?? { messages: [] }; },
         continueList: async (pageId) => pages.get(pageId) ?? { messages: [] },
         get: async () => header(101, "m1@test.local"),
         getFull: async () => full,

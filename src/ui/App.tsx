@@ -1,8 +1,7 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   BookOpen,
-  CircleStop,
   Database,
   Funnel,
   House,
@@ -10,7 +9,6 @@ import {
   Moon,
   PanelRight,
   PanelRightOpen,
-  RefreshCw,
   Settings,
   Sun,
   type LucideIcon,
@@ -21,12 +19,14 @@ import { ManualModal } from "./components/ManualModal";
 import { MemoryToast } from "./components/MemoryToast";
 import { ResizablePane } from "./components/ResizablePane";
 import { StatusBar } from "./components/StatusBar";
+import { SyncScopeModal } from "./components/SyncScopeModal";
+import { TopSyncControls } from "./components/TopSyncControls";
 import { DataCenterPage } from "./pages/DataCenterPage";
 import { HomePage } from "./pages/HomePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { RulesPage } from "./pages/RulesPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { DETECTED_BROWSER_LOCALE, isMailClientEnv, queries, runSyncJob, stopActiveJob, useJobState } from "./services/runtime";
+import { DETECTED_BROWSER_LOCALE, isMailClientEnv, queries, useJobState } from "./services/runtime";
 import { tokenActions, useTokenTelemetry } from "./state/tokenStore";
 import { uiActions, useUiState, type ActivePage } from "./state/uiStore";
 
@@ -43,12 +43,8 @@ const NAV_ITEMS: readonly NavItem[] = [
   { page: "data", key: "nav.data", icon: Database },
   { page: "settings", key: "nav.settings", icon: Settings },
 ];
-const toolButtonClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const iconButtonClass =
   "rounded-sm border border-neutral-300 p-1 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const stopButtonClass =
-  "flex items-center gap-1 rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950";
 const COPILOT_PANE_KEY = "ci.pane.copilot";
 
 function readCopilotCollapsed(): boolean {
@@ -70,6 +66,7 @@ export default function App() {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
   const [copilotCollapsed, setCopilotCollapsed] = useState<boolean>(readCopilotCollapsed);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const locale: LocaleCode = config?.global.ui_locale ?? DETECTED_BROWSER_LOCALE;
 
   useEffect(() => {
@@ -84,7 +81,7 @@ export default function App() {
       } else if (modifier && event.key === "Enter") {
         if (!jobState.running) {
           event.preventDefault();
-          void runSyncJob();
+          setSyncModalOpen(true);
         }
       } else if (event.key === "Escape") {
         uiActions.setManualOpen(false);
@@ -139,17 +136,7 @@ export default function App() {
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {jobState.running ? (
-            <button type="button" onClick={stopActiveJob} className={stopButtonClass}>
-              <CircleStop size={12} />
-              {uiT(locale, "top.stop")}
-            </button>
-          ) : (
-            <button type="button" onClick={() => void runSyncJob()} className={toolButtonClass}>
-              <RefreshCw size={12} />
-              {uiT(locale, "top.syncNow")}
-            </button>
-          )}
+          <TopSyncControls locale={locale} onOpenScope={() => setSyncModalOpen(true)} />
           <button type="button" onClick={() => uiActions.setManualOpen(true)} aria-label={uiT(locale, "top.manual")} title={uiT(locale, "top.manual")} className={iconButtonClass}>
             <BookOpen size={14} />
           </button>
@@ -225,6 +212,7 @@ export default function App() {
       <StatusBar locale={locale} />
       <MemoryToast locale={locale} />
       <ManualModal open={uiState.manualOpen} locale={locale} onClose={() => uiActions.setManualOpen(false)} />
+      <SyncScopeModal open={syncModalOpen} locale={locale} onClose={() => setSyncModalOpen(false)} />
     </div>
   );
 }

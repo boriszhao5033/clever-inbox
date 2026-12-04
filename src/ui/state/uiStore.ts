@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 export type ActivePage = "home" | "rules" | "projects" | "data" | "settings";
+export type SettingsTabId = "keys" | "models" | "general" | "usage";
 export type IgnoredDisplayMode = "collapsed" | "hidden";
 export type UiTheme = "light" | "dark";
 export interface ViewportContext {
@@ -12,6 +13,7 @@ export interface ViewportContext {
 export interface UiState {
   theme: UiTheme;
   activePage: ActivePage;
+  settingsTab: SettingsTabId;
   manualOpen: boolean;
   failedDrawerOpen: boolean;
   onboardingCompleted: boolean;
@@ -71,6 +73,7 @@ function applyTheme(theme: UiTheme): void {
 let state: UiState = {
   theme: readTheme(),
   activePage: "home",
+  settingsTab: "keys",
   manualOpen: false,
   failedDrawerOpen: false,
   onboardingCompleted: readOnboardingCompleted(),
@@ -120,6 +123,10 @@ function setActivePage(activePage: ActivePage): void {
     viewportContext: { ...state.viewportContext, current_page: activePage },
   });
 }
+function setSettingsTab(settingsTab: SettingsTabId): void {
+  if (state.settingsTab === settingsTab) return;
+  commit({ ...state, settingsTab });
+}
 function setManualOpen(manualOpen: boolean): void {
   if (state.manualOpen === manualOpen) return;
   commit({ ...state, manualOpen });
@@ -141,6 +148,11 @@ function dismissOnboarding(): void {
   writeStorage(ONBOARDING_KEY, "true");
   if (state.onboardingCompleted && !state.onboardingForceOpen) return;
   commit({ ...state, onboardingCompleted: true, onboardingForceOpen: false });
+}
+function openSettingsTab(settingsTab: SettingsTabId): void {
+  dismissOnboarding();
+  setSettingsTab(settingsTab);
+  setActivePage("settings");
 }
 function setBootstrapPrompt(bootstrapPrompt: string): void {
   writeStorage(BOOTSTRAP_KEY, bootstrapPrompt);
@@ -171,11 +183,13 @@ export const uiActions = Object.freeze({
   setTheme,
   toggleTheme,
   setActivePage,
+  setSettingsTab,
   setManualOpen,
   setFailedDrawerOpen,
   setOnboardingCompleted,
   setOnboardingForceOpen,
   dismissOnboarding,
+  openSettingsTab,
   setBootstrapPrompt,
   setAutoReportOnStartup,
   setIgnoredDisplayMode,
@@ -184,4 +198,3 @@ export const uiActions = Object.freeze({
 export function useUiState(): UiState {
   return useSyncExternalStore(subscribe, getUiSnapshot, getUiSnapshot);
 }
-

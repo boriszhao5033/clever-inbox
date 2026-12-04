@@ -183,6 +183,7 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
                   </button>
                 )}
                 <button type="button" onClick={uiActions.dismissOnboarding} className={secondaryClass}>{uiT(locale, "onboarding.step1.skip")}</button>
+                <button type="button" onClick={() => uiActions.openSettingsTab("models")} className={secondaryClass}>{uiT(locale, "onboarding.step1.detailedModels")}</button>
               </div>
               {testStatus === "success" ? <p className="text-xs text-emerald-700 dark:text-emerald-400">{uiT(locale, "onboarding.step1.testSuccess")}</p> : null}
               {testStatus === "failed" ? <p className="text-xs text-red-600 dark:text-red-400">{uiT(locale, "onboarding.step1.testFailed")}</p> : null}

@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.0.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.1.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---

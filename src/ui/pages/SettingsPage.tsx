@@ -1,18 +1,16 @@
-import { useState } from "react";
 import { uiT, type LocaleCode, type UiKey } from "../../index";
 import { GeneralPrefsSection } from "../components/GeneralPrefsSection";
 import { KeyFileDropzone } from "../components/KeyFileDropzone";
 import { NamedKeysSection } from "../components/NamedKeysSection";
 import { SlotConfigSection } from "../components/SlotConfigSection";
 import { UsageAndRerunSection } from "../components/UsageAndRerunSection";
+import { uiActions, useUiState, type SettingsTabId } from "../state/uiStore";
 
 export interface SettingsPageProps {
   locale: LocaleCode;
 }
 
-type TabId = "keys" | "models" | "general" | "usage";
-
-const TABS: readonly { id: TabId; key: UiKey }[] = [
+const TABS: readonly { id: SettingsTabId; key: UiKey }[] = [
   { id: "keys", key: "settings.tab.keys" },
   { id: "models", key: "settings.tab.models" },
   { id: "general", key: "settings.tab.general" },
@@ -26,7 +24,8 @@ const tabIdle =
   "border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
 
 export function SettingsPage({ locale }: SettingsPageProps) {
-  const [tab, setTab] = useState<TabId>("keys");
+  const uiState = useUiState();
+  const tab = uiState.settingsTab;
 
   return (
     <main className="h-full overflow-y-auto bg-white px-4 py-4 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 sm:px-6">
@@ -41,7 +40,7 @@ export function SettingsPage({ locale }: SettingsPageProps) {
             type="button"
             role="tab"
             aria-selected={tab === entry.id}
-            onClick={() => setTab(entry.id)}
+            onClick={() => uiActions.setSettingsTab(entry.id)}
             className={`${tabBase} ${tab === entry.id ? tabActive : tabIdle}`}
           >
             {uiT(locale, entry.key)}

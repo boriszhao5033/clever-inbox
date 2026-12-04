@@ -1,4 +1,4 @@
-﻿import { useLiveQuery } from "dexie-react-hooks";
+import { useLiveQuery } from "dexie-react-hooks";
 import { CircleStop, Loader, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
 import { uiT, type LocaleCode, type StoredEmail } from "../../index";
 import { isMailClientEnv, queries, runRerunJob, stopActiveJob, useJobState } from "../services/runtime";
@@ -34,7 +34,7 @@ export function StatusBar({ locale }: StatusBarProps) {
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
   const failed = (emails ?? []).filter((email) => email.errorCode !== undefined);
   const running = jobState.running;
-  const idleText = jobState.cancelled ? uiT(locale, "status.cancelled") : jobState.errorMessage ?? uiT(locale, jobState.phaseKey);
+  const idleText = jobState.cancelled ? uiT(locale, "sync.stoppedKept") : jobState.errorMessage ?? uiT(locale, jobState.phaseKey);
   const environment = isMailClientEnv ? uiT(locale, "env.mailClient") : uiT(locale, "env.localDemo");
   const usage = uiT(locale, "status.usage", {
     used: telemetry.todayUsed.toLocaleString(),
@@ -57,7 +57,7 @@ export function StatusBar({ locale }: StatusBarProps) {
               {running ? (
                 <button type="button" onClick={stopActiveJob} className={stopClass}>
                   <CircleStop size={12} />
-                  {uiT(locale, "top.stop")}
+                  {uiT(locale, jobState.jobKind === "sync" ? "sync.stop" : "top.stop")}
                 </button>
               ) : (
                 <button
@@ -110,7 +110,7 @@ export function StatusBar({ locale }: StatusBarProps) {
             </span>
             <button type="button" onClick={stopActiveJob} className={stopClass}>
               <CircleStop size={12} />
-              {uiT(locale, "top.stop")}
+              {uiT(locale, jobState.jobKind === "sync" ? "sync.stop" : "top.stop")}
             </button>
           </>
         ) : (

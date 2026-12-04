@@ -1,4 +1,4 @@
-export interface EmailCursor {
+﻿export interface EmailCursor {
   accountId: string;
   folderId?: string;
   folderName?: string;
@@ -15,6 +15,11 @@ export interface LargeImage {
   contentType: string;
   base64DataUrl: string;
   estimatedBytes: number;
+}
+
+export interface MailAccountInfo {
+  id: string;
+  name: string;
 }
 
 export interface EmailMeta {
@@ -43,4 +48,5 @@ export interface MailAdapter {
   listNew(cursors: EmailCursor[], limitPerAccount?: number): Promise<EmailMeta[]>;
   getRaw(messageId: string): Promise<RawEmail>;
   openInClient(messageId: string): Promise<void>;
+  listAccounts?(): Promise<MailAccountInfo[]>;
 }

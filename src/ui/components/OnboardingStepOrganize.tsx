@@ -1,29 +1,19 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { CircleStop, Loader } from "lucide-react";
-import { getBootstrapPrompt, uiT, type LocaleCode, type RulesConfig } from "../../index";
-import {
-  estimateHistoryScope,
-  type HistoryEstimateResult,
-  type OrganizeRange,
-} from "../services/historyEstimator";
-import { adapter, runSyncJob, stopActiveJob, useJobState } from "../services/runtime";
+import { getBootstrapPrompt, uiT, type LocaleCode, type MailAccountInfo, type RulesConfig } from "../../index";
+import { estimateHistoryScope, type HistoryEstimateResult } from "../services/historyEstimator";
+import { adapter, listAvailableAccounts, runSyncJob, stopActiveJob, store, useJobState } from "../services/runtime";
 import { uiActions, useUiState } from "../state/uiStore";
+import { SyncScopeControls } from "./SyncScopeControls";
+import type { SyncScopeValue } from "./syncScopeHelpers";
+import { computeScopeCutoff, defaultSyncScopeValue, getScopeTier } from "./syncScopeHelpers";
 
 export interface OnboardingStepOrganizeProps {
   locale: LocaleCode;
   config: RulesConfig;
 }
 
-const RANGES = [
-  { value: "7d", key: "onboarding.step3.range7" },
-  { value: "30d", key: "onboarding.step3.range30" },
-  { value: "90d", key: "onboarding.step3.rangeMonth3" },
-  { value: "1y", key: "onboarding.step3.rangeYear" },
-  { value: "all", key: "onboarding.step3.rangeAll" },
-] as const;
-const rangeBase = "rounded-sm border px-2 py-1 text-[11px]";
-const rangeActive = "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900";
-const rangeIdle = "border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const primaryClass =
   "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300";
 const secondaryClass =
@@ -34,36 +24,55 @@ const stopClass =
 export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganizeProps) {
   const jobState = useJobState();
   const uiState = useUiState();
+  const emailCount = useLiveQuery(() => store.emails.count(), []);
   const [prompt, setPrompt] = useState(uiState.bootstrapPrompt || getBootstrapPrompt(locale));
-  const [range, setRange] = useState<OrganizeRange>("all");
+  const [accounts, setAccounts] = useState<MailAccountInfo[]>([]);
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  const [scope, setScope] = useState<SyncScopeValue>(defaultSyncScopeValue);
   const [estimate, setEstimate] = useState<HistoryEstimateResult | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [started, setStarted] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
 
-  function changeRange(next: OrganizeRange): void {
+  useEffect(() => {
+    let active = true;
+    void listAvailableAccounts()
+      .then((rows) => { if (active) setAccounts(rows); })
+      .catch(() => { if (active) setAccounts([]); });
+    return () => { active = false; };
+  }, []);
+
+  function resetEstimate(): void {
     controllerRef.current?.abort();
     controllerRef.current = null;
     setEstimating(false);
     setEstimate(null);
-    setRange(next);
   }
-
+  function changeAccounts(next: string[]): void {
+    resetEstimate();
+    setSelectedAccountIds(next);
+  }
+  function toggleAccount(id: string): void {
+    changeAccounts(selectedAccountIds.includes(id) ? selectedAccountIds.filter((item) => item !== id) : [...selectedAccountIds, id]);
+  }
+  function changeScope(next: SyncScopeValue): void {
+    resetEstimate();
+    setScope(next);
+  }
   function stopEstimate(): void {
     controllerRef.current?.abort();
     controllerRef.current = null;
     setEstimating(false);
   }
-
   function startEstimate(): void {
+    if (selectedAccountIds.length === 0) return;
     const controller = new AbortController();
     controllerRef.current = controller;
+    const cutoff = computeScopeCutoff(scope);
     setEstimate(null);
     setEstimating(true);
-    estimateHistoryScope({ adapter, config, range, signal: controller.signal })
-      .then((result) => {
-        if (!controller.signal.aborted) setEstimate(result);
-      })
+    estimateHistoryScope({ adapter, config, cutoffTs: cutoff, accountIds: selectedAccountIds, signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setEstimate(result); })
       .catch(() => undefined)
       .finally(() => {
         if (controllerRef.current === controller) {
@@ -72,13 +81,14 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
         }
       });
   }
-
   function startOrganize(): void {
-    if (estimate === null || estimate.total === 0) return;
+    if (estimate === null || estimate.total === 0 || selectedAccountIds.length === 0) return;
     setStarted(true);
-    void runSyncJob({ manualOverride: true, minTimestampFloor: estimate.cutoffTs });
+    void runSyncJob({ manualOverride: true, minTimestampFloor: estimate.cutoffTs, accountIds: selectedAccountIds });
   }
 
+  const liveCutoffTs = computeScopeCutoff(scope);
+  const tier = getScopeTier(liveCutoffTs);
   const showDone = started && !jobState.running && jobState.errorMessage === null && jobState.phaseKey === "status.syncDone";
 
   return (
@@ -97,16 +107,22 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
           />
         </div>
       </details>
-      <div>
-        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "onboarding.step3.range")}</p>
-        <div className="mt-1 flex flex-wrap gap-1">
-          {RANGES.map((entry) => (
-            <button key={entry.value} type="button" onClick={() => changeRange(entry.value)} className={`${rangeBase} ${range === entry.value ? rangeActive : rangeIdle}`}>
-              {uiT(locale, entry.key)}
-            </button>
-          ))}
-        </div>
+
+      <div className="border border-neutral-200 p-3 dark:border-neutral-800">
+        <SyncScopeControls
+          locale={locale}
+          accounts={accounts}
+          selectedAccountIds={selectedAccountIds}
+          onToggleAccount={toggleAccount}
+          onSelectAll={() => changeAccounts(accounts.map((account) => account.id))}
+          onClearAll={() => changeAccounts([])}
+          value={scope}
+          onChange={changeScope}
+          tier={tier}
+          showFirstImportNotice={(emailCount ?? 0) === 0}
+        />
       </div>
+
       <div className="flex flex-wrap items-center gap-2">
         {estimating ? (
           <>
@@ -120,11 +136,12 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
             </button>
           </>
         ) : (
-          <button type="button" onClick={startEstimate} className={secondaryClass}>
+          <button type="button" disabled={selectedAccountIds.length === 0} onClick={startEstimate} className={secondaryClass}>
             {uiT(locale, "onboarding.step3.estimate")}
           </button>
         )}
       </div>
+
       {estimate !== null ? (
         <div className="border border-neutral-200 dark:border-neutral-800">
           <div className="border-b border-neutral-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-neutral-800">
@@ -148,11 +165,12 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
           )}
           {estimate.total > 0 && !jobState.running && !showDone ? (
             <div className="border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
-              <button type="button" onClick={startOrganize} className={primaryClass}>{uiT(locale, "onboarding.step3.confirm")}</button>
+              <button type="button" disabled={selectedAccountIds.length === 0} onClick={startOrganize} className={primaryClass}>{uiT(locale, "onboarding.step3.confirm")}</button>
             </div>
           ) : null}
         </div>
       ) : null}
+
       {jobState.running ? (
         <div className="flex flex-wrap items-center gap-2 border border-neutral-200 px-3 py-2 dark:border-neutral-800">
           <span className="flex min-w-0 items-center gap-1 text-xs text-neutral-700 dark:text-neutral-300">

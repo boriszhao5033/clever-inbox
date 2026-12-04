@@ -32,11 +32,11 @@ Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offl
 npm run package:xpi
 ```
 
-This builds `dist/` and writes `clever-inbox-v0.1.0.xpi` to the project root. Install it in Thunderbird:
+This builds `dist/` and writes `clever-inbox-v0.1.1.xpi` to the project root. Install it in Thunderbird:
 
 1. Open **Add-ons and Themes**.
 2. Open the gear menu and choose **Install Add-on From File...**.
-3. Select `clever-inbox-v0.1.0.xpi`.
+3. Select `clever-inbox-v0.1.1.xpi`.
 4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
 
 Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
@@ -122,7 +122,7 @@ npm run smoke
 - `npm run typecheck` enforces strict TypeScript with zero errors.
 - `npm test` runs the full Vitest suite, including the Phase 5 `.xpi` packaging checks and mocked end-to-end runner coverage.
 - `npm run build` emits a clean MV3 `dist/` directory.
-- `npm run package:xpi` builds and writes the installable `clever-inbox-v0.1.0.xpi` to the project root.
+- `npm run package:xpi` builds and writes the installable `clever-inbox-v0.1.1.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock LLM responder by default. No network access and no API key are required.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint, pass credentials through environment variables:

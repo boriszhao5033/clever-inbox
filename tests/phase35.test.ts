@@ -102,7 +102,7 @@ describe("Thunderbird folder cursors", () => {
     const messenger: ThunderbirdMessenger = {
       accounts: { list: async () => [{ id: "acc1", name: "Primary", folders: [inbox, archive] }] },
       messages: {
-        list: async (folderId) => pages.get(folderId) ?? { messages: [] },
+        list: async (folder) => { const id = typeof folder === "string" ? folder : folder.id ?? ""; return pages.get(id) ?? { messages: [] }; },
         continueList: async () => ({ messages: [] }),
         get: async () => header(1, "a@test.local", "2024-01-03T00:00:00.000Z", inbox),
         getFull: async () => ({ contentType: "text/plain", body: "body" }),

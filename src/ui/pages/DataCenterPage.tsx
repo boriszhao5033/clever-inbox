@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   uiT,
@@ -9,6 +9,7 @@ import {
   type ReportTimeScope,
 } from "../../index";
 import { ArchiveAndBackupSection } from "../components/ArchiveAndBackupSection";
+import { BriefingHistorySection } from "../components/BriefingHistorySection";
 import { engine, formatCoreError, queries } from "../services/runtime";
 import { downloadTextFile } from "../services/workspaceBackup";
 
@@ -180,6 +181,7 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
         </div>
       </section>
 
+      <BriefingHistorySection locale={locale} reports={reports} />
       <ArchiveAndBackupSection locale={locale} emails={emails} items={items} rules={rules} />
     </main>
   );

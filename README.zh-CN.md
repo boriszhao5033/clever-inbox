@@ -32,11 +32,11 @@ npm run dev
 npm run package:xpi
 ```
 
-该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.0.xpi`。安装步骤：
+该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.1.xpi`。安装步骤：
 
 1. 打开 **附加组件和主题（Add-ons and Themes）**。
 2. 打开齿轮菜单并选择 **从文件安装附加组件（Install Add-on From File...）**。
-3. 选择 `clever-inbox-v0.1.0.xpi`。
+3. 选择 `clever-inbox-v0.1.1.xpi`。
 4. 点击工具栏按钮 **Clever Inbox（智件箱）** 打开 `dashboard.html`。
 
 在 Thunderbird 内 UI 使用真实的 `ThunderbirdAdapter`；在普通浏览器中则回退到离线演示适配器。
@@ -122,7 +122,7 @@ npm run smoke
 - `npm run typecheck` 以严格模式检查 TypeScript，要求零错误。
 - `npm test` 运行完整的 Vitest 测试套件，包含 Phase 5 `.xpi` 打包校验与基于 Mock 的端到端 runner 覆盖。
 - `npm run build` 产出干净的 MV3 `dist/` 目录。
-- `npm run package:xpi` 构建并生成可安装的 `clever-inbox-v0.1.0.xpi` 到项目根目录。
+- `npm run package:xpi` 构建并生成可安装的 `clever-inbox-v0.1.1.xpi` 到项目根目录。
 - `npm run smoke` 默认使用 `MockAdapter` 与离线 Mock LLM 响应器运行 CLI 冒烟测试，不需要网络，也不需要 API Key。
 
 如需对 OpenAI 兼容端点进行真实 BYOK 冒烟测试，通过环境变量传入凭证：

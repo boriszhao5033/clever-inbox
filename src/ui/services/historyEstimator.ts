@@ -1,5 +1,6 @@
 ﻿import { cleanEmail, isSenderBlocked } from "../../index";
-import type { MailAdapter, RulesConfig } from "../../index";
+import type { EmailMeta, MailAdapter, RulesConfig } from "../../index";
+import { WindowedAdapter } from "./windowedAdapter";
 
 export type OrganizeRange = "7d" | "30d" | "90d" | "1y" | "all";
 
@@ -47,18 +48,42 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   throw error;
 }
 
+async function listMetas(
+  adapter: MailAdapter,
+  cutoffTs: number,
+  accountIds: readonly string[] | null,
+): Promise<EmailMeta[]> {
+  if (!(adapter instanceof WindowedAdapter)) return adapter.listNew([]);
+  const previousFloor = adapter.getMinTimestampFloor();
+  const previousAccounts = adapter.getIncludedAccountIds();
+  adapter.setMinTimestampFloor(cutoffTs);
+  adapter.setIncludedAccountIds(accountIds);
+  try {
+    return await adapter.listNew([]);
+  } finally {
+    adapter.setMinTimestampFloor(previousFloor);
+    adapter.setIncludedAccountIds(previousAccounts);
+  }
+}
+
 export async function estimateHistoryScope(params: {
   adapter: MailAdapter;
   config: RulesConfig;
-  range: OrganizeRange;
+  range?: OrganizeRange;
   signal?: AbortSignal;
   nowMs?: number;
+  cutoffTs?: number;
+  accountIds?: readonly string[] | null;
+  existingEmailIds?: ReadonlySet<string>;
 }): Promise<HistoryEstimateResult> {
-  const cutoffTs = computeRangeCutoffTs(params.range, params.nowMs);
   const signal = params.signal;
+  const range = params.range ?? "all";
+  const accountIds = params.accountIds ?? null;
+  const cutoffTs = params.cutoffTs !== undefined ? params.cutoffTs : computeRangeCutoffTs(range, params.nowMs);
   throwIfAborted(signal);
-  const metas = await params.adapter.listNew([]);
+  const metas = await listMetas(params.adapter, cutoffTs, accountIds);
   throwIfAborted(signal);
+  const accountFilter = accountIds === null ? null : new Set(accountIds);
   const blockedSenders = params.config.global.blocked_senders;
   let total = 0;
   let normal = 0;
@@ -70,8 +95,10 @@ export async function estimateHistoryScope(params: {
   let maxTokens = 0;
 
   for (const meta of metas) {
-    if (meta.receivedAt < cutoffTs) continue;
     throwIfAborted(signal);
+    if (meta.receivedAt < cutoffTs) continue;
+    if (accountFilter !== null && !accountFilter.has(meta.accountId)) continue;
+    if (params.existingEmailIds?.has(meta.id) === true) continue;
     const raw = await params.adapter.getRaw(meta.platformMessageId ?? meta.id);
     throwIfAborted(signal);
     const cleaned = cleanEmail(raw, { blockedSenders });
@@ -100,7 +127,7 @@ export async function estimateHistoryScope(params: {
   }
 
   return {
-    range: params.range,
+    range,
     cutoffTs,
     total,
     normal,
