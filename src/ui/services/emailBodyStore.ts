@@ -1,0 +1,76 @@
+import Dexie, { type Table } from "dexie";
+import type {
+  AttachmentMeta,
+  CalendarEventMeta,
+  ForwardedMessageSummary,
+  IngestionStatus,
+  StoredEmail,
+} from "../../index";
+import type { CleaningTelemetry } from "./emailContentCleaner";
+
+export const CURRENT_BODY_SCHEMA_VERSION = 2;
+
+export interface StoredEmailBodyExt {
+  emailId: string;
+  bodyHtml: string;
+  bodyPlain: string;
+  attachmentsMeta: AttachmentMeta[];
+  calendarEvent: CalendarEventMeta | null;
+  forwardedMessages: ForwardedMessageSummary[];
+  cidMap: Record<string, string>;
+  ingestionStatus: IngestionStatus;
+  bodySchemaVersion: number;
+  cleanViewMarkdown: string;
+  telemetry: CleaningTelemetry;
+  compactHtml?: string;
+  updatedAt: number;
+}
+
+export class CleverInboxBodyDB extends Dexie {
+  bodies!: Table<StoredEmailBodyExt, string>;
+  constructor(dbName = "CleverInboxBodyDB") {
+    super(dbName);
+    this.version(1).stores({ bodies: "&emailId, bodySchemaVersion, ingestionStatus, updatedAt" });
+  }
+}
+
+export const bodyStore = new CleverInboxBodyDB();
+
+export async function saveEmailBodyExt(record: StoredEmailBodyExt): Promise<void> {
+  await bodyStore.bodies.put(record);
+}
+
+export async function getEmailBodyExt(emailId: string): Promise<StoredEmailBodyExt | undefined> {
+  return bodyStore.bodies.get(emailId);
+}
+
+export async function getEmailBodyExtMap(
+  emailIds?: readonly string[],
+): Promise<Map<string, StoredEmailBodyExt>> {
+  const rows = emailIds === undefined
+    ? await bodyStore.bodies.toArray()
+    : (await bodyStore.bodies.bulkGet([...emailIds]))
+      .filter((row): row is StoredEmailBodyExt => row !== undefined);
+  const map = new Map<string, StoredEmailBodyExt>();
+  for (const row of rows) map.set(row.emailId, row);
+  return map;
+}
+
+export async function clearEmailBodyExts(): Promise<void> {
+  await bodyStore.bodies.clear();
+}
+
+export async function isEmailPartialError(emailId: string): Promise<boolean> {
+  return (await getEmailBodyExt(emailId))?.ingestionStatus === "partial_error";
+}
+
+export function needsLegacyBodyBackfill(email: StoredEmail, ext: StoredEmailBodyExt | undefined): boolean {
+  if (ext === undefined) return true;
+  if (ext.bodySchemaVersion !== CURRENT_BODY_SCHEMA_VERSION) return true;
+  if (ext.ingestionStatus === "partial_error") return true;
+  return ext.bodyHtml.trim().length === 0
+    && ext.bodyPlain.trim().length === 0
+    && ext.cleanViewMarkdown.trim().length === 0
+    && email.rawPlainText.trim().length < 120
+    && ext.ingestionStatus !== "encrypted";
+}

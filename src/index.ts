@@ -1,4 +1,4 @@
-export { createCoreEngine, createCoreQueries } from "./core/engine";
+﻿export { createCoreEngine, createCoreQueries } from "./core/engine";
 export type { CoreEngineDeps, CoreReadQueries } from "./core/engine";
 
 export { CleverInboxStore, MAX_CONFIG_SNAPSHOTS } from "./core/store";
@@ -53,3 +53,10 @@ export type { NamedKeyMeta, NamedKeySummary, NamedKeySecretRow, SlotBinding } fr
 export * from "./types/email";
 export * from "./types/i18n";
 export { uiT, type UiKey } from "./i18n";
+export { extractFullMimeData } from "./adapters/mimeExtractor";
+export type { ExtractFullMimeOptions } from "./adapters/mimeExtractor";
+export { parseIcsCalendarEvent } from "./adapters/icsCalendar";
+export type {
+  ExtractedMimeParts, ExtractedMimeResult, TbAttachmentInfo, TbInlineTextPart, TbMimePart,
+} from "./adapters/thunderbirdMime";
+export type { TbGetFullOptions } from "./adapters/thunderbird";

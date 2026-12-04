@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -8,7 +8,8 @@ import { bootstrapBackground, type BackgroundMessenger } from "../src/background
 import { detectMailClient } from "../src/ui/services/runtime";
 
 const ROOT = process.cwd();
-const XPI_NAME = "clever-inbox-v0.1.1.xpi";
+const VERSION = "0.1.2";
+const XPI_NAME = `clever-inbox-v${VERSION}.xpi`;
 const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js"];
 
 interface ZipEntry {
@@ -63,11 +64,24 @@ function extract(buffer: Buffer, entry: ZipEntry): Buffer {
   return data;
 }
 
+function distManifestVersion(): string | null {
+  const manifestPath = join(ROOT, "dist", "manifest.json");
+  if (!existsSync(manifestPath)) return null;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown };
+    return typeof manifest.version === "string" ? manifest.version : null;
+  } catch {
+    return null;
+  }
+}
+
 function ensureArchive(): Buffer {
-  if (!existsSync(join(ROOT, "dist", "manifest.json"))) {
+  if (distManifestVersion() !== VERSION) {
     execSync("npm run build", { cwd: ROOT, stdio: "ignore" });
   }
   execFileSync(process.execPath, [join(ROOT, "scripts", "package-xpi.mjs")], { cwd: ROOT, stdio: "ignore" });
+  const stale = join(ROOT, "clever-inbox-v0.1.1.xpi");
+  if (existsSync(stale)) rmSync(stale);
   return readFileSync(join(ROOT, XPI_NAME));
 }
 
@@ -108,9 +122,9 @@ describe("Phase 5 xpi packaging", () => {
   beforeAll(() => {
     archive = ensureArchive();
     entries = readCentralDirectory(archive);
-  });
+  }, 180_000);
 
-  it("writes clever-inbox-v0.1.1.xpi to the project root", () => {
+  it("writes clever-inbox-v0.1.2.xpi to the project root", () => {
     expect(existsSync(join(ROOT, XPI_NAME))).toBe(true);
     expect(archive.length).toBeGreaterThan(10_000);
     expect(archive.readUInt32LE(0)).toBe(0x04034b50);
@@ -137,10 +151,12 @@ describe("Phase 5 xpi packaging", () => {
     if (manifestEntry === undefined || dashboardEntry === undefined) return;
     const manifest = JSON.parse(extract(archive, manifestEntry).toString("utf8")) as {
       manifest_version: number;
+      version: string;
       browser_specific_settings: { gecko: { id: string; strict_min_version: string } };
       background: { scripts: string[] };
     };
     expect(manifest.manifest_version).toBe(3);
+    expect(manifest.version).toBe(VERSION);
     expect(manifest.browser_specific_settings.gecko.id).toBe("clever-inbox@local.extension");
     expect(manifest.browser_specific_settings.gecko.strict_min_version).toBe("128.0");
     expect(manifest.background.scripts).toEqual(["background.js"]);

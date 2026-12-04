@@ -3,6 +3,31 @@ import type { Rule, RulesConfig } from "../types/config";
 import type { StoredEmail, StoredReport } from "../types/email";
 import type { ChatContentPart, ChatMessage } from "./llmClient";
 
+const PREPROCESS_INPUT_GUIDE = [
+  "Preprocessing input rules:",
+  "- The user block may contain a '[邮件预处理摘要]' diagnostic line and, for risky mail, a '[⚠️ 预处理预警]' warning. These are system cleaning statistics, NOT email content: never copy, quote, or paraphrase them into any title, excerpt, summary, or reason.",
+  "- Poster / image-only / button emails: if the warning flags a probable poster or pure-image mail, or the body is very short but a '[附件列表]' or '[日历邀请]' block exists, synthesize a substantive conclusion from the subject, image alt/title text, calendar time, and attachment filenames. Append a short trailing note such as '（正文为图片，建议查看原图）' or '（附 PDF 账单）'. Never output 'no content', 'empty email', or 'blank body'.",
+  "- Tables and compact HTML: when the input contains a Markdown table or a '[精简语义HTML骨架]' block, extract structured key-values (time, amount, account/subject, deadline) precisely; ignore residual tags, boilerplate, and disclaimers. Ignore folded historical reply chains and focus only on the latest progress.",
+  "Write all human-readable fields in the configured output language; for Chinese use tight written-style wording.",
+].join("\n");
+
+const SUMMARY_TELEGRAPH_GUIDE = [
+  "Summary / excerpt style — BLUF (bottom line up front) telegraph:",
+  "- Never open with meta-narration. Banned shells include '这是一封……', '本邮件……', '该邮件通知/告知……', '发件人表示/提醒您……', '关于……的通知', and English equivalents such as 'This email is about...', 'This email informs you that...'. Start directly with the fact.",
+  "- Formula: [subject/object] + [core fact or conclusion] + [key time / amount / required action].",
+  "- Length red lines: routine notices, forum posts, and no-action mail = ONE sentence, strictly 15–35 characters; mail with a to-do, deadline, or multiple changes = ONE or TWO sentences, put the action and deadline first, strictly ≤ 60 characters. Never pad, never add empty praise, never invent times or conclusions not present in the source.",
+  "- Few-shot pairs (❌ bad, ✅ good):",
+  "  ❌ 这是一封由物业经理发来的关于 A 栋电梯出现故障的通知邮件，提醒住户注意安全。",
+  "  ✅ A栋电梯故障停运，预计明天修好。",
+  "  ❌ 该邮件是 UNSW ACTL2131 课程论坛的新帖子提醒，一名匿名学生感谢了老师本学期的教学。",
+  "  ✅ ACTL2131 论坛学生发帖感谢 Patrick，无待办。",
+  "  ❌ 发件人通知您即将进行房屋检查，请查看邮件中的具体时间安排。",
+  "  ✅ 下周二 10:00 物业入户检查，需确认是否在家。",
+  "  ❌ 这是一封包含图片的学校活动宣传邮件，正文中没有提取到有效文字信息。",
+  "  ✅ UNSW 社团招新活动宣传（正文为海报图片，详情需看原图）。",
+  "- When the output language is English, apply the same telegraph pattern in English.",
+].join("\n");
+
 export const Tier1AtomicEventSchema = z.object({
   temp_title: z.string(),
   excerpt: z.string(),
@@ -69,6 +94,9 @@ export function buildTier1Messages(email: StoredEmail, config: RulesConfig): Cha
     `User context: ${config.global.user_context || "(none)"}`,
     `Positive feedback: ${JSON.stringify(config.global.positive_feedback)}`,
     `Negative feedback: ${JSON.stringify(config.global.negative_feedback)}`,
+    `Output language: ${config.global.output_language}.`,
+    PREPROCESS_INPUT_GUIDE,
+    SUMMARY_TELEGRAPH_GUIDE,
     injectionNotice(token),
     'Return ONLY JSON: {"is_pure_spam": boolean, "atomic_events": [{"temp_title": string, "excerpt": string, "importance_score": 1-10, "matched_rule_id": string|null, "link_keys": string[]}]}.',
   ].join("\n\n");
@@ -101,6 +129,8 @@ export function buildTier2Messages(
     rule ? `Matched rule: ${rule.name} (${rule.id}).` : "No matched rule; use a default summary schema.",
     `Extract ONLY these custom fields: ${JSON.stringify(customFields)}`,
     `Write title and summary in ${config.global.output_language}. Write reason as one concise sentence in ${config.global.output_language}.`,
+    PREPROCESS_INPUT_GUIDE,
+    SUMMARY_TELEGRAPH_GUIDE,
     "Preserve LINK_n keys for URLs verbatim; never invent URLs or fields.",
     injectionNotice(token),
     `Return ONLY JSON matching: ${schema}.`,

@@ -1,69 +1,30 @@
-import type {
-  EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail,
-} from "../types/adapter";
+import type { EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail } from "../types/adapter";
 import { computeEmailId } from "../core/cleaner";
-import { extractMimeParts, type TbAttachmentInfo, type TbMimePart } from "./thunderbirdMime";
+import { extractFullMimeData } from "./mimeExtractor";
+import {
+  asArray, isAbortError, throwIfAborted,
+  type TbAccount, type TbFolder, type TbMessageHeader, type TbMessagePage,
+  type ThunderbirdAdapterOptions, type ThunderbirdMessenger,
+} from "./thunderbirdTypes";
+import { collectFolders, matchesFolder, primaryFolderType } from "./thunderbirdFolders";
+import {
+  fillInlineAttachmentData, resolveTargetMessageId, safeListAttachments, safeListInlineTextParts,
+  type RefetchTarget,
+} from "./thunderbirdSupport";
+import type { TbMimePart } from "./thunderbirdMime";
 
-export type { TbAttachmentInfo, TbMimePart } from "./thunderbirdMime";
+export type {
+  TbAccount, TbFolder, TbGetFullOptions, TbMessageHeader, TbMessagePage, TbMessageQuery,
+  ThunderbirdAdapterOptions, ThunderbirdMessenger,
+} from "./thunderbirdTypes";
+export { throwIfAborted } from "./thunderbirdTypes";
+export type { ExtractedMimeParts, ExtractedMimeResult, TbAttachmentInfo, TbInlineTextPart, TbMimePart } from "./thunderbirdMime";
 
 const DEFAULT_FOLDER_TYPES: readonly string[] = ["inbox"];
 const MAX_FOLDER_PAGES = 10_000;
 
-export interface TbFolder { id?: string | null; name?: string | null; type?: string | null; specialUse?: (string | null)[] | null; subFolders?: (TbFolder | null)[] | null; }
-export interface TbAccount { id?: string | null; name?: string | null; folders?: (TbFolder | null)[] | null; rootFolder?: TbFolder | null; }
-export interface TbMessageHeader {
-  id?: number | null; headerMessageId?: string | null; author?: string | null; subject?: string | null; date?: Date | number | string | null;
-  folder?: { id?: string | null; name?: string | null; type?: string | null; accountId?: string | null } | null;
-}
-export interface TbMessagePage { id?: string | null; messages?: (TbMessageHeader | null)[] | null; }
-export interface ThunderbirdMessenger {
-  accounts: { list(): Promise<(TbAccount | null)[] | null> };
-  folders?: {
-    query?(query: { accountId: string; specialUse?: readonly string[] }): Promise<(TbFolder | null)[] | null>;
-    getSubFolders?(folderId: string, includeSubFolders?: boolean): Promise<(TbFolder | null)[] | null>;
-  };
-  messages: {
-    list(folder: string | TbFolder): Promise<TbMessagePage | null>;
-    query?(queryInfo: { folderId?: string; fromDate?: Date }): Promise<TbMessagePage | null>;
-    continueList(pageId: string): Promise<TbMessagePage | null>;
-    get(messageId: number): Promise<TbMessageHeader | null>;
-    getFull(messageId: number): Promise<TbMimePart | null>;
-    listAttachments?(messageId: number): Promise<(TbAttachmentInfo | null)[] | null>;
-  };
-  messageDisplay: { open(options: { messageId: number; active?: boolean }): Promise<unknown> };
-}
-export interface ThunderbirdAdapterOptions {
-  messenger?: ThunderbirdMessenger;
-  getIncludedFolderTypes?: () => Promise<readonly string[]> | readonly string[];
-  getIncludedAccountIds?: () => Promise<readonly string[] | null | undefined> | readonly string[] | null | undefined;
-  getMinTimestampFloor?: () => Promise<number> | number;
-  getAccountMinTimestamps?: () => Promise<Readonly<Record<string, number>>> | Readonly<Record<string, number>>;
-  getExistingEmailIds?: () => Promise<ReadonlySet<string>> | ReadonlySet<string>;
-  hasLocalEmail?: (emailId: string) => Promise<boolean> | boolean;
-  getAbortSignal?: () => AbortSignal | undefined;
-}
-
-export function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted !== true) return;
-  if (typeof DOMException !== "undefined") throw new DOMException("The operation was aborted.", "AbortError");
-  throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
-}
-
-const asArray = <T>(value: readonly (T | null | undefined)[] | null | undefined): readonly T[] => Array.isArray(value) ? (value as readonly (T | null | undefined)[]).filter((item): item is T => item != null) : [];
-function globalMessenger(): ThunderbirdMessenger | undefined { return (globalThis as unknown as { messenger?: ThunderbirdMessenger }).messenger; }
-function collectFolders(folders: readonly (TbFolder | null)[] | null | undefined): TbFolder[] {
-  const collected: TbFolder[] = [];
-  for (const folder of asArray(folders)) { collected.push(folder); if (Array.isArray(folder.subFolders)) collected.push(...collectFolders(folder.subFolders)); }
-  return collected;
-}
-function matchesFolder(folder: TbFolder, included: ReadonlySet<string>): boolean {
-  const types = [...asArray(folder.specialUse).filter((x): x is string => typeof x === "string"), ...(typeof folder.type === "string" ? [folder.type] : [])];
-  return types.some((type) => included.has(type.toLowerCase()));
-}
-function primaryFolderType(folder: TbFolder): string | undefined {
-  if (typeof folder.type === "string") return folder.type;
-  const first = asArray(folder.specialUse)[0];
-  return typeof first === "string" ? first : undefined;
+function globalMessenger(): ThunderbirdMessenger | undefined {
+  return (globalThis as unknown as { messenger?: ThunderbirdMessenger }).messenger;
 }
 
 export class ThunderbirdAdapter implements MailAdapter {
@@ -95,8 +56,8 @@ export class ThunderbirdAdapter implements MailAdapter {
     const signal = this.options.getAbortSignal?.();
     throwIfAborted(signal);
     const includedTypes = asArray(await (this.options.getIncludedFolderTypes ?? (() => DEFAULT_FOLDER_TYPES))())
-      .filter((x): x is string => typeof x === "string")
-      .map((x) => x.toLowerCase());
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.toLowerCase());
     const included = new Set(includedTypes);
     const cursorMap = new Map<string, number>();
     const accountCursors = new Map<string, number>();
@@ -110,9 +71,7 @@ export class ThunderbirdAdapter implements MailAdapter {
     const globalFloor = Math.max(0, Number(await this.options.getMinTimestampFloor?.()) || 0);
     const accountFloors = (await this.options.getAccountMinTimestamps?.()) ?? {};
     const existingIds = this.options.getExistingEmailIds ? await this.options.getExistingEmailIds() : undefined;
-    const includedAccounts = this.options.getIncludedAccountIds
-      ? await this.options.getIncludedAccountIds()
-      : undefined;
+    const includedAccounts = this.options.getIncludedAccountIds ? await this.options.getIncludedAccountIds() : undefined;
     const includedSet = includedAccounts == null ? null : new Set(includedAccounts);
     const result: EmailMeta[] = [];
     for (const account of asArray(await this.messenger.accounts.list())) {
@@ -142,12 +101,20 @@ export class ThunderbirdAdapter implements MailAdapter {
     const numericId = this.resolveNumericId(messageId);
     const header = await this.messenger.messages.get(numericId);
     throwIfAborted(signal);
-    const full = await this.messenger.messages.getFull(numericId);
+    const infos = await safeListAttachments(this.messenger, numericId, signal);
+    const inline = await safeListInlineTextParts(this.messenger, numericId, signal);
+    let full: TbMimePart | null = null;
+    let fetchFailed = false;
+    try {
+      full = await this.messenger.messages.getFull(numericId, { decodeContent: true, decodeHeaders: true, decrypt: true });
+    } catch (error) {
+      throwIfAborted(signal);
+      if (isAbortError(error)) throw error;
+      fetchFailed = true;
+    }
     throwIfAborted(signal);
-    const attachmentsApi = this.messenger.messages.listAttachments;
-    throwIfAborted(signal);
-    const infos = attachmentsApi === undefined ? [] : asArray(await attachmentsApi(numericId));
-    const parts = extractMimeParts(full, infos);
+    const parts = extractFullMimeData(full, infos, inline, { fetchFailed });
+    await fillInlineAttachmentData(this.messenger, numericId, infos, parts.cidMap, signal);
     throwIfAborted(signal);
     const folder = header?.folder;
     const headerMessageId = typeof header?.headerMessageId === "string" ? header.headerMessageId : undefined;
@@ -164,6 +131,25 @@ export class ThunderbirdAdapter implements MailAdapter {
       folderType: typeof folder?.type === "string" ? folder.type : undefined, subject, sender, receivedAt,
       ...parts,
     };
+  }
+
+  async refetchRawEmail(target: RefetchTarget): Promise<RawEmail | null> {
+    const signal = this.options.getAbortSignal?.();
+    throwIfAborted(signal);
+    const numericId = await resolveTargetMessageId(
+      this.messenger, this.idCache, target,
+      (account, types) => this.findFolders(account, types),
+      DEFAULT_FOLDER_TYPES,
+    );
+    throwIfAborted(signal);
+    if (numericId === null) return null;
+    this.idCache.set(target.id, numericId);
+    const raw = await this.getRaw(String(numericId));
+    if (target.headerMessageId !== undefined && raw.headerMessageId !== undefined && raw.headerMessageId !== target.headerMessageId) {
+      this.idCache.delete(target.id);
+      return null;
+    }
+    return { ...raw, id: target.id };
   }
 
   async openInClient(messageId: string): Promise<void> {
@@ -200,7 +186,7 @@ export class ThunderbirdAdapter implements MailAdapter {
     let page: TbMessagePage | null | undefined;
     if (effectiveFromTs > 0 && queryFn !== undefined && typeof folderId === "string" && folderId.length > 0) {
       try { page = await queryFn({ folderId, fromDate: new Date(effectiveFromTs) }); }
-      catch (error) { throwIfAborted(signal); if (error instanceof Error && error.name === "AbortError") throw error; page = await this.messenger.messages.list(folderId); }
+      catch (error) { throwIfAborted(signal); if (isAbortError(error)) throw error; page = await this.messenger.messages.list(folderId); }
     } else page = await this.messenger.messages.list(folder.id == null ? folder : folder.id);
     let pages = 0;
     while (page != null) {
@@ -218,7 +204,11 @@ export class ThunderbirdAdapter implements MailAdapter {
         if (typeof message.id === "number" && Number.isFinite(message.id)) this.idCache.set(id, message.id);
         const isExisting = existingIds?.has(id) === true
           || (this.options.hasLocalEmail !== undefined && (await this.options.hasLocalEmail(id)) === true);
-        if (isExisting) continue;
+        if (isExisting) {
+          const needsRefetch = this.options.shouldRefetchIncompleteEmail !== undefined
+            && (await this.options.shouldRefetchIncompleteEmail(id)) === true;
+          if (!needsRefetch) continue;
+        }
         out.push({
           id, platformMessageId: typeof message.id === "number" ? String(message.id) : undefined, headerMessageId,
           accountId: account.id ?? "", accountName: account.name ?? "", folderId: folder.id ?? undefined,

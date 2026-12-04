@@ -36,12 +36,33 @@ export interface EmailMeta {
   receivedAt: number; // epoch ms
 }
 
+export type IngestionStatus = "ok" | "encrypted" | "partial_error";
+
+export interface CalendarEventMeta {
+  summary: string;
+  dtStart: string;
+  dtEnd: string;
+  location: string;
+  organizer: string;
+}
+
+export interface ForwardedMessageSummary {
+  sender: string;
+  subject: string;
+  snippet: string;
+}
+
 export interface RawEmail extends EmailMeta {
   htmlBody: string;
   textBody: string;
   inlineImageCount: number;
   largeImages: LargeImage[];
   attachments: AttachmentMeta[];
+  calendarEvent?: CalendarEventMeta | null;
+  forwardedMessages?: ForwardedMessageSummary[];
+  cidMap?: Record<string, string>;
+  ingestionStatus?: IngestionStatus;
+  bodySchemaVersion?: number;
 }
 
 export interface MailAdapter {
@@ -49,4 +70,11 @@ export interface MailAdapter {
   getRaw(messageId: string): Promise<RawEmail>;
   openInClient(messageId: string): Promise<void>;
   listAccounts?(): Promise<MailAccountInfo[]>;
+  refetchRawEmail?(target: {
+    id: string;
+    platformMessageId?: string;
+    headerMessageId?: string;
+    accountId?: string;
+    folderId?: string;
+  }): Promise<RawEmail | null>;
 }

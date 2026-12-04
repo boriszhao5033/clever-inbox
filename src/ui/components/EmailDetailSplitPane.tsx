@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { restoreLinksInText, t, uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
+import { useLiveQuery } from "dexie-react-hooks";
+import { t, uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
+import { backfillSingleEmailBody } from "../services/runtime";
+import { getEmailBodyExt, needsLegacyBodyBackfill } from "../services/emailBodyStore";
+import { buildDeterministicMicroSummary } from "../services/microSummaryService";
+import { EmailCleanedBodyView } from "./EmailCleanedBodyView";
+import { EmailOriginalIframe } from "./EmailOriginalIframe";
 import { ManualOverrideDrawer } from "./ManualOverrideDrawer";
-import { SafeMarkdown } from "./SafeMarkdown";
 import { TagBadgeGroup } from "./TagBadgeGroup";
 import { VerifiedFieldPill } from "./VerifiedFieldPill";
 import { EmailDetailHeader, type DetailTab } from "./EmailDetailHeader";
@@ -27,6 +32,10 @@ export interface EmailDetailSplitPaneProps {
 
 type RelatedMode = "contact" | "rule";
 
+const attemptedBackfillIds = new Set<string>();
+
+const EXT_LOADING = "loading" as const;
+
 const BUTTON_CLASS =
   "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
 const ACTIVE_CLASS =
@@ -40,10 +49,20 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   const [relatedMode, setRelatedMode] = useState<RelatedMode>("contact");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const extQuery = useLiveQuery(() => (email ? getEmailBodyExt(email.id).then((row) => row ?? null) : Promise.resolve(null)), [email?.id], EXT_LOADING);
+  const ext = extQuery === EXT_LOADING ? undefined : (extQuery ?? undefined);
 
   useEffect(() => {
     saveSplitPercent(split);
   }, [split]);
+
+  useEffect(() => {
+    if (email === undefined || extQuery === EXT_LOADING) return;
+    if (attemptedBackfillIds.has(email.id)) return;
+    if (!needsLegacyBodyBackfill(email, ext)) return;
+    attemptedBackfillIds.add(email.id);
+    void backfillSingleEmailBody(email.id);
+  }, [email, ext, extQuery]);
 
   useEffect(() => {
     function handleMove(event: MouseEvent): void {
@@ -77,6 +96,11 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   }
 
   const primaryItem: ExtractedItem | undefined = (itemsByEmail.get(email.id) ?? [])[0];
+  const fallbackMicro = !email.isIgnored ? buildDeterministicMicroSummary(email, ext, locale, rules) : undefined;
+  const summaryText = primaryItem?.summary?.trim() ? primaryItem.summary : (!email.isIgnored ? fallbackMicro?.summary ?? "" : "");
+  const rawCategory = primaryItem?.ext["categoryLabel"];
+  const itemCategory = typeof rawCategory === "string" ? rawCategory : (!email.isIgnored ? fallbackMicro?.categoryLabel ?? "" : "");
+  const categoryLabel = primaryItem?.reason?.trim() || itemCategory;
   const related = relatedMode === "contact" ? relatedByContact(email, allEmails) : relatedByRule(email, allEmails, itemsByEmail);
   const fields = primaryItem === undefined ? [] : resolveFields(primaryItem, rules);
 
@@ -93,20 +117,10 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
         <EmailDetailHeader email={email} locale={locale} tab={tab} onTabChange={setTab} onOpenClient={onOpenClient} />
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
           {tab === "cleaned" ? (
-            <SafeMarkdown content={restoreLinksInText(email.cleanMarkdown, email.linkMap)} />
+            <EmailCleanedBodyView email={email} ext={ext} locale={locale} />
           ) : (
-            <pre className="whitespace-pre-wrap break-words text-xs leading-5 text-neutral-700 dark:text-neutral-300">{email.rawPlainText}</pre>
+            <EmailOriginalIframe emailId={email.id} bodyHtml={ext?.bodyHtml ?? ""} bodyPlain={ext?.bodyPlain || email.rawPlainText} cidMap={ext?.cidMap} locale={locale} />
           )}
-          {email.attachments.length > 0 ? (
-            <div className="mt-2 border-t border-neutral-200 pt-1 dark:border-neutral-800">
-              <p className={LABEL_CLASS}>{uiT(locale, "detail.attachments", { count: email.attachments.length })}</p>
-              <ul className="mt-0.5 list-disc pl-4 text-[11px] text-neutral-600 dark:text-neutral-400">
-                {email.attachments.map((attachment, index) => (
-                  <li key={`${attachment.name}-${index}`} className="truncate">{attachment.name}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
         </div>
       </section>
       <div
@@ -125,8 +139,10 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
             <p className="border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-300">{t(locale, primaryItem.noticeKey)}</p>
           ) : null}
           <p className={LABEL_CLASS}>{uiT(locale, "detail.summaryTitle")}</p>
-          <p className="text-xs leading-5 text-neutral-800 dark:text-neutral-200">{primaryItem?.summary || ""}</p>
-          {primaryItem?.reason ? <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{primaryItem.reason}</p> : null}
+          <p className="text-xs leading-5 text-neutral-800 dark:text-neutral-200">{summaryText}</p>
+          {categoryLabel.trim().length > 0 ? (
+            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{categoryLabel}</p>
+          ) : null}
           <p className={LABEL_CLASS}>{uiT(locale, "detail.fieldsTitle")}</p>
           {fields.length === 0 ? (
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{uiT(locale, "detail.noFields")}</p>

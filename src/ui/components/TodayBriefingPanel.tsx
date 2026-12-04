@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, CircleStop, RefreshCw } from "lucide-react";
 import { uiT, type LocaleCode, type ReportTimeScope, type StoredReport, type UiKey } from "../../index";
 import { getSavedReportCheckpointTs } from "../services/briefingCheckpoint";
-import { queries, runReportJob, stopActiveJob, useJobState } from "../services/runtime";
+import { queries, runReportJob, stopActiveJob, store, useJobState } from "../services/runtime";
+import { buildIgnoreContext } from "../services/aiPipelineBridge";
+import { filterBriefingCandidates } from "../services/ignoreGate";
 import { useTokenTelemetry } from "../state/tokenStore";
 import { uiActions } from "../state/uiStore";
 import { SafeMarkdown } from "./SafeMarkdown";
@@ -74,8 +76,10 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
       queries.listItems({ filters: { excludeIgnored: false } }),
       queries.listEmails({ filters: { excludeIgnored: false } }),
     ]);
+    const ignoreCtx = await buildIgnoreContext(store);
+    const filtered = filterBriefingCandidates(emails, items, ignoreCtx);
     const window = buildBriefingScopeWindow(value, reports, getSavedReportCheckpointTs());
-    return { stats: computeBriefingStats(items, emails, window), window };
+    return { stats: computeBriefingStats(filtered.allowedItems, filtered.allowedEmails, window), window };
   }
 
   async function execute(timeScope: ReportTimeScope): Promise<void> {

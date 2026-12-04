@@ -12,7 +12,16 @@ import { buildScopedBackgroundMemory } from "../state/memoryStore";
 import { monitoredFetch } from "./llmMonitor";
 import { getAccountAiMinTimestamps, getSavedReportCheckpointTs, saveReportCheckpointTs } from "./briefingCheckpoint";
 import { WindowedAdapter } from "./windowedAdapter";
+import { createPipelineFetch } from "./aiPipelineBridge";
+import { createPipelineEngine } from "./pipelineEngine";
+import {
+  backfillLegacyBodies as runBackfillLegacy,
+  backfillSingleEmailBody as runBackfillSingle,
+  persistDualFormatFromRaw,
+  type BackfillProgressOptions,
+} from "./bodyBackfillService";
 import { forceReprocessEmails } from "./reprocessService";
+import { isEmailPartialError } from "./emailBodyStore";
 import {
   DETECTED_BROWSER_LOCALE, PHASE_KEYS, cleanupAbortedEmails, collectAvailableAccounts,
   detectMailClient, formatCoreError, resolveReportScope, syncUnloadGuard,
@@ -37,15 +46,27 @@ const baseAdapter: MailAdapter = isMailClientEnv
       getMinTimestampFloor: () => windowedAdapter.getMinTimestampFloor(),
       getAccountMinTimestamps: () => getAccountAiMinTimestamps(),
       getExistingEmailIds: async () => new Set((await store.emails.toCollection().primaryKeys()).map(String)),
+      shouldRefetchIncompleteEmail: (id) => isEmailPartialError(id),
       getAbortSignal: () => activeController?.signal,
     })
   : new MockAdapter();
 export const windowedAdapter = new WindowedAdapter(baseAdapter, () => activeController?.signal);
+windowedAdapter.setOnRawFetched(async (raw, context) => {
+  const config = await store.getConfig();
+  const emailId = context?.emailId ?? raw.id;
+  const scoped = emailId.trim().length > 0 ? { ...raw, id: emailId } : raw;
+  const existing = context?.existingEmail
+    ?? (emailId.trim().length > 0 ? await store.emails.get(emailId) : undefined);
+  await persistDualFormatFromRaw(store, scoped, config.global.blocked_senders, existing);
+});
 export const adapter: MailAdapter = windowedAdapter;
-const llmOptions: LLMClientOptions = { fetchImpl: monitoredFetch, timeoutMs: 65_000 };
+const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, monitoredFetch), timeoutMs: 65_000 };
 Object.defineProperty(llmOptions, "signal", { enumerable: true, get: () => activeController?.signal });
-export const engine: CoreEngineAPI = createCoreEngine({
+const rawEngine: CoreEngineAPI = createCoreEngine({
   store, adapter: windowedAdapter, llmOptions, initialLocale: DETECTED_BROWSER_LOCALE,
+});
+export const engine: CoreEngineAPI = createPipelineEngine({
+  rawEngine, store, adapter: windowedAdapter, locale: DETECTED_BROWSER_LOCALE,
 });
 
 export type JobKind = "sync" | "report" | "rerun";
@@ -206,5 +227,11 @@ export async function listAvailableAccounts(): Promise<MailAccountInfo[]> {
 }
 export async function openEmailInClient(platformMessageId: string | undefined): Promise<boolean> {
   try { await adapter.openInClient(platformMessageId ?? ""); return true; } catch { return false; }
+}
+export function backfillSingleEmailBody(emailId: string): Promise<boolean> {
+  return runBackfillSingle({ store, adapter: windowedAdapter }, emailId);
+}
+export function backfillLegacyBodies(opts?: BackfillProgressOptions): Promise<{ scanned: number; updated: number; skipped: number }> {
+  return runBackfillLegacy({ store, adapter: windowedAdapter }, opts);
 }
 export { loadOfflineDemoWorkspace } from "./demoWorkspace";

@@ -1,5 +1,10 @@
-import { isSenderBlocked, uiT } from "../../index";
-import type { LocaleCode, RawEmail } from "../../index";
+import { uiT } from "../../index";
+import type { LocaleCode, RawEmail, StoredEmail } from "../../index";
+import {
+  clearManualReprocessContext, buildIgnoreContext, markManualReprocessContext,
+} from "./aiPipelineBridge";
+import { resolveStructured } from "./bodyBackfillService";
+import { evaluateIgnoreGate } from "./ignoreGate";
 import { getLlmSuccessCount } from "./llmMonitor";
 import {
   adapter, beginJob, DETECTED_BROWSER_LOCALE, engine, formatCoreError, getJobState,
@@ -7,7 +12,7 @@ import {
 } from "./runtime";
 import {
   cleanForReprocess, isUsableItem, reasonForErrorCode, resetEmailForReprocess,
-  verifyReprocessedEmail, type ReprocessBackup,
+  verifyReprocessedEmail, type ReprocessBackup, type ReprocessClean,
 } from "./reprocessHelpers";
 
 export interface ReprocessResult {
@@ -22,13 +27,35 @@ interface PreparedEntry {
   backup: ReprocessBackup;
 }
 
+interface ReprocessOptions {
+  singleManual?: boolean;
+}
+
 function failureResult(targetIds: readonly string[], message: string): ReprocessResult {
   return { ok: false, processedIds: [], failedIds: [...targetIds], errorMessage: message };
+}
+
+async function readRaw(email: StoredEmail): Promise<RawEmail | null> {
+  try {
+    if (adapter.refetchRawEmail !== undefined) {
+      return await adapter.refetchRawEmail({
+        id: email.id,
+        platformMessageId: email.platformMessageId,
+        headerMessageId: email.headerMessageId,
+        accountId: email.accountId,
+        folderId: email.folderId,
+      });
+    }
+    return await adapter.getRaw(email.platformMessageId || email.id);
+  } catch {
+    return null;
+  }
 }
 
 export async function forceReprocessEmails(
   emailIds: readonly string[],
   locale?: LocaleCode,
+  opts?: ReprocessOptions,
 ): Promise<ReprocessResult> {
   const targetIds = [...new Set(emailIds.filter((id) => id.trim().length > 0))];
   const uiLocale = locale ?? DETECTED_BROWSER_LOCALE;
@@ -40,6 +67,7 @@ export async function forceReprocessEmails(
   const failedIds: string[] = [];
   const reasons: string[] = [];
   const prepared: PreparedEntry[] = [];
+  const manualContextIds: string[] = [];
 
   function markFailed(id: string, reason: string): void {
     if (!failedIds.includes(id)) failedIds.push(id);
@@ -56,6 +84,8 @@ export async function forceReprocessEmails(
   try {
     const config = await store.getConfig(uiLocale);
     const blockedSenders = config.global.blocked_senders;
+    const ignoreCtx = await buildIgnoreContext(store);
+    const single = opts?.singleManual === true || targetIds.length === 1;
     for (const id of targetIds) {
       const email = await store.emails.get(id);
       if (email === undefined) {
@@ -64,24 +94,47 @@ export async function forceReprocessEmails(
       }
       const previousItems = await store.items.where("emailId").equals(id).toArray();
       const backup: ReprocessBackup = { email, items: previousItems.filter(isUsableItem) };
-      if (isSenderBlocked(email.sender, blockedSenders)) {
+      const decision = evaluateIgnoreGate(email, ignoreCtx, { allowSingleManualReprocess: opts?.singleManual === true });
+      if (decision.reason === "blocked_sender" && !single) {
+        await store.emails.put({ ...email, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined });
+        continue;
+      }
+      if (decision.reason === "blocked_sender") {
         const reason = uiT(uiLocale, "detail.reprocessBlocked");
         const status = backup.items.length > 0 ? email.status : "failed";
-        await store.emails.put({
-          ...email, status, errorCode: "SenderBlockedError", errorMsg: reason, isIgnored: false,
-        });
+        await store.emails.put({ ...email, status, errorCode: "SenderBlockedError", errorMsg: reason, isIgnored: false });
         markFailed(id, reason);
         continue;
       }
-      let raw: RawEmail | null = null;
-      try {
-        raw = await adapter.getRaw(email.platformMessageId || email.id);
-      } catch {
-        raw = null;
+      if (decision.ignored) {
+        await store.emails.put({ ...email, isIgnored: true });
+        continue;
       }
-      const cleaned = cleanForReprocess(email, raw, blockedSenders);
+      if (opts?.singleManual === true) {
+        const previousExtractionEmpty = backup.items.every((item) => item.summary.trim().length === 0);
+        markManualReprocessContext(id, previousExtractionEmpty);
+        manualContextIds.push(id);
+      }
+      const raw = await readRaw(email);
+      let clean: ReprocessClean;
+      if (raw !== null) {
+        const cleaned = resolveStructured(email.id, { ...raw, id: email.id }, blockedSenders);
+        clean = {
+          cleanMarkdown: cleaned.cleanMarkdown,
+          rawPlainText: cleaned.rawPlainText,
+          linkMap: cleaned.linkMap,
+          attachments: cleaned.attachments,
+          inlineImageCount: raw.inlineImageCount,
+          largeImages: raw.largeImages,
+          specialType: cleaned.specialType,
+          otpCode: cleaned.otpCode,
+          otpSentence: cleaned.otpSentence,
+        };
+      } else {
+        clean = cleanForReprocess(email, null, blockedSenders);
+      }
       await store.saveEmailItems(id, []);
-      await store.emails.put(resetEmailForReprocess(email, cleaned));
+      await store.emails.put(resetEmailForReprocess(email, clean));
       prepared.push({ id, backup });
     }
 
@@ -120,6 +173,8 @@ export async function forceReprocessEmails(
       }
     }
     if (reasons.length === 0) reasons.push(reason);
+  } finally {
+    for (const id of manualContextIds) clearManualReprocessContext(id);
   }
 
   const errorMessage = failedIds.length === 0
@@ -138,5 +193,5 @@ export async function forceReprocessEmails(
 }
 
 export async function forceReprocessEmail(emailId: string, locale?: LocaleCode): Promise<ReprocessResult> {
-  return forceReprocessEmails([emailId], locale);
+  return forceReprocessEmails([emailId], locale, { singleManual: true });
 }

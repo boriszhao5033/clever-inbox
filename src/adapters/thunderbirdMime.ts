@@ -1,18 +1,29 @@
-﻿import type { AttachmentMeta, LargeImage } from "../types/adapter";
+﻿import type {
+  AttachmentMeta, CalendarEventMeta, ForwardedMessageSummary, IngestionStatus, LargeImage,
+} from "../types/adapter";
 
 export interface TbMimePart {
   contentType?: string | null;
   body?: string | null;
   size?: number | null;
   name?: string | null;
+  partName?: string | null;
   headers?: Record<string, (string | null)[] | null> | null;
   parts?: (TbMimePart | null)[] | null;
+  decryptionStatus?: "none" | "skipped" | "success" | "fail" | string | null;
+}
+
+export interface TbInlineTextPart {
+  contentType?: string | null;
+  content?: string | null;
 }
 
 export interface TbAttachmentInfo {
   name?: string | null;
   contentType?: string | null;
   size?: number | null;
+  partName?: string | null;
+  contentId?: string | null;
 }
 
 export interface ExtractedMimeParts {
@@ -23,9 +34,17 @@ export interface ExtractedMimeParts {
   attachments: AttachmentMeta[];
 }
 
+export interface ExtractedMimeResult extends ExtractedMimeParts {
+  calendarEvent: CalendarEventMeta | null;
+  forwardedMessages: ForwardedMessageSummary[];
+  cidMap: Record<string, string>;
+  ingestionStatus: IngestionStatus;
+  bodySchemaVersion: 2;
+}
+
 export const LARGE_IMAGE_BYTES = 15 * 1024;
 
-const asArray = <T>(value: readonly (T | null | undefined)[] | null | undefined): readonly T[] =>
+export const asArray = <T>(value: readonly (T | null | undefined)[] | null | undefined): readonly T[] =>
   Array.isArray(value)
     ? (value as readonly (T | null | undefined)[]).filter((item): item is T => item != null)
     : [];
@@ -36,9 +55,22 @@ export function headerValue(
 ): string {
   if (headers === null || headers === undefined || typeof headers !== "object") return "";
   for (const [key, values] of Object.entries(headers)) {
-    if (key.toLowerCase() !== name) continue;
+    if (key.toLowerCase() !== name.toLowerCase()) continue;
     const first = asArray(values)[0];
-    return (typeof first === "string" ? first : "").toLowerCase();
+    return (typeof first === "string" ? first : "").trim().toLowerCase();
+  }
+  return "";
+}
+
+export function headerRaw(
+  headers: Record<string, (string | null)[] | null> | null | undefined,
+  name: string,
+): string {
+  if (headers === null || headers === undefined || typeof headers !== "object") return "";
+  for (const [key, values] of Object.entries(headers)) {
+    if (key.toLowerCase() !== name.toLowerCase()) continue;
+    const first = asArray(values)[0];
+    return (typeof first === "string" ? first : "").trim();
   }
   return "";
 }
@@ -64,6 +96,29 @@ export function toDataUrl(contentType: string, body: string | null | undefined):
   return trimmed.startsWith("data:")
     ? trimmed
     : `data:${contentType || "application/octet-stream"};base64,${trimmed.replace(/\s+/g, "")}`;
+}
+
+export function normalizeCid(value: string | null | undefined): string {
+  return typeof value === "string" ? value.trim().replace(/^</, "").replace(/>$/, "").trim() : "";
+}
+
+export function baseContentType(value: string | null | undefined): string {
+  if (typeof value !== "string") return "";
+  const head = value.split(";")[0];
+  return (head ?? "").trim().toLowerCase();
+}
+
+export async function blobToDataUrl(
+  blob: Blob,
+  contentType: string,
+  maxBytes: number = 2 * 1024 * 1024,
+): Promise<string> {
+  if (blob.size <= 0 || blob.size > maxBytes) return "";
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  if (typeof btoa !== "function" || binary.length === 0) return "";
+  return `data:${contentType || "application/octet-stream"};base64,${btoa(binary)}`;
 }
 
 export function extractMimeParts(

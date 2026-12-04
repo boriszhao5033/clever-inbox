@@ -26,13 +26,7 @@ function createTimedSignal(signal: AbortSignal): TimedSignal {
   if (signal.aborted) controller.abort();
   else signal.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), COPILOT_TIMEOUT_MS);
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-    },
-  };
+  return { signal: controller.signal, dispose: () => { clearTimeout(timer); signal.removeEventListener("abort", onAbort); } };
 }
 function asToolName(value: unknown): ToolName | null {
   return typeof value === "string" && TOOL_NAMES.includes(value as ToolName) ? value as ToolName : null;
@@ -42,11 +36,7 @@ function recordOf(value: unknown): Record<string, unknown> {
 }
 function argsOf(value: unknown): Record<string, unknown> {
   if (typeof value !== "string") return recordOf(value);
-  try {
-    return recordOf(extractDirtyJson(value));
-  } catch {
-    return {};
-  }
+  try { return recordOf(extractDirtyJson(value)); } catch { return {}; }
 }
 function parseEnvelope(text: string): ToolCallEnvelope {
   const trimmed = text.trim();
@@ -96,6 +86,8 @@ function assembleTurn(reply: string, traces: readonly ReadToolTrace[], proposals
 }
 function appendStoppedTurn(sessionId: string, locale: LocaleCode, reply: string): void {
   const content = reply.trim().length > 0 ? reply : uiT(locale, "copilot.stoppedNote");
+  const last = findSession(sessionId)?.turns.slice(-1)[0];
+  if (last !== undefined && last.role === "assistant" && last.content === content) return;
   chatActions.appendTurn(sessionId, createTurn("assistant", content, { createdAt: Date.now() }));
 }
 export async function runCopilotTurn(params: {

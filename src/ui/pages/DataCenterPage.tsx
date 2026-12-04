@@ -10,6 +10,7 @@ import {
 } from "../../index";
 import { ArchiveAndBackupSection } from "../components/ArchiveAndBackupSection";
 import { BriefingHistorySection } from "../components/BriefingHistorySection";
+import { DataCenterBackfillSection } from "../components/DataCenterBackfillSection";
 import { engine, formatCoreError, queries } from "../services/runtime";
 import { downloadTextFile } from "../services/workspaceBackup";
 
@@ -181,6 +182,7 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
         </div>
       </section>
 
+      <DataCenterBackfillSection locale={locale} emails={emails} />
       <BriefingHistorySection locale={locale} reports={reports} />
       <ArchiveAndBackupSection locale={locale} emails={emails} items={items} rules={rules} />
     </main>

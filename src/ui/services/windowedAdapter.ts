@@ -1,6 +1,11 @@
-﻿import type {
-  EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail,
+import type {
+  EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail, StoredEmail,
 } from "../../index";
+
+export interface RawFetchedContext {
+  emailId?: string;
+  existingEmail?: StoredEmail;
+}
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted !== true) return;
@@ -10,12 +15,18 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
 }
 
+function isAbortError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
+}
+
 export class WindowedAdapter implements MailAdapter {
   private readonly inner: MailAdapter;
   private readonly getSignal?: () => AbortSignal | undefined;
   private minTimestampFloor = 0;
   private includedAccountIds: readonly string[] | null = null;
   private accountMinTimestamps: Readonly<Record<string, number>> = {};
+  private onRawFetched?: (raw: RawEmail, context?: RawFetchedContext) => void | Promise<void>;
+  private readonly pendingRaw = new Map<string, Promise<void>>();
 
   constructor(inner: MailAdapter, getSignal?: () => AbortSignal | undefined) {
     this.inner = inner;
@@ -44,6 +55,9 @@ export class WindowedAdapter implements MailAdapter {
   getAccountMinTimestamps(): Readonly<Record<string, number>> {
     return this.accountMinTimestamps;
   }
+  setOnRawFetched(hook?: (raw: RawEmail, context?: RawFetchedContext) => void | Promise<void>): void {
+    this.onRawFetched = hook;
+  }
 
   async listAccounts(): Promise<MailAccountInfo[]> {
     return this.inner.listAccounts ? await this.inner.listAccounts() : [];
@@ -69,7 +83,63 @@ export class WindowedAdapter implements MailAdapter {
     throwIfAborted(signal);
     const raw = await this.inner.getRaw(messageId);
     throwIfAborted(signal);
+    this.trackRaw(raw, { emailId: raw.id });
     return raw;
+  }
+
+  async awaitRawPersistence(emailId: string): Promise<void> {
+    const pending = this.pendingRaw.get(emailId);
+    if (pending !== undefined) await pending;
+  }
+
+  async flushRawPersistence(): Promise<void> {
+    await Promise.all([...this.pendingRaw.values()]);
+  }
+
+  async refetchRawEmail(target: {
+    id: string;
+    platformMessageId?: string;
+    headerMessageId?: string;
+    accountId?: string;
+    folderId?: string;
+  }): Promise<RawEmail | null> {
+    const signal = this.getSignal?.();
+    throwIfAborted(signal);
+    let raw: RawEmail | null;
+    try {
+      raw = this.inner.refetchRawEmail !== undefined
+        ? await this.inner.refetchRawEmail(target)
+        : await this.inner.getRaw(target.platformMessageId ?? target.id);
+    } catch (error) {
+      if (signal?.aborted === true || isAbortError(error)) throw error;
+      return null;
+    }
+    throwIfAborted(signal);
+    if (raw === null) return null;
+    const scoped: RawEmail = { ...raw, id: target.id };
+    await this.notifyRaw(scoped, { emailId: target.id });
+    return scoped;
+  }
+
+  private trackRaw(raw: RawEmail, context?: RawFetchedContext): void {
+    const key = (context?.emailId ?? raw.id).trim();
+    if (key.length === 0) {
+      void this.notifyRaw(raw, context);
+      return;
+    }
+    const pending = this.notifyRaw(raw, context).finally(() => {
+      if (this.pendingRaw.get(key) === pending) this.pendingRaw.delete(key);
+    });
+    this.pendingRaw.set(key, pending);
+  }
+
+  private async notifyRaw(raw: RawEmail, context?: RawFetchedContext): Promise<void> {
+    if (this.onRawFetched === undefined) return;
+    try {
+      await this.onRawFetched(raw, context);
+    } catch {
+      return;
+    }
   }
 
   async openInClient(messageId: string): Promise<void> {

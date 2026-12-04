@@ -106,7 +106,7 @@ export function readInitialSnapshot(): ChatSnapshot | null {
     if (sessions.length === 0) return null;
     const active = isRecord(parsed) ? asString(parsed["activeSessionId"]) || asString(parsed["activeId"]) : "";
     const activeSessionId = sessions.some((entry) => entry.id === active) ? active : sessions[0]?.id ?? "";
-    return { sessions, activeSessionId };
+    return { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle" };
   } catch {
     return null;
   }

@@ -5,7 +5,7 @@ import { uiT } from "../src/index";
 import { CopilotSidebar } from "../src/ui/copilot/CopilotSidebar";
 import { SafeMarkdown } from "../src/ui/components/SafeMarkdown";
 import { queries, store } from "../src/ui/services/runtime";
-import { chatActions } from "../src/ui/state/chatStore";
+import { chatActions, findSession, getChatSnapshot } from "../src/ui/state/chatStore";
 import { uiActions } from "../src/ui/state/uiStore";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -173,6 +173,30 @@ describe("copilot UX resilience", () => {
     await unmount(view);
   });
 
+  it("does not append a spurious error turn when unmounted mid-send", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (signal === null || signal === undefined) return;
+      signal.addEventListener("abort", () => {
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        reject(error);
+      }, { once: true });
+    })));
+    chatActions.createSession();
+    const sessionId = getChatSnapshot().activeSessionId;
+    const view = await render(<CopilotSidebar locale="en-US" />);
+    await sendMessage(view, "unmount mid flight");
+    await flush();
+    expect(getChatSnapshot().isSending).toBe(true);
+    await unmount(view);
+    await flush();
+    expect(getChatSnapshot().isSending).toBe(false);
+    const turns = findSession(sessionId)?.turns ?? [];
+    expect(turns.some((turn) => turn.role === "assistant" && turn.error !== undefined)).toBe(false);
+    expect(errorSpy.mock.calls.some((call) => call[0] === "[CleverInbox Copilot]")).toBe(false);
+  });
   it("renders GFM tables and still strips raw HTML", async () => {
     const content = "| Name | Value |\n| --- | --- |\n| Alpha | 1 |\n| Beta | 2 |\n\n<script>alert(1)</script>";
     const view = await render(<SafeMarkdown content={content} />);

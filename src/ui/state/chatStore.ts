@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+﻿import { useSyncExternalStore } from "react";
 import { CHAT_STORAGE_KEY, makeSession, nextId, readInitialSnapshot } from "./chatStoreHelpers";
 
 export type ToolName =
@@ -56,9 +56,14 @@ export interface ChatSession {
   createdAt: number;
 }
 
+export type CopilotPhase = "idle" | "sending" | "compacting";
+
 export interface ChatSnapshot {
   sessions: ChatSession[];
   activeSessionId: string;
+  isSending: boolean;
+  isCompacting: boolean;
+  copilotPhase: CopilotPhase;
 }
 
 const SESSION_WINDOW_CHARS = 12_000;
@@ -67,13 +72,20 @@ const listeners = new Set<Listener>();
 const stored = readInitialSnapshot();
 let state: ChatSnapshot = stored ?? (() => {
   const session = makeSession(1);
-  return { sessions: [session], activeSessionId: session.id };
+  return {
+    sessions: [session],
+    activeSessionId: session.id,
+    isSending: false,
+    isCompacting: false,
+    copilotPhase: "idle",
+  };
 })();
 
 function persist(): void {
   try {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(state));
+    const { sessions, activeSessionId } = state;
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify({ sessions, activeSessionId }));
   } catch {
     return;
   }
@@ -84,6 +96,10 @@ function emit(): void {
 function commit(next: ChatSnapshot): void {
   state = next;
   persist();
+  emit();
+}
+function commitTransient(next: ChatSnapshot): void {
+  state = next;
   emit();
 }
 function subscribe(listener: Listener): () => void {
@@ -99,7 +115,7 @@ function updateSession(sessionId: string, mutator: (session: ChatSession) => Cha
 function createSession(title?: string): ChatSession {
   const session = makeSession(state.sessions.length + 1);
   if (title !== undefined && title.trim().length > 0) session.title = title.trim();
-  commit({ sessions: [...state.sessions, session], activeSessionId: session.id });
+  commit({ ...state, sessions: [...state.sessions, session], activeSessionId: session.id });
   return session;
 }
 function switchSession(sessionId: string): void {
@@ -110,11 +126,11 @@ function deleteSession(sessionId: string): void {
   const remaining = state.sessions.filter((session) => session.id !== sessionId);
   if (remaining.length === 0) {
     const session = makeSession(1);
-    commit({ sessions: [session], activeSessionId: session.id });
+    commit({ ...state, sessions: [session], activeSessionId: session.id });
     return;
   }
   const activeSessionId = state.activeSessionId === sessionId ? remaining[0]?.id ?? "" : state.activeSessionId;
-  commit({ sessions: remaining, activeSessionId });
+  commit({ ...state, sessions: remaining, activeSessionId });
 }
 function appendTurn(sessionId: string, turn: ChatTurn): void {
   updateSession(sessionId, (session) => {
@@ -141,6 +157,32 @@ function applyCompression(sessionId: string, summaryText: string): void {
     turns: session.turns.slice(-2),
   }));
 }
+function setSending(sending: boolean): void {
+  commitTransient({
+    ...state,
+    isSending: sending,
+    copilotPhase: sending ? "sending" : state.isCompacting ? "compacting" : "idle",
+  });
+}
+function setCompacting(compacting: boolean): void {
+  commitTransient({
+    ...state,
+    isCompacting: compacting,
+    copilotPhase: compacting ? "compacting" : state.isSending ? "sending" : "idle",
+  });
+}
+function resetTransientState(): void {
+  commitTransient({ ...state, isSending: false, isCompacting: false, copilotPhase: "idle" });
+}
+export function hydrateChatStore(): void {
+  const next = readInitialSnapshot();
+  if (next !== null) {
+    state = next;
+  } else {
+    state = { ...state, isSending: false, isCompacting: false, copilotPhase: "idle" };
+  }
+  emit();
+}
 export function computeSessionContextPercent(session: ChatSession, extraChars = 800): number {
   let chars = session.compressedSummary.length + Math.max(0, extraChars);
   for (const turn of session.turns) chars += turn.content.length;
@@ -163,8 +205,11 @@ export function findSession(sessionId: string): ChatSession | null {
 }
 export const chatActions = Object.freeze({
   createSession, switchSession, deleteSession, appendTurn, updateProposal, applyCompression,
+  setSending, setCompacting, resetTransientState, hydrate: hydrateChatStore,
 });
 export function useChatState(): ChatSnapshot {
   return useSyncExternalStore(subscribe, getChatSnapshot, getChatSnapshot);
 }
-
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("ci:workspace-imported", () => { hydrateChatStore(); });
+}
