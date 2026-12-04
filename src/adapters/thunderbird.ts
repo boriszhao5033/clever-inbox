@@ -2,11 +2,10 @@ import type { EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail } f
 import { computeEmailId } from "../core/cleaner";
 import { extractFullMimeData } from "./mimeExtractor";
 import {
-  asArray, isAbortError, throwIfAborted,
+  asArray, collectFolders, isAbortError, matchesFolder, primaryFolderType, throwIfAborted,
   type TbAccount, type TbFolder, type TbMessageHeader, type TbMessagePage,
   type ThunderbirdAdapterOptions, type ThunderbirdMessenger,
-} from "./thunderbirdTypes";
-import { collectFolders, matchesFolder, primaryFolderType } from "./thunderbirdFolders";
+} from "./thunderbirdSupport";
 import {
   fillInlineAttachmentData, resolveTargetMessageId, safeListAttachments, safeListInlineTextParts,
   type RefetchTarget,
@@ -16,8 +15,8 @@ import type { TbMimePart } from "./thunderbirdMime";
 export type {
   TbAccount, TbFolder, TbGetFullOptions, TbMessageHeader, TbMessagePage, TbMessageQuery,
   ThunderbirdAdapterOptions, ThunderbirdMessenger,
-} from "./thunderbirdTypes";
-export { throwIfAborted } from "./thunderbirdTypes";
+} from "./thunderbirdSupport";
+export { throwIfAborted } from "./thunderbirdSupport";
 export type { ExtractedMimeParts, ExtractedMimeResult, TbAttachmentInfo, TbInlineTextPart, TbMimePart } from "./thunderbirdMime";
 
 const DEFAULT_FOLDER_TYPES: readonly string[] = ["inbox"];

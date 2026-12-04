@@ -1,11 +1,11 @@
-﻿import { uiT } from "../../index";
+import { uiT } from "../../index";
 import type { GenerateReportParams, LocaleCode, PurgeFilter, ReportFilters } from "../../index";
 import { engine, runReportJob, runRerunJob, store } from "../services/runtime";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
 import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import { memoryActions, type MemoryNote, type MemoryScope } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type ProjectColumn, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
-import type { RulePatchRerunSelection } from "./rulePatchImpact";
+import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

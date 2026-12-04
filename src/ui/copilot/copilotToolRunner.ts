@@ -4,9 +4,9 @@ import { getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
 import { queries } from "../services/runtime";
 import type { ReadToolTrace, ToolProposal } from "../state/chatStore";
-import { nextId } from "../state/chatStoreHelpers";
+import { nextId } from "../state/chatStore";
 import { readMemoryByIdOrQuery } from "../state/memoryStore";
-import type { PlannedToolCall } from "./copilotTypes";
+import type { PlannedToolCall } from "./copilotTools";
 
 export interface ToolRunResult {
   content: string;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, CircleStop, RefreshCw } from "lucide-react";
 import { uiT, type LocaleCode, type ReportTimeScope, type StoredReport, type UiKey } from "../../index";
-import { getSavedReportCheckpointTs } from "../services/briefingCheckpoint";
+import { getSavedReportCheckpointTs } from "../services/runtimeSupport";
 import { queries, runReportJob, stopActiveJob, store, useJobState } from "../services/runtime";
 import { buildIgnoreContext } from "../services/aiPipelineBridge";
 import { filterBriefingCandidates } from "../services/ignoreGate";

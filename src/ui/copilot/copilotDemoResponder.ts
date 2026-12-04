@@ -1,6 +1,6 @@
 import { uiT } from "../../index";
 import type { LocaleCode, PurgeFilter, StoredEmail } from "../../index";
-import type { DemoInput, DemoStep, PlannedToolCall } from "./copilotTypes";
+import type { DemoInput, DemoStep, PlannedToolCall } from "./copilotTools";
 
 function has(text: string, pattern: RegExp): boolean {
   return pattern.test(text);

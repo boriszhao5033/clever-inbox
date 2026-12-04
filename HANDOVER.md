@@ -77,15 +77,15 @@ flowchart LR
 | `src/core/engine.ts` | Frozen facade + read queries | `createCoreEngine`, `createCoreQueries` | 91 |
 | `src/adapters/thunderbird.ts` | Production adapter | `ThunderbirdAdapter`, `ThunderbirdMessenger` | 225 |
 | `src/adapters/mock.ts` | Deterministic test adapter | `MockAdapter`, `DEFAULT_MOCK_EMAILS` | 105 |
-| `src/adapters/mockFixtures.ts` | 6 fixture emails (duplicated HTML) | `DEFAULT_MOCK_EMAILS` | 117 |
+| `src/adapters/mock.ts` | 6 fixture emails (duplicated HTML) | `DEFAULT_MOCK_EMAILS` | 117 |
 | `src/i18n/index.ts` | Locale registry + `t()` | `t`, `registerLocale`, `resolveLocale` | 110 |
 | `src/presets/defaultRules.ts` | 4 localized preset rules | `getPresetRules`, `createDefaultConfig` | 173 |
 | `src/background/index.ts` | Minimal MV3 entry point | constructs `store`, `adapter`, `engine`, `queries` | 35 |
 | `src/index.ts` | Clean barrel export | all public core surface | 52 |
 
-**EN:** `src/core` currently totals 1,881 LOC across 11 files. The original SPEC's "~600–800 LOC" line is a soft guideline; every individual file is under 250 LOC, which is the hard rule. See finding G3.
+**EN:** `src/core` currently totals 1,881 LOC across 11 files. The original SPEC's "~600–800 LOC" line is a soft guideline. Files are now split by module responsibility and cohesion, with no hard per-file line-count ceiling: break up god files that couple many responsibilities, but never fragment a cohesive module just to hit a line target. See finding G3.
 
-**ZH:** `src/core` 目前 11 个文件共 1,881 行。原 SPEC 的“约 600–800 行”是软性指引；硬性规则是单文件小于 250 行，当前全部满足。参见问题 G3。
+**ZH:** `src/core` 目前 11 个文件共 1,881 行。原 SPEC 的“约 600–800 行”是软性指引。文件现在按模块职责与内聚性自然划分，不设硬性行数上限：拆分多职责强耦合的上帝文件，但严禁为了凑行数强行拆碎高内聚模块。参见问题 G3。
 
 ---
 
@@ -447,7 +447,7 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 - `tests/setup.ts` loads `fake-indexeddb/auto` and polyfills `crypto.subtle` with Node `webcrypto`.
 - `scripts/smoke.ts` must inject `window`/`document`/`Node`/`Element`/`HTMLElement` from JSDOM **before** dynamically importing `../src/index`; DOMPurify does not work in bare Node. Do not convert that dynamic import to a static import.
 - The production background context must provide a DOM (`window`/`document`) for DOMPurify. Thunderbird 128's background page does; a future service-worker migration would need a DOM shim.
-- `tests/fixtures/*.html` must stay byte-identical to the corresponding `htmlBody` in `src/adapters/mockFixtures.ts`; `cleaner.test.ts` asserts this. Edit both copies together.
+- `tests/fixtures/*.html` must stay byte-identical to the corresponding `htmlBody` in `src/adapters/mock.ts`; `cleaner.test.ts` asserts this. Edit both copies together.
 
 ---
 
@@ -585,12 +585,12 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 **ZH:** 每次 `syncNew` 都会两次加载全部邮件（中断扫描 + 游标构建），`scanFolder` 会把每个文件夹分页到最多 10,000 页，即使消息早于游标也不会提前停止。大邮箱会变慢。证据：`runner.ts:154-182`、`store.ts:126-136`、`thunderbird.ts:170-196`。
 
 **G2 — Fixture HTML is duplicated (Info).**
-**EN:** The six HTML fixtures exist in `tests/fixtures/*.html` and again inside `src/adapters/mockFixtures.ts`; a test asserts equality. Edit both copies together or the suite fails. Evidence: `cleaner.test.ts:31-37`.
-**ZH:** 六个 HTML 夹具同时存在于 `tests/fixtures/*.html` 与 `src/adapters/mockFixtures.ts`；测试会断言一致。必须同时修改两份，否则测试失败。证据：`cleaner.test.ts:31-37`。
+**EN:** The six HTML fixtures exist in `tests/fixtures/*.html` and again inside `src/adapters/mock.ts`; a test asserts equality. Edit both copies together or the suite fails. Evidence: `cleaner.test.ts:31-37`.
+**ZH:** 六个 HTML 夹具同时存在于 `tests/fixtures/*.html` 与 `src/adapters/mock.ts`；测试会断言一致。必须同时修改两份，否则测试失败。证据：`cleaner.test.ts:31-37`。
 
 **G3 — Core exceeds the SPEC's soft LOC target (Info).**
-**EN:** `src/core` is 1,881 LOC versus the SPEC's “~600–800” guideline. Each file is under 250 LOC, and the extra modules (`prompts`, `scopeFilter`, `exporter`, `runnerState`) were added by the §9 addendum or Phase 3.5. No functional defect, but the “minimal core” claim should be read as “modular, not tiny”.
-**ZH:** `src/core` 为 1,881 行，超过 SPEC 的“约 600–800”指引。每个文件均小于 250 行，额外模块（`prompts`、`scopeFilter`、`exporter`、`runnerState`）由第 9 节补充规范或 Phase 3.5 引入。不是功能缺陷，但“核心极简”应理解为“模块化，而非体积小”。
+**EN:** `src/core` is 1,881 LOC versus the SPEC's “~600–800” guideline. Files are organized by module responsibility and cohesion with no hard per-file line-count ceiling; the extra modules (`prompts`, `scopeFilter`, `exporter`, `runnerState`) were added by the §9 addendum or Phase 3.5. No functional defect, but the “minimal core” claim should be read as “modular, not tiny”.
+**ZH:** `src/core` 为 1,881 行，超过 SPEC 的“约 600–800”指引。文件按模块职责与内聚性自然划分，不设硬性行数上限；额外模块（`prompts`、`scopeFilter`、`exporter`、`runnerState`）由第 9 节补充规范或 Phase 3.5 引入。不是功能缺陷，但“核心极简”应理解为“模块化，而非体积小”。
 
 **G4 — No lint script (Info).**
 **EN:** There is no ESLint/Prettier gate; `tsc --noEmit` is the static gate. Keep the zero-`any` / zero-`@ts-ignore` discipline by review.
@@ -618,7 +618,7 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 **ZH:** 解除冻结后请遵循以下规则。
 
 1. **Do not change frozen contracts without explicit approval / 未经明确批准不要修改冻结契约.** `src/types/*`, the six commands, `MailAdapter`, DB v1 schema, and existing `I18nKey`s.
-2. **Keep every source file under 250 LOC / 每个源文件保持在 250 行以内.** Split by responsibility.
+2. **Split files by module responsibility and cohesion, with no hard line-count ceiling / 按模块职责与内聚性自然划分文件，不设硬性行数上限.** Break up god files that couple many responsibilities, but never fragment a cohesive module just to hit a line target. / 严禁为了凑行数强行拆碎高内聚模块，同时避免出现多职责强耦合的上帝文件。
 3. **No `any`, no `@ts-ignore`, no `@ts-expect-error` / 禁止 `any`、`@ts-ignore`、`@ts-expect-error`.** `strict` + `noUncheckedIndexedAccess` stay on.
 4. **Run all four gates / 跑完四个门禁.** `npm run typecheck`, `npm test`, `npm run build`, `npm run smoke`.
 5. **New preset rule / 新增预设规则:** add to `src/presets/defaultRules.ts`, keep localized EN/ZH text and field labels, update tests. Existing user configs are not migrated automatically.

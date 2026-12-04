@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { uiT, type LocaleCode, type MailAccountInfo } from "../../index";
-import { setAccountAiMinDate, useAccountAiMinDates } from "../services/briefingCheckpoint";
+import { setAccountAiMinDate, useAccountAiMinDates } from "../services/runtimeSupport";
 import { listAvailableAccounts } from "../services/runtime";
 
 export interface AccountAiDateSectionProps {

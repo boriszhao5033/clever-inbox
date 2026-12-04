@@ -1,6 +1,4 @@
 import type { LocaleCode } from "../types/i18n";
-import { uiBriefingEn } from "./uiBriefingEn";
-import { uiBriefingZh } from "./uiBriefingZh";
 import { uiCopilotEn } from "./uiCopilotEn";
 import { uiCopilotZh } from "./uiCopilotZh";
 import { uiShellEn } from "./uiShellEn";
@@ -14,7 +12,6 @@ export const UI_EN_US = {
   ...uiShellEn,
   ...uiSettingsEn,
   ...uiWorkspaceEn,
-  ...uiBriefingEn,
   ...uiCopilotEn,
 } as const;
 
@@ -24,7 +21,6 @@ const UI_ZH_CN: Record<UiKey, string> = {
   ...uiShellZh,
   ...uiSettingsZh,
   ...uiWorkspaceZh,
-  ...uiBriefingZh,
   ...uiCopilotZh,
 };
 

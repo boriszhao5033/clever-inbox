@@ -1,3 +1,6 @@
+import { useSyncExternalStore } from "react";
+import { tokenActions } from "../state/tokenStore";
+import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
 import {
   CoreEngineError, PatchValidationError, resolveLocale, t, uiT,
 } from "../../index";
@@ -104,4 +107,150 @@ export function collectAvailableAccounts(
     merged.set(email.accountId, { id: email.accountId, name: email.accountName || email.accountId });
   }
   return [...merged.values()];
+}
+
+let llmAttemptCount = 0;
+let llmSuccessCount = 0;
+
+export function getLlmAttemptCount(): number {
+  return llmAttemptCount;
+}
+
+export function getLlmSuccessCount(): number {
+  return llmSuccessCount;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function usageTokens(payload: unknown): number {
+  if (!isRecord(payload) || !isRecord(payload["usage"])) return 0;
+  const usage = payload["usage"];
+  const total = usage["total_tokens"];
+  if (typeof total === "number" && Number.isFinite(total) && total > 0) return Math.round(total);
+  const prompt = usage["prompt_tokens"];
+  const completion = usage["completion_tokens"];
+  if (typeof prompt !== "number" || !Number.isFinite(prompt) || typeof completion !== "number" || !Number.isFinite(completion)) return 0;
+  const sum = prompt + completion;
+  return sum > 0 ? Math.round(sum) : 0;
+}
+
+async function recordResponseUsage(response: Response, requestBody: BodyInit | null | undefined): Promise<void> {
+  const text = await response.text();
+  let tokens = 0;
+  try { tokens = usageTokens(JSON.parse(text) as unknown); } catch { tokens = 0; }
+  if (tokens <= 0) {
+    const requestChars = typeof requestBody === "string" ? requestBody.length : 0;
+    tokens = Math.ceil((requestChars + text.length) / 4);
+  }
+  if (tokens > 0) tokenActions.recordTokens(tokens);
+}
+
+export async function monitoredFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  llmAttemptCount += 1;
+  const response = isDemoEndpoint(input) ? await handleDemoFetch(input, init) : await globalThis.fetch(input, init);
+  if (response.ok) {
+    llmSuccessCount += 1;
+    void recordResponseUsage(response.clone(), init?.body).catch(() => undefined);
+  }
+  return response;
+}
+
+export const LAST_REPORT_CHECKPOINT_KEY = "ci.lastReportCheckpointTs";
+export const ACCOUNT_AI_MIN_DATE_KEY = "ci.accountAiMinDates";
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function readStorage(key: string): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(key, value);
+  } catch {
+    return;
+  }
+}
+function removeStorage(key: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.removeItem(key);
+  } catch {
+    return;
+  }
+}
+
+export function getSavedReportCheckpointTs(): number {
+  const raw = readStorage(LAST_REPORT_CHECKPOINT_KEY);
+  const value = raw === null ? Number.NaN : Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : 0;
+}
+export function saveReportCheckpointTs(ts: number): void {
+  if (!Number.isFinite(ts) || ts <= 0) return;
+  writeStorage(LAST_REPORT_CHECKPOINT_KEY, String(Math.max(getSavedReportCheckpointTs(), ts)));
+}
+export function clearSavedReportCheckpointTs(): void {
+  removeStorage(LAST_REPORT_CHECKPOINT_KEY);
+}
+
+function parseAccountDates(raw: string | null): Record<string, string> {
+  if (raw === null || raw.trim().length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const result: Record<string, string> = {};
+    for (const [accountId, value] of Object.entries(parsed)) {
+      if (typeof value === "string" && ISO_DATE.test(value)) result[accountId] = value;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+function readAccountDates(): Record<string, string> {
+  return parseAccountDates(readStorage(ACCOUNT_AI_MIN_DATE_KEY));
+}
+
+let hookSnapshot: Record<string, string> | null = null;
+const accountDateListeners = new Set<() => void>();
+function getHookSnapshot(): Record<string, string> {
+  if (hookSnapshot === null) hookSnapshot = readAccountDates();
+  return hookSnapshot;
+}
+function subscribeAccountDates(listener: () => void): () => void {
+  accountDateListeners.add(listener);
+  return () => {
+    accountDateListeners.delete(listener);
+  };
+}
+
+export function getAccountAiMinDates(): Record<string, string> {
+  return { ...readAccountDates() };
+}
+export function setAccountAiMinDate(accountId: string, isoDate: string | null): Record<string, string> {
+  const next = { ...readAccountDates() };
+  if (isoDate === null || !ISO_DATE.test(isoDate)) delete next[accountId];
+  else next[accountId] = isoDate;
+  hookSnapshot = next;
+  writeStorage(ACCOUNT_AI_MIN_DATE_KEY, JSON.stringify(next));
+  for (const listener of accountDateListeners) listener();
+  return { ...next };
+}
+export function getAccountAiMinTimestamps(): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const [accountId, isoDate] of Object.entries(readAccountDates())) {
+    const timestamp = new Date(`${isoDate}T00:00:00`).getTime();
+    if (Number.isFinite(timestamp) && timestamp > 0) result[accountId] = timestamp;
+  }
+  return result;
+}
+export function useAccountAiMinDates(): Record<string, string> {
+  return useSyncExternalStore(subscribeAccountDates, getHookSnapshot, getHookSnapshot);
 }

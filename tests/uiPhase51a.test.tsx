@@ -8,13 +8,13 @@ import {
   clearSavedReportCheckpointTs,
   getSavedReportCheckpointTs,
   saveReportCheckpointTs,
-} from "../src/ui/services/briefingCheckpoint";
+} from "../src/ui/services/runtimeSupport";
 import {
   DAY_MS,
   MAX_YEARS,
   computeScopeCutoff,
   getScopeTier,
-} from "../src/ui/components/syncScopeHelpers";
+} from "../src/ui/components/SyncScopeControls";
 import {
   SCALE_ITEM_LIMIT,
   SCALE_SPAN_MS,

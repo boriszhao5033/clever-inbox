@@ -3,8 +3,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type MailAccountInfo } from "../../index";
 import { listAvailableAccounts, runSyncJob, store } from "../services/runtime";
 import { SyncScopeControls } from "./SyncScopeControls";
-import type { SyncScopeValue } from "./syncScopeHelpers";
-import { computeScopeCutoff, defaultSyncScopeValue, getScopeTier } from "./syncScopeHelpers";
+import type { SyncScopeValue } from "./SyncScopeControls";
+import { computeScopeCutoff, defaultSyncScopeValue, getScopeTier } from "./SyncScopeControls";
 
 export interface SyncScopeModalProps {
   open: boolean;

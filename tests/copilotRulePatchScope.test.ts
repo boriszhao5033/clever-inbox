@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExtractedItem, StoredEmail } from "../src/index";
-import { analyzeRulePatch, buildRulePatchScopeOptions } from "../src/ui/copilot/rulePatchImpact";
+import { analyzeRulePatch, buildRulePatchScopeOptions } from "../src/ui/copilot/RulePatchScopeSection";
 
 const NOW = Date.UTC(2026, 11, 4, 12);
 const DAY = 24 * 60 * 60 * 1_000;

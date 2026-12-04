@@ -1,11 +1,11 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { uiT } from "../../index";
 import type { LocaleCode, UiKey } from "../../index";
 import { stopActiveJob, useJobState } from "../services/runtime";
 import type { StateChangingTool, ToolProposal } from "../state/chatStore";
 import { applyToolProposal, dismissToolProposal, undoToolProposal } from "./copilotApply";
 import { RulePatchScopeSection } from "./RulePatchScopeSection";
-import type { RulePatchRerunSelection } from "./rulePatchImpact";
+import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
 
 export interface ToolConfirmCardProps {
   locale: LocaleCode;

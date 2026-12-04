@@ -1,5 +1,5 @@
-﻿import type { CleverInboxStore, ExtractedItem, GenerateReportParams, LocaleCode, StoredEmail } from "../../index";
-import { getAccountAiMinTimestamps } from "./briefingCheckpoint";
+import type { CleverInboxStore, ExtractedItem, GenerateReportParams, LocaleCode, StoredEmail } from "../../index";
+import { getAccountAiMinTimestamps } from "./runtimeSupport";
 import { distillCompactHtml, shouldTriggerCompactHtml } from "./compactHtmlDistiller";
 import { getCachedStructured } from "./bodyBackfillService";
 import { getEmailBodyExt, type StoredEmailBodyExt } from "./emailBodyStore";

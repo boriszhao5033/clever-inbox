@@ -1,5 +1,5 @@
 import type { CustomField, Rule } from "../../index";
-import { DEMO_RULE_NAMES } from "./demoFixtureTypes";
+import { DEMO_RULE_NAMES } from "./demoFixtures";
 
 function field(
   key: string,

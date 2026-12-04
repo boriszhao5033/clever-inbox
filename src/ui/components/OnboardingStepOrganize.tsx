@@ -6,8 +6,8 @@ import { estimateHistoryScope, type HistoryEstimateResult } from "../services/hi
 import { adapter, listAvailableAccounts, runSyncJob, stopActiveJob, store, useJobState } from "../services/runtime";
 import { uiActions, useUiState } from "../state/uiStore";
 import { SyncScopeControls } from "./SyncScopeControls";
-import type { SyncScopeValue } from "./syncScopeHelpers";
-import { computeScopeCutoff, defaultSyncScopeValue, getScopeTier } from "./syncScopeHelpers";
+import type { SyncScopeValue } from "./SyncScopeControls";
+import { computeScopeCutoff, defaultSyncScopeValue, getScopeTier } from "./SyncScopeControls";
 
 export interface OnboardingStepOrganizeProps {
   locale: LocaleCode;

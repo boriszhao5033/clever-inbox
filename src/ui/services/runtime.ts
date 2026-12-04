@@ -9,8 +9,8 @@ import type {
 } from "../../index";
 import { getTokenSnapshot, tokenActions } from "../state/tokenStore";
 import { buildScopedBackgroundMemory } from "../state/memoryStore";
-import { monitoredFetch } from "./llmMonitor";
-import { getAccountAiMinTimestamps, getSavedReportCheckpointTs, saveReportCheckpointTs } from "./briefingCheckpoint";
+import { monitoredFetch } from "./runtimeSupport";
+import { getAccountAiMinTimestamps, getSavedReportCheckpointTs, saveReportCheckpointTs } from "./runtimeSupport";
 import { WindowedAdapter } from "./windowedAdapter";
 import { createPipelineFetch } from "./aiPipelineBridge";
 import { createPipelineEngine } from "./pipelineEngine";
@@ -33,6 +33,11 @@ export {
   detectMailClient, formatCoreError, resolveReportScope, syncUnloadGuard,
 } from "./runtimeSupport";
 export { forceReprocessEmail, forceReprocessEmails } from "./reprocessService";
+export {
+  ACCOUNT_AI_MIN_DATE_KEY, LAST_REPORT_CHECKPOINT_KEY, clearSavedReportCheckpointTs,
+  getAccountAiMinDates, getAccountAiMinTimestamps, getLlmAttemptCount, getLlmSuccessCount,
+  getSavedReportCheckpointTs, monitoredFetch, saveReportCheckpointTs, setAccountAiMinDate, useAccountAiMinDates,
+} from "./runtimeSupport";
 
 export const isMailClientEnv = detectMailClient();
 export const store = new CleverInboxStore();

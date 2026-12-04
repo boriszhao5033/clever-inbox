@@ -9,7 +9,7 @@ import { AccountAiDateSection } from "../src/ui/components/AccountAiDateSection"
 import { InboxListPane } from "../src/ui/components/InboxListPane";
 import { runCopilotTurn } from "../src/ui/copilot/copilotTools";
 import { ProjectsPage } from "../src/ui/pages/ProjectsPage";
-import { ACCOUNT_AI_MIN_DATE_KEY, getAccountAiMinDates, getAccountAiMinTimestamps, setAccountAiMinDate } from "../src/ui/services/briefingCheckpoint";
+import { ACCOUNT_AI_MIN_DATE_KEY, getAccountAiMinDates, getAccountAiMinTimestamps, setAccountAiMinDate } from "../src/ui/services/runtimeSupport";
 import {
   EMPTY_INBOX_FILTERS, countActiveInboxFilters, filterAndRankEmails, fuzzyMatchEmail, runLocalEmailSearchTool,
 } from "../src/ui/services/emailSearch";
@@ -17,7 +17,7 @@ import { queries, store } from "../src/ui/services/runtime";
 import { WindowedAdapter } from "../src/ui/services/windowedAdapter";
 import { chatActions, findSession } from "../src/ui/state/chatStore";
 import { getProjectsSnapshot, projectActions } from "../src/ui/state/projectStore";
-import { readProjects } from "../src/ui/state/projectStoreHelpers";
+import { readProjects } from "../src/ui/state/projectStore";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 if (typeof localStorage === "undefined") {

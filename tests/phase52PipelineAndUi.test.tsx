@@ -17,12 +17,12 @@ import { bodyStore, getEmailBodyExt, saveEmailBodyExt, type StoredEmailBodyExt }
 import type { CleaningTelemetry } from "../src/ui/services/emailContentCleaner";
 import { createPipelineEngine } from "../src/ui/services/pipelineEngine";
 import { evaluateIgnoreGate, filterBriefingCandidates, type IgnoreGateContext } from "../src/ui/services/ignoreGate";
-import { setAccountAiMinDate } from "../src/ui/services/briefingCheckpoint";
-import { getLlmSuccessCount } from "../src/ui/services/llmMonitor";
+import { setAccountAiMinDate } from "../src/ui/services/runtimeSupport";
+import { getLlmSuccessCount } from "../src/ui/services/runtimeSupport";
 import { createMicroSummaryItem } from "../src/ui/services/microSummaryService";
 import { stopActiveJob, store } from "../src/ui/services/runtime";
 import { chatActions, getChatSnapshot } from "../src/ui/state/chatStore";
-import { CHAT_STORAGE_KEY } from "../src/ui/state/chatStoreHelpers";
+import { CHAT_STORAGE_KEY } from "../src/ui/state/chatStore";
 import { getProjectsSnapshot, projectActions, type TrackedProject } from "../src/ui/state/projectStore";
 
 const runtimeMocks = vi.hoisted(() => ({

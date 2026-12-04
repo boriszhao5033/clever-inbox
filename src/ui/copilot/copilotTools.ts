@@ -5,13 +5,39 @@ import {
 } from "../services/copilotRuntime";
 import { queries } from "../services/runtime";
 import { chatActions, createTurn, findSession, type ChatTurn, type ReadToolTrace, type ToolName, type ToolProposal } from "../state/chatStore";
-import { getMemorySnapshot } from "../state/memoryStore";
-import { getProjectsSnapshot } from "../state/projectStore";
-import { getUiSnapshot } from "../state/uiStore";
-import { buildCopilotContext } from "./copilotContext";
+import { getMemorySnapshot, type MemoryNote } from "../state/memoryStore";
+import { getProjectsSnapshot, type TrackedProject } from "../state/projectStore";
+import { getUiSnapshot, type ViewportContext } from "../state/uiStore";
+import { buildCopilotContext, type CopilotContextBundle } from "./copilotContext";
 import { buildDemoStep } from "./copilotDemoResponder";
 import { executeToolCall } from "./copilotToolRunner";
-import type { PlannedToolCall, ToolCallEnvelope } from "./copilotTypes";
+
+export interface PlannedToolCall {
+  tool: ToolName;
+  args: Record<string, unknown>;
+}
+export interface ToolCallEnvelope {
+  calls: PlannedToolCall[];
+  reply: string | null;
+}
+export interface DemoInput {
+  userPrompt: string;
+  locale: LocaleCode;
+  viewport: ViewportContext;
+  context: CopilotContextBundle;
+  config: RulesConfig;
+  emails: readonly StoredEmail[];
+  items: readonly ExtractedItem[];
+  projects: readonly TrackedProject[];
+  memory: readonly MemoryNote[];
+  priorTraces: readonly ReadToolTrace[];
+  proposalCount: number;
+  lastResult: { tool: ToolName; content: string } | null;
+}
+export interface DemoStep {
+  calls: PlannedToolCall[];
+  reply: string | null;
+}
 
 export const MAX_TOOL_CALLS_PER_TURN = 5;
 export const COPILOT_TIMEOUT_MS = 65_000;

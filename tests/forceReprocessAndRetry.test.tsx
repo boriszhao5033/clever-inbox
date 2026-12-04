@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDefaultConfig, uiT, type ExtractedItem, type StoredEmail } from "../src/index";
 import { EmailDetailSplitPane } from "../src/ui/components/EmailDetailSplitPane";
 import { StatusBar } from "../src/ui/components/StatusBar";
-import { getLlmAttemptCount, getLlmSuccessCount } from "../src/ui/services/llmMonitor";
+import { getLlmAttemptCount, getLlmSuccessCount } from "../src/ui/services/runtimeSupport";
 import { forceReprocessEmail, getJobState, queries, stopActiveJob, store } from "../src/ui/services/runtime";
 import { uiActions } from "../src/ui/state/uiStore";
 

@@ -414,7 +414,7 @@ applyPatch(patchJson, selectedOpIndices?)
 9.3 Subagent Execution Guardrails (Orchestrator: Gemini / Coder: DeepSeek Flash) / 双模型协作防漂移约束
 Orchestrator Responsibility: Break each Phase into atomic, single-file or single-module tasks before delegating to subagents. Define exact exported function signatures and test assertions upfront.
 
-Subagent File Size Limit: Keep every source file under ~250 LOC. Split cleanly if a module grows larger.
+Module Cohesion Principle: Split files by module responsibility and cohesion, with no hard line-count ceiling. Never break a cohesive module into fragments just to hit a line target, and avoid god files that couple many unrelated responsibilities.
 
 Type-Lock Rule: After Phase 1 passes, subagents MUST NOT weaken tsconfig.json, introduce any / @ts-ignore, or alter existing signatures in src/types/* without Orchestrator approval.
 

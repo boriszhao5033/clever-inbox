@@ -1,9 +1,8 @@
 import type {
   AttachmentMeta, CalendarEventMeta, ForwardedMessageSummary, IngestionStatus, LargeImage,
 } from "../types/adapter";
-import { parseIcsCalendarEvent } from "./icsCalendar";
 import {
-  LARGE_IMAGE_BYTES, asArray, baseContentType, disposition, estimateBytes, headerRaw, normalizeCid, toDataUrl,
+  LARGE_IMAGE_BYTES, asArray, baseContentType, disposition, estimateBytes, headerRaw, normalizeCid, parseIcsCalendarEvent, toDataUrl,
   type ExtractedMimeResult, type TbAttachmentInfo, type TbInlineTextPart, type TbMimePart,
 } from "./thunderbirdMime";
 
