@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, Phase 3.5 hardened / 核心已冻结，Phase 3.5 已加固** · Target: **v2 UI milestone / v2 界面里程碑**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.4 verified / 核心已冻结，v0.1.4 已验证** · Target: **v0.1.4 workspace and Copilot / v0.1.4 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -538,3 +538,67 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 - [ ] 重试入口对带 `errorCode` 的行调用 `rerunAI`，包括 `status: "tier1_done"` 的行。
 - [ ] `checkpointEligible: false` 的报告绝不作为 `since_last_report` 游标。
 - [ ] 核心签名、Schema 与 `tsconfig.json` 保持不变。
+﻿
+## 7. v0.1.4 Addendum / v0.1.4 补充契约
+
+**EN:** This addendum records the shipped v0.1.4 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible.
+
+**ZH：** 本补充记录已交付的 v0.1.4 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。
+
+### 7.1 Documentation Index / 文档索引
+
+- Authoritative AI contract: [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md).
+- The AI contract covers tool permissions, all eight tool inputs, data entities, the ignore gate, the two local databases, pipeline prompts, and export bundles.
+- Built-in manuals: `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md`.
+- The UI may read docs through `src/docs/index.ts` (`getManualMarkdown`, `getAiInterfaceSpecMarkdown`); UI code must not deep-import core modules for documentation.
+
+### 7.2 Copilot Tool Registry / Copilot 工具注册表
+
+**EN:** `src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the eight registered tools. `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt list, and `copilotTools.ts` derives `TOOL_NAMES` from the registry. The UI must not hardcode a separate tool list.
+
+**ZH：** `src/ui/copilot/copilotToolSpecs.ts` 导出 `COPILOT_TOOL_SPECS`，是八个已注册工具的单一事实源。`copilotContext.ts` 的 `buildToolProtocolSection()` 生成系统提示词工具列表，`copilotTools.ts` 从注册表派生 `TOOL_NAMES`。UI 不得再维护另一份硬编码工具列表。
+
+| Tool | Permission | Contract notes |
+| --- | --- | --- |
+| `read_manual` | `read-only` | `query?` and `source?: "manual" \| "ai_spec"`; defaults to the user manual. |
+| `read_memory` | `read-only` | `idOrQuery?`, `id?`, `query?`; at most 6 notes. |
+| `search_local_emails` | `read-only` | Fuzzy text plus sender, rule ids, priorities, dates, attachments, manual lock, account; `limit` default 8, clamp 1..20. |
+| `propose_rule_patch` | `propose-then-confirm` | Pending proposal, per-operation checkboxes, rerun scope `future \| matched \| 7d \| 30d`, snapshot undo. |
+| `write_memory` | `propose-then-confirm` | Title cap 120, content cap 2000, scoped note, undo toast. |
+| `organize_project_table` | `propose-then-confirm` | Optional `setName`, manual-cell protection, snapshot undo. |
+| `generate_custom_report` | `propose-then-confirm` | Custom briefing, ignore gate, `checkpointEligible: false`. |
+| `propose_local_cleanup` | `propose-then-confirm` | Staged local cleanup preview, frozen ids, local databases only. |
+
+### 7.3 Project Sets and Manual Protection / 项目集与人工保护
+
+**EN:** `TrackedProject.setName?: string` groups projects into sets. Projects with `isIgnored: true`, or projects whose entire set is ignored, fold into the bottom group and are skipped by the ignore gate. `organize_project_table` may carry `setName`; when applied to an existing project it calls `projectActions.setProjectSet`. `manuallyEditedCells` remains the protection contract: AI refreshes keep every manually edited cell value.
+
+**ZH：** `TrackedProject.setName?: string` 用于把专项归入项目集。`isIgnored: true` 的专项，或整个项目集都被忽略的专项，会折叠到列表底部，并被忽略闸门跳过。`organize_project_table` 可携带 `setName`；应用到已有专项时调用 `projectActions.setProjectSet`。`manuallyEditedCells` 仍是保护契约：AI 刷新会保留每个被人工编辑过的单元格值。
+
+### 7.4 Local Storage and Cleanup / 本地存储与清理
+
+**EN:** v0.1.4 uses two local databases: `CleverInboxDB` (mail metadata, items, reports, config, snapshots, duplicate-prevention records, sync rewinds) and `CleverInboxBodyDB` (schema-v2 extended body: `bodyHtml`, `bodyPlain`, `cleanViewMarkdown`, `attachmentsMeta`, `calendarEvent`, `forwardedMessages`, `cidMap`, `ingestionStatus`, `telemetry`). Cleanup never touches original mail; it only removes plugin-local records and may write duplicate-prevention records.
+
+**ZH：** v0.1.4 使用两个本地数据库：`CleverInboxDB`（邮件元数据、条目、报告、配置、快照、防重导记录、同步回退）与 `CleverInboxBodyDB`（v2 扩展正文：`bodyHtml`、`bodyPlain`、`cleanViewMarkdown`、`attachmentsMeta`、`calendarEvent`、`forwardedMessages`、`cidMap`、`ingestionStatus`、`telemetry`）。清理绝不触碰原始邮件，只删除插件本地记录，并可能写入防重导记录。
+
+### 7.5 Ignore Gate and Usage Guard / 忽略闸门与用量守护
+
+**EN:** `IgnoreGate` reasons evaluate in this order: manual email, manual item, blocked sender, deterministic rule, ignored project, ignored project set, and before-account-min-date. Per-account earliest AI dates live in `ci.accountAiMinDates`. Skips consume zero model requests. The daily briefing checkpoint is `ci.reportCheckpointTs`; custom and filtered reports must stay `checkpointEligible: false`. The daily soft cap pauses background calls and offers a one-click reset.
+
+**ZH：** `IgnoreGate` 原因按以下顺序判断：手动忽略邮件、手动忽略条目、屏蔽发件人、确定性规则、已忽略专项、已忽略项目集、早于账户最早日期。按账户最早 AI 日期保存在 `ci.accountAiMinDates`。跳过不消耗任何模型请求。每日简报检查点为 `ci.reportCheckpointTs`；定制与过滤报告必须保持 `checkpointEligible: false`。每日软上限会暂停后台调用，并提供一键重置。
+
+### 7.6 Checklist Additions / 检查清单补充
+
+- [ ] Every Copilot tool comes from `COPILOT_TOOL_SPECS`; no second tool list exists.
+- [ ] Read-only tools never write; state-changing tools return `status: "pending"` first.
+- [ ] `read_manual` defaults to the user manual and only uses `ai_spec` when requested.
+- [ ] Project tables preserve `manuallyEditedCells` and honor optional `setName`.
+- [ ] Cleanup touches only local databases and never original mail.
+- [ ] Custom and filtered reports never advance the daily checkpoint.
+
+- [ ] 所有 Copilot 工具都来自 `COPILOT_TOOL_SPECS`，不存在第二份工具列表。
+- [ ] 只读工具绝不写入；状态变更工具先返回 `status: "pending"`。
+- [ ] `read_manual` 默认返回用户手册，仅在请求时读取 `ai_spec`。
+- [ ] 项目表保留 `manuallyEditedCells`，并支持可选 `setName`。
+- [ ] 清理只触碰本地数据库，绝不触碰原始邮件。
+- [ ] 定制与过滤报告绝不推进每日检查点。

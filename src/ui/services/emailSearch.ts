@@ -111,6 +111,13 @@ export function countActiveInboxFilters(filters: InboxFilterState): number {
 }
 
 function asString(value: unknown): string { return typeof value === "string" ? value : ""; }
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : [];
+}
+function asPriorityArray(value: unknown): RulePriority[] {
+  return asStringArray(value).filter((entry): entry is RulePriority => entry === "high" || entry === "medium" || entry === "low");
+}
+function asBoolean(value: unknown): boolean { return value === true; }
 function clampLimit(value: unknown): number {
   const parsed = typeof value === "number" ? Math.floor(value) : 8;
   return Number.isFinite(parsed) ? Math.min(20, Math.max(1, parsed)) : 8;
@@ -127,14 +134,29 @@ export async function runLocalEmailSearchTool(args: Record<string, unknown>, loc
   ]);
   const itemsByEmail = new Map<string, ExtractedItem[]>();
   for (const item of items) { const list = itemsByEmail.get(item.emailId); if (list === undefined) itemsByEmail.set(item.emailId, [item]); else list.push(item); }
-  const ruleId = asString(args["ruleId"]);
-  const filters: InboxFilterState = { ...EMPTY_INBOX_FILTERS, ruleIds: ruleId.length > 0 ? [ruleId] : [], senderQuery: asString(args["sender"]), dateFrom: asString(args["fromDate"]), dateTo: asString(args["toDate"]) };
-  const results = filterAndRankEmails(emails, itemsByEmail, config.rules, { activeAccount: null, searchQuery: asString(args["query"]), filters }).slice(0, clampLimit(args["limit"]));
+  const legacyRuleId = asString(args["ruleId"]);
+  const ruleIds = [...new Set([...(legacyRuleId.length > 0 ? [legacyRuleId] : []), ...asStringArray(args["ruleIds"])])];
+  const accountId = asString(args["accountId"]);
+  const filters: InboxFilterState = {
+    ...EMPTY_INBOX_FILTERS,
+    ruleIds,
+    priorities: asPriorityArray(args["priorities"]),
+    senderQuery: asString(args["sender"]),
+    dateFrom: asString(args["fromDate"] ?? args["dateFrom"]),
+    dateTo: asString(args["toDate"] ?? args["dateTo"]),
+    hasAttachments: asBoolean(args["hasAttachments"]),
+    onlyLocked: asBoolean(args["onlyLocked"]),
+  };
+  const results = filterAndRankEmails(emails, itemsByEmail, config.rules, {
+    activeAccount: accountId.length > 0 ? accountId : null,
+    searchQuery: asString(args["query"]),
+    filters,
+  }).slice(0, clampLimit(args["limit"]));
   if (results.length === 0) return { content: uiT(locale, "tool.searchEmailsEmpty"), count: 0 };
   const lines = results.map((email, index) => {
     const primary = (itemsByEmail.get(email.id) ?? [])[0];
     const excerpt = safeExcerpt(primary?.summary || primary?.reason || email.cleanMarkdown || email.rawPlainText);
-    return `${index + 1}. ${email.subject} — ${email.sender} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${excerpt}`;
+    return `${index + 1}. ${email.subject} 鈥?${email.sender} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${excerpt}`;
   });
   return { content: `${uiT(locale, "tool.searchEmailsHeader", { count: results.length })}\n${lines.join("\n")}`, count: results.length };
 }

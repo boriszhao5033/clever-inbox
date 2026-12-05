@@ -15,7 +15,8 @@ function topicFrom(prompt: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 48) : "Assistant Category";
 }
 function manualCall(prompt: string): PlannedToolCall {
-  return { tool: "read_manual", args: { query: prompt } };
+  const wantsSpec = /ai spec|interface spec|capability spec|工具规范|接口规范|能力规范/i.test(prompt);
+  return { tool: "read_manual", args: wantsSpec ? { query: prompt, source: "ai_spec" } : { query: prompt } };
 }
 function memoryReadCall(prompt: string, input: DemoInput): PlannedToolCall {
   const match = input.memory.find((note) => prompt.toLowerCase().includes(note.title.toLowerCase()));

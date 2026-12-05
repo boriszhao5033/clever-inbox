@@ -43,6 +43,7 @@ export const uiCopilotZh = {
   "tool.rulePatchRerunResult": "已重新分析 {count} 封旧邮件",
   "tool.rulePatchRerunSkipped": "重跑未完成（已停止或另一任务正在运行）",
   "tool.customReportTitle": "生成自定义简报",
+  "tool.reportEstimate": "预计涉及 {entries} 条提取记录 · 约 {tokens} Token",
   "tool.projectTableTitle": "更新项目对比表",
   "tool.writeMemoryTitle": "保存到记忆便笺",
   "tool.purgeTitle": "建议的本地缓存清理",

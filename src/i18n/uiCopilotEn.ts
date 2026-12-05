@@ -43,6 +43,7 @@ export const uiCopilotEn = {
   "tool.rulePatchRerunResult": "Re-analyzed {count} old messages",
   "tool.rulePatchRerunSkipped": "Rerun did not complete (stopped or another job is running)",
   "tool.customReportTitle": "Generate Custom Briefing",
+  "tool.reportEstimate": "About {entries} extracted items · estimated {tokens} tokens",
   "tool.projectTableTitle": "Update Project Comparison Table",
   "tool.writeMemoryTitle": "Save to Memory Notepad",
   "tool.purgeTitle": "Proposed Local Cache Cleanup",

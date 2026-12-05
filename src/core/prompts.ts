@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import type { Rule, RulesConfig } from "../types/config";
 import type { StoredEmail, StoredReport } from "../types/email";
 import type { ChatContentPart, ChatMessage } from "./llmClient";
@@ -170,6 +170,7 @@ export function buildTier3Messages(
     "You are the Tier 3 executive report writer for Clever Inbox.",
     `Write a structured Markdown executive report in ${config.global.output_language}. Anchor all times to ${config.global.timezone}.`,
     "Highlight urgent deadlines, schedule conflicts, superseding updates, and batch-over-batch deltas.",
+    "Report body hygiene: never expose internal development field names in the generated Markdown. Do not write ruleId, itemId, emailId, importanceScore, verifyMap, Tier 1, Tier 2, Tier 3, JSON, or Schema. Use category names and natural language instead.",
     "Use only the provided compact JSON items. Never request or assume raw HTML.",
     config.global.user_context ? `User context: ${config.global.user_context}` : "",
   ].filter((line) => line.length > 0).join("\n\n");

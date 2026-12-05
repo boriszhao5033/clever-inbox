@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.1.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.4.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -183,3 +183,59 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
    - `DataCenterPage` includes a 1-click **Export / Import Workspace Profile (.json)** covering rules, memory notes, and projects (strictly excluding `secrets`).
 7. **Execution Boundary / 运行边界**：
    - `dashboard.html` invokes `CoreEngineAPI` directly (shared IndexedDB with MV3 extension origin, 100% dev-mode parity with `MockAdapter`). Attach a `beforeunload` confirmation guard whenever a sync/rerun job is actively running.
+﻿
+---
+
+## 8. v0.1.4 Implementation Update / v0.1.4 实现更新
+
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.4 is the shipped implementation and adds these confirmed behaviors. Where the earlier phase text differs, the current code and this section win.
+
+### 8.1 Carbon Theme and Layout / Carbon 主题与布局
+
+| Token | Light | Carbon dark |
+| --- | --- | --- |
+| Canvas | `#FFFFFF` | `#171717` |
+| Raised surface | `#FAFAFA` | `#1F1F1F` |
+| Hairline border | `#E5E5E5` | `#2E2E2E` |
+| Primary text | `#171717` | `#F5F5F5` |
+| Muted text | `#737373` | `#A3A3A3` |
+| Accent | `#171717` | `#F5F5F5` |
+
+- Appearance: Light, Carbon dark, Follow System. Shortcut `Ctrl/Cmd + Shift + L`.
+- Layout: collapsible left navigation rail, top status/sync bar, central workspace, collapsible right Copilot, resizable panes.
+- Home: adjustable Today Briefing with collapse, fit-content, and drag-to-resize; whole-page smooth scrolling; the mail list and detail are never squeezed.
+- Mail detail: left/right resizing and top/bottom resizing on the right panel; Related Mail collapses or expands; double-click a divider to restore the default ratio.
+- Settings: Kilo-style two-column layout with live Chinese/English search across six modules.
+
+### 8.2 Reading and Item UX / 阅读与条目体验
+
+- Clean Layout: tables, calendar invite cards, attachment lists, and folded quote statistics.
+- Original Mail sandbox: isolated rendering, inline images, remote images blocked by default with a per-message opt-in, and a plain-text fallback.
+- Items: BLUF summaries, verified/mismatch field pills with copy, deterministic micro summaries for ordinary notices, and manual correction with `user_locked` protection.
+- Reprocess: the mail header can force-reprocess a single message, including a previously ignored one.
+
+### 8.3 Search, Rules, Projects and Data / 搜索、规则、专项与数据
+
+- Local multi-word fuzzy search across subject, sender, body, summary, category, fields, and tags; filter drawer with rules, uncategorized, priorities, sender, dates, attachments, and manual locks.
+- Rules: form CRUD, color, priority, display mode, hints, fields, historical impact preview, one-step rollback.
+- Projects: project-set tree grouping, ignored-project folding, timeline and comparison table, protected inline edits, manual columns and linked mail.
+- Data Center: five secret-free exports, incomplete-body backfill, briefing history, four-stage local cleanup, duplicate-prevention ledger, workspace backup.
+
+### 8.4 Copilot Tool Registry / Copilot 工具注册表
+
+`src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the eight tools. `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt tool list from it. `copilotTools.ts` derives `TOOL_NAMES` from the same registry.
+
+- `read_manual`: optional `source: "manual" | "ai_spec"`; default user manual. Ordinary prompts such as “Read the manual” stay on the manual.
+- `read_memory`: exact id or fuzzy title/scope/content match, at most 6 notes.
+- `search_local_emails`: fuzzy text plus sender, rule ids, priorities, dates, attachments, manual lock, account, and limit (default 8, clamp 1..20).
+- `propose_rule_patch`: pending proposal, per-operation checkboxes, rerun scope `future | matched | 7d | 30d`, snapshot undo.
+- `write_memory`: title cap 120, content cap 2000, scoped note, undo toast.
+- `organize_project_table`: optional `setName`, manual-cell protection, snapshot undo.
+- `generate_custom_report`: custom briefing, ignore gate, `checkpointEligible: false`.
+- `propose_local_cleanup`: staged local cleanup preview, frozen ids, dual local databases only.
+
+### 8.5 Documentation Index / 文档索引
+
+- [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract and v0.1.4 addendum.
+- `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.

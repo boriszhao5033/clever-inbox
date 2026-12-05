@@ -1,6 +1,6 @@
 import { uiT } from "../../index";
 import type { GenerateReportParams, LocaleCode, ReportFilters, RulePriority } from "../../index";
-import { engine, runReportJob, runRerunJob, store } from "../services/runtime";
+import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, store } from "../services/runtime";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
 import { getOverridesSnapshot } from "../state/manualOverrideStore";
@@ -99,20 +99,33 @@ async function applyReport(proposal: ToolProposal): Promise<Partial<ToolProposal
     customInstruction: asString(proposal.payload["customInstruction"]),
   };
   if (isRecord(proposal.payload["filters"])) params.filters = proposal.payload["filters"] as ReportFilters;
+  const previousCheckpoint = getSavedReportCheckpointTs();
   const report = await runReportJob(params);
+  if (report !== null && report.checkpointEligible !== false) {
+    await store.reports.put({ ...report, checkpointEligible: false });
+    clearSavedReportCheckpointTs();
+    if (previousCheckpoint > 0) saveReportCheckpointTs(previousCheckpoint);
+  }
   return { status: "applied", undoData: { reportId: report?.id ?? null }, resultNote: report?.id ?? "" };
 }
 function applyProjectTable(proposal: ToolProposal): Partial<ToolProposal> {
   const projectId = asString(proposal.payload["projectId"]);
   const projectName = asString(proposal.payload["projectName"], "Assistant Comparison");
+  const setName = asString(proposal.payload["setName"]).trim();
   const columns = Array.isArray(proposal.payload["columns"]) ? proposal.payload["columns"] as ProjectColumn[] : [];
   const rows = Array.isArray(proposal.payload["rows"]) ? proposal.payload["rows"] as ProjectTableRow[] : [];
   const exists = projectId.length > 0 && getProjectsSnapshot().some((project) => project.id === projectId);
   if (exists) {
     const previous = projectActions.applyAiTable(projectId, { columns, rows });
+    if (setName.length > 0) projectActions.setProjectSet(projectId, setName);
     return { status: "applied", undoData: { existed: true, previousProject: previous } };
   }
-  const created = projectActions.createProject({ name: projectName, columns, rows });
+  const created = projectActions.createProject({
+    name: projectName,
+    ...(setName.length > 0 ? { setName } : {}),
+    columns,
+    rows,
+  });
   return { status: "applied", undoData: { existed: false, createdProjectId: created.id } };
 }
 function applyMemory(proposal: ToolProposal): Partial<ToolProposal> {
@@ -187,7 +200,7 @@ export async function applyToolProposal(
         const suffix = started
           ? uiT(locale, "tool.rulePatchRerunResult", { count: applied.rerunIds.length })
           : uiT(locale, "tool.rulePatchRerunSkipped");
-        patchProposal(sessionId, turnId, proposalId, { resultNote: `${applied.appliedCount} · ${suffix}` });
+        patchProposal(sessionId, turnId, proposalId, { resultNote: `${applied.appliedCount} 路 ${suffix}` });
       }
     } else if (proposal.tool === "generate_custom_report") patchProposal(sessionId, turnId, proposalId, await applyReport(proposal));
     else if (proposal.tool === "organize_project_table") patchProposal(sessionId, turnId, proposalId, applyProjectTable(proposal));

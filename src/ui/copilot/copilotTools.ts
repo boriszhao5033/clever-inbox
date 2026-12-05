@@ -10,6 +10,7 @@ import { getProjectsSnapshot, type TrackedProject } from "../state/projectStore"
 import { getUiSnapshot, type ViewportContext } from "../state/uiStore";
 import { buildCopilotContext, type CopilotContextBundle } from "./copilotContext";
 import { buildDemoStep } from "./copilotDemoResponder";
+import { COPILOT_TOOL_SPECS } from "./copilotToolSpecs";
 import { executeToolCall, sanitizeCleanupToolArgs } from "./copilotToolRunner";
 
 export interface PlannedToolCall {
@@ -41,10 +42,7 @@ export interface DemoStep {
 
 export const MAX_TOOL_CALLS_PER_TURN = 5;
 export const COPILOT_TIMEOUT_MS = 65_000;
-const TOOL_NAMES: readonly ToolName[] = [
-  "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory",
-  "read_memory", "read_manual", "propose_purge", "propose_local_cleanup", "search_local_emails",
-];
+const TOOL_NAMES: readonly ToolName[] = COPILOT_TOOL_SPECS.map((spec) => spec.name);
 interface TimedSignal { signal: AbortSignal; dispose: () => void; }
 function createTimedSignal(signal: AbortSignal): TimedSignal {
   const controller = new AbortController();

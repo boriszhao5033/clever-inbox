@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { t, uiT } from "../../index";
 import type { LocaleCode } from "../../index";
-import { getManualMarkdown } from "../../docs";
+import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
 import { queries } from "../services/runtime";
 import { planLocalCleanup } from "../services/localCleanupEngine";
@@ -11,7 +11,8 @@ import type {
 import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import type { ReadToolTrace, ToolProposal } from "../state/chatStore";
 import { nextId } from "../state/chatStore";
-import { readMemoryByIdOrQuery } from "../state/memoryStore";
+import { getMemorySnapshot } from "../state/memoryStore";
+import type { MemoryNote } from "../state/memoryStore";
 import type { PlannedToolCall } from "./copilotTools";
 
 export interface ToolRunResult {
@@ -108,7 +109,7 @@ function cleanupCriteriaLabel(locale: LocaleCode, filter: LocalCleanupFilter, pr
   if (filter.emailIds !== undefined && filter.emailIds.length > 0) parts.push(zh ? `${filter.emailIds.length} 封指定邮件` : `${filter.emailIds.length} selected messages`);
   return parts.length > 0 ? parts.join(" · ") : (zh ? "全部本地邮件" : "All local messages");
 }
-function extractManual(markdown: string, query: string): string {
+function extractManual(markdown: string, query: string, maxLines = 28, maxChars = 1_400): string {
   const lines = markdown.split(/\r?\n/);
   const tokens = query.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/).filter((token) => token.length > 2);
   let start = lines.findIndex((line) => line.startsWith("#"));
@@ -119,7 +120,21 @@ function extractManual(markdown: string, query: string): string {
     if (tokens.some((token) => lower.includes(token))) { start = index; break; }
   }
   if (start < 0) start = 0;
-  return lines.slice(start, start + 28).join("\n").trim().slice(0, 1_400);
+  return lines.slice(start, start + maxLines).join("\n").trim().slice(0, maxChars);
+}
+function readMemoryNotes(query: string): MemoryNote[] {
+  const notes = getMemorySnapshot();
+  const needle = query.trim().toLowerCase();
+  if (needle.length === 0) return [...notes].slice(0, 6);
+  const exact = notes.filter((note) => note.id === query.trim());
+  if (exact.length > 0) return exact.slice(0, 6);
+  return notes.filter((note) =>
+    note.title.toLowerCase().includes(needle)
+    || note.scope.toLowerCase().includes(needle)
+    || note.content.toLowerCase().includes(needle)).slice(0, 6);
+}
+function formatMemoryNotes(notes: readonly MemoryNote[]): string {
+  return notes.map((note) => `- ${note.title} (${note.scope}${note.pinned ? ", pinned" : ""})\n${note.content}`).join("\n\n");
 }
 const proposalSnapshotMap = new Map<string, readonly string[]>();
 
@@ -165,6 +180,37 @@ async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promi
   proposalSnapshotMap.set(proposal.id, plan.matchedEmailIds);
   return { content: "Prepared a pending local cleanup proposal for confirmation.", proposal };
 }
+function estimateReportScope(
+  timeScope: unknown,
+  emails: readonly { id: string; receivedAt: number; syncBatchId: string; cleanMarkdown: string }[],
+  items: readonly { emailId: string }[],
+): { entries: number; tokensMin: number; tokensMax: number } {
+  const scope = isRecord(timeScope) ? timeScope : {};
+  const mode = asString(scope["mode"], "since_last_report");
+  const batchId = asString(scope["batchId"]);
+  const rawFrom = scope["fromTs"];
+  const rawTo = scope["toTs"];
+  const fromTs = typeof rawFrom === "number" && Number.isFinite(rawFrom) ? rawFrom : Number.NEGATIVE_INFINITY;
+  const toTs = typeof rawTo === "number" && Number.isFinite(rawTo) ? rawTo : Number.POSITIVE_INFINITY;
+  const inScope = (email: { receivedAt: number; syncBatchId: string }): boolean => {
+    if (mode === "batch") return email.syncBatchId === batchId;
+    if (mode === "date_range") return email.receivedAt >= fromTs && email.receivedAt <= toTs;
+    return true;
+  };
+  const candidates = emails.filter(inScope);
+  const candidateIds = new Set(candidates.map((email) => email.id));
+  let entries = 0;
+  for (const item of items) if (candidateIds.has(item.emailId)) entries += 1;
+  let tokensMin = 0;
+  let tokensMax = 0;
+  for (const email of candidates) {
+    const chars = email.cleanMarkdown.trim().length;
+    tokensMin += 120 + Math.floor(chars / 6);
+    tokensMax += 320 + Math.ceil(chars / 2);
+  }
+  return { entries, tokensMin, tokensMax };
+}
+
 export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode): Promise<ToolRunResult> {
   if (call.tool === "search_local_emails") {
     const result = await runLocalEmailSearchTool(call.args, locale);
@@ -172,15 +218,23 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
   }
   if (call.tool === "read_manual") {
     const query = asString(call.args["query"]);
+    const source = asString(call.args["source"]);
+    if (source === "ai_spec") {
+      const excerpt = extractManual(getAiInterfaceSpecMarkdown(), query, 90, 6_000);
+      return { content: excerpt, trace: { tool: "read_manual", detail: uiT(locale, "tool.readManualTrace") } };
+    }
     const excerpt = extractManual(getManualMarkdown(locale), query);
     return { content: excerpt, trace: { tool: "read_manual", detail: uiT(locale, "tool.readManualTrace") } };
   }
   if (call.tool === "read_memory") {
-    const query = asString(call.args["idOrQuery"]);
-    const note = readMemoryByIdOrQuery(query);
-    const title = note?.title ?? query;
+    const query = asString(call.args["idOrQuery"])
+      || asString(call.args["id"])
+      || asString(call.args["query"]);
+    const notes = readMemoryNotes(query);
+    const title = notes[0]?.title ?? query;
+    const content = notes.length > 0 ? formatMemoryNotes(notes) : "No matching memory note was found.";
     return {
-      content: note?.content ?? "No matching memory note was found.",
+      content,
       trace: { tool: "read_memory", detail: uiT(locale, "tool.readMemoryTrace", { title }) },
     };
   }
@@ -196,11 +250,26 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     return { content: "Prepared a pending rule change for confirmation.", proposal };
   }
   if (call.tool === "generate_custom_report") {
+    const rawTimeScope = call.args["timeScope"];
+    const rawFromTs = call.args["fromTs"];
+    const rawToTs = call.args["toTs"];
+    const fromTs = typeof rawFromTs === "number" && Number.isFinite(rawFromTs) ? rawFromTs : undefined;
+    const toTs = typeof rawToTs === "number" && Number.isFinite(rawToTs) ? rawToTs : undefined;
+    let timeScope: unknown = isRecord(rawTimeScope) ? rawTimeScope : { mode: "since_last_report" };
+    if (!isRecord(rawTimeScope) && fromTs !== undefined && toTs !== undefined) timeScope = { mode: "date_range", fromTs, toTs };
+    const [reportEmails, reportItems] = await Promise.all([
+      queries.listEmails({ filters: { excludeIgnored: false } }),
+      queries.listItems({ filters: { excludeIgnored: false } }),
+    ]);
+    const estimate = estimateReportScope(timeScope, reportEmails, reportItems);
     const payload = {
-      timeScope: call.args["timeScope"] ?? { mode: "since_last_report" },
+      timeScope,
       filters: call.args["filters"],
       customInstruction: asString(call.args["customInstruction"]),
       scopeLabel: asString(call.args["scopeLabel"], "Since the last briefing"),
+      estimatedEntries: estimate.entries,
+      estimatedTokensMin: estimate.tokensMin,
+      estimatedTokensMax: estimate.tokensMax,
     };
     const proposal = newProposal("generate_custom_report", payload.customInstruction || payload.scopeLabel, payload);
     return { content: "Prepared a pending briefing job for confirmation.", proposal };
@@ -209,18 +278,20 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     const columns = asArray(call.args["columns"]);
     const rows = asArray(call.args["rows"]);
     const projectName = asString(call.args["projectName"], "Assistant Comparison");
-    const payload = {
+    const setName = asString(call.args["setName"]).trim();
+    const payload: Record<string, unknown> = {
       projectId: asString(call.args["projectId"]).length > 0 ? asString(call.args["projectId"]) : null,
       projectName, columns, rows,
     };
+    if (setName.length > 0) payload["setName"] = setName;
     const proposal = newProposal("organize_project_table", projectName, payload);
     return { content: "Prepared a pending project table for confirmation.", proposal };
   }
   if (call.tool === "write_memory") {
     const payload = {
       id: asString(call.args["id"]).length > 0 ? asString(call.args["id"]) : undefined,
-      title: asString(call.args["title"], "Assistant note"),
-      content: asString(call.args["content"]),
+      title: asString(call.args["title"], "Assistant note").slice(0, 120),
+      content: asString(call.args["content"]).slice(0, 2000),
       scope: asString(call.args["scope"], "global"),
       pinned: call.args["pinned"] === true,
     };

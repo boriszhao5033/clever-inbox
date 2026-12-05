@@ -1,3 +1,66 @@
+## 0. v0.1.4 Update / v0.1.4 更新说明（Current，覆盖下文历史内容）
+
+**Status / 状态：** v0.1.4 Milestone 2 complete. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
+
+**EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the eight model slots, the local database schema, and the `MailAdapter` contract remain compatible.
+
+**ZH：** 当前产品已是运行在 Thunderbird 128+ 扩展内的完整 Carbon 工作区与全局 Copilot。下文“仅核心、无 UI”的早期表述与第 3 节旧目录树属于历史。冻结的六命令门面、八模型槽位、本地数据库结构与 `MailAdapter` 契约保持兼容。
+
+### 0.1 v0.1.1 → v0.1.4 Evolution / 演进记录
+
+| Version | Scope / 范围 |
+| --- | --- |
+| v0.1.1 | Frozen core, six-command facade, eight slots, five secret-free exports, Thunderbird `.xpi`. |
+| v0.1.2 | Extended body store v2, full ingestion, compact semantic HTML distillation, BLUF summaries, deterministic micro summaries. |
+| v0.1.3 | Four-stage local cleanup, duplicate-prevention ledger, sync rewinds, Copilot cleanup proposal, usage reset banner, cursor hardening. |
+| v0.1.4 | Bilingual manual rewrite, repository doc refresh, `docs/AI_INTERFACE_SPEC.md`, Copilot tool registry single source of truth, generated tool protocol, `read_manual` AI-spec retrieval, `organize_project_table` set support, Tier 3 briefing hygiene. |
+
+### 0.2 Current Source Tree / 当前真实源码目录树
+
+```text
+clever-inbox/
+├── docs/AI_INTERFACE_SPEC.md
+├── public/manifest.json
+├── scripts/{smoke.ts,package-xpi.mjs}
+├── src/
+│   ├── background/index.ts
+│   ├── core/{cleaner,engine,exporter,llmClient,namedKeys,patcher,prompts,runner,runnerState,scopeFilter,store,verifier}.ts
+│   ├── docs/{MANUAL.en-US.md,MANUAL.zh-CN.md,index.ts}
+│   ├── i18n/{index.ts,ui.ts,uiShell*,uiSettings*,uiWorkspace*,uiCopilot*,locales/*}
+│   ├── presets/defaultRules.ts
+│   ├── types/{adapter,config,email,i18n}.ts
+│   └── ui/
+│       ├── App.tsx, main.tsx, bootstrap.tsx, styles.css
+│       ├── components/   # panes, reading views, drawers, onboarding, settings sections
+│       ├── copilot/      # CopilotSidebar, copilotToolSpecs, copilotContext, copilotToolRunner, copilotApply, ToolConfirmCard
+│       ├── pages/        # HomePage, RulesPage, ProjectsPage, DataCenterPage, SettingsPage
+│       ├── services/     # pipeline bridge, cleanup engine, body store, search, exports, backup
+│       └── state/        # uiStore, chatStore, memoryStore, projectStore, tokenStore, manualOverrideStore
+└── tests/                # core, pipeline, cleanup, packaging, UI, Copilot
+```
+
+### 0.3 Carbon Visual Tokens / Carbon 视觉 Token
+
+| Token | Light | Carbon dark |
+| --- | --- | --- |
+| Canvas | `#FFFFFF` | `#171717` |
+| Raised surface | `#FAFAFA` | `#1F1F1F` |
+| Hairline border | `#E5E5E5` | `#2E2E2E` |
+| Primary text | `#171717` | `#F5F5F5` |
+| Muted text | `#737373` | `#A3A3A3` |
+| Accent | `#171717` | `#F5F5F5` |
+
+Radius is `0–4px`; separation uses 1px hairlines; the base is monochrome; semantic color is reserved for verified, mismatch, and urgent states. Appearance: Light, Carbon dark, Follow System (`Ctrl/Cmd + Shift + L`). Layout: collapsible left rail, top status/sync bar, central workspace, collapsible right Copilot, resizable panes, adjustable Today Briefing, and split mail detail.
+
+### 0.4 AI Interface Index / AI 接口索引
+
+- Authoritative contract: [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md)
+- Runtime registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`)
+- Generated protocol: `buildToolProtocolSection()` in `src/ui/copilot/copilotContext.ts`
+- Eight tools: `read_manual`, `read_memory`, `search_local_emails`, `propose_rule_patch`, `write_memory`, `organize_project_table`, `generate_custom_report`, `propose_local_cleanup`.
+
+---
+
 请阅读 SPEC.md，严格遵守所有架构红线与范围边界（本版只做核心架构，不写前端 UI）。请先仅执行 Phase 1，跑通测试后汇报结果并等待我确认。
 
 # **MailPulse — Core Architecture Specification / 核心架构技术规范 (SPEC.md)**

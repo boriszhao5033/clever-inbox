@@ -181,6 +181,14 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         <span className="font-medium">{textOf(payload["scopeLabel"])}</span>
         <span className="text-[var(--ci-text-secondary)]">{textOf(payload["customInstruction"])}</span>
+        {typeof payload["estimatedEntries"] === "number" ? (
+          <span className="text-[var(--ci-text-muted)]">
+            {uiT(locale, "tool.reportEstimate", {
+              entries: numberOf(payload["estimatedEntries"]),
+              tokens: `${numberOf(payload["estimatedTokensMin"])}–${numberOf(payload["estimatedTokensMax"])}`,
+            })}
+          </span>
+        ) : null}
       </div>
     );
   }

@@ -1,3 +1,75 @@
+# Clever Inbox — v0.1.4 Handover Update / v0.1.4 交接更新
+
+> **v0.1.4 update / v0.1.4 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.4 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, and per-account AI date gates. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.4，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理与按账户 AI 日期闸门。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+
+## v0.1.4 Delta / v0.1.4 增量说明
+
+### Current Documentation / 当前文档
+
+- Authoritative AI contract: [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md).
+- Built-in manuals: `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md`.
+- Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
+- Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
+
+### v0.1.1 → v0.1.4 Evolution / 演进
+
+| Version | Scope / 范围 |
+| --- | --- |
+| v0.1.1 | Frozen core, six commands, eight slots, five secret-free exports, Thunderbird packaging. |
+| v0.1.2 | Extended body store v2, compact semantic HTML, BLUF summaries, micro summaries, safer original-mail reading. |
+| v0.1.3 | Four-stage cleanup, duplicate-prevention ledger, sync rewinds, Copilot cleanup, usage banner reset, cursor hardening. |
+| v0.1.4 | Bilingual manual rewrite, repository docs refresh, `AI_INTERFACE_SPEC.md`, Copilot tool registry single source of truth, generated protocol, AI-spec retrieval, project-set table support, Tier 3 hygiene rules. |
+
+### Current Source Tree / 当前源码目录树
+
+```text
+clever-inbox/
+├── docs/AI_INTERFACE_SPEC.md
+├── public/manifest.json
+├── scripts/{smoke.ts,package-xpi.mjs}
+├── src/
+│   ├── background/index.ts
+│   ├── core/{cleaner,engine,exporter,llmClient,namedKeys,patcher,prompts,runner,runnerState,scopeFilter,store,verifier}.ts
+│   ├── docs/{MANUAL.en-US.md,MANUAL.zh-CN.md,index.ts}
+│   ├── i18n/{index.ts,ui.ts,uiShell*,uiSettings*,uiWorkspace*,uiCopilot*,locales/*}
+│   ├── presets/defaultRules.ts
+│   ├── types/{adapter,config,email,i18n}.ts
+│   └── ui/
+│       ├── App.tsx, main.tsx, bootstrap.tsx, styles.css
+│       ├── components/   # panes, reading views, drawers, onboarding, settings sections
+│       ├── copilot/      # sidebar, tool specs, context, runner, apply/undo, confirm card
+│       ├── pages/        # home, rules, projects, data center, settings
+│       ├── services/     # pipeline bridge, cleanup engine, body store, search, exports, backup
+│       └── state/        # ui, chat, memory, project, token, manual override
+└── tests/                # core, pipeline, cleanup, packaging, UI, Copilot
+```
+
+### Carbon Visual Tokens / Carbon 视觉 Token
+
+| Token | Light | Carbon dark |
+| --- | --- | --- |
+| Canvas | `#FFFFFF` | `#171717` |
+| Raised surface | `#FAFAFA` | `#1F1F1F` |
+| Hairline border | `#E5E5E5` | `#2E2E2E` |
+| Primary text | `#171717` | `#F5F5F5` |
+| Muted text | `#737373` | `#A3A3A3` |
+| Accent | `#171717` | `#F5F5F5` |
+
+Radius `0–4px`, 1px hairlines, monochrome base, semantic color only for verified/mismatch/urgent. Appearance: Light, Carbon dark, Follow System (`Ctrl/Cmd + Shift + L`). Layout: collapsible left rail, top status/sync bar, central workspace, collapsible right Copilot, resizable panes, adjustable Today Briefing, split mail detail.
+
+### New v0.1.4 Runtime Surfaces / 新增运行时接口面
+
+- `src/ui/copilot/copilotToolSpecs.ts` — `COPILOT_TOOL_SPECS`, eight tools, single source of truth.
+- `buildToolProtocolSection()` — generated system-prompt tool list.
+- `read_manual` — optional `source: "manual" | "ai_spec"`.
+- `organize_project_table` — optional `setName`.
+- `CleverInboxBodyDB` — schema-v2 extended body store.
+- Ignore gate — `manual_email`, `manual_item`, `blocked_sender`, `deterministic_rule`, `ignored_project`, `ignored_project_set`, `before_account_min_date`.
+- Cleanup — two local databases only; original mail is never modified.
+
+---
+
 # Clever Inbox — Core Handover / 核心交接文档
 
 > **Status / 状态:** Phase 1–3 complete; Phase 3.5 security/stability hardening complete. This document is prepared for the technical freeze and describes the code as it exists after 2026-12-03 Phase 3.5.
