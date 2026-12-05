@@ -21,15 +21,12 @@ export interface RulesPageProps {
   locale: LocaleCode;
 }
 
-const INPUT_CLASS =
-  "rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+const INPUT_CLASS = "ci-input px-1.5 py-1 text-xs";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
-const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const PRIMARY_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
-const BADGE_CLASS = "border border-neutral-200 px-1.5 py-0.5 text-[10px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-300";
-const SECTION_CLASS = "mt-4 border border-[var(--ci-border-default)]";
+const BUTTON_CLASS = "ci-btn px-2 py-1 text-[11px]";
+const PRIMARY_CLASS = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
+const BADGE_CLASS = "ci-badge-neutral px-1.5 py-0.5 text-[10px]";
+const SECTION_CLASS = "ci-card mt-4 overflow-hidden";
 
 export function RulesPage({ locale }: RulesPageProps) {
   const emailRows = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
@@ -108,16 +105,16 @@ export function RulesPage({ locale }: RulesPageProps) {
   }
 
   return (
-    <main className="h-full overflow-y-auto bg-white px-4 py-4 text-neutral-900 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 sm:px-6">
-      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-neutral-200 pb-3 dark:border-neutral-800">
+    <main className="ci-canvas h-full overflow-y-auto ci-scroll px-4 py-4 text-[var(--ci-text-primary)] sm:px-6">
+      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--ci-border-default)] pb-3 dark:border-[var(--ci-border-default)]">
         <h1 className="text-base font-semibold tracking-tight">{uiT(locale, "nav.rules")}</h1>
         <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "rules.activeCount", { enabled: rules.filter((rule) => rule.enabled).length, total: rules.length })}</span>
       </header>
-      {error === null ? null : <p className="mt-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>}
-      {notice === null ? null : <p className="mt-2 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{notice}</p>}
+      {error === null ? null : <p className="mt-2 text-[11px] text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{error}</p>}
+      {notice === null ? null : <p className="mt-2 text-[11px] text-[var(--ci-success-text)] text-[var(--ci-success-text)]">{notice}</p>}
 
       <section className={SECTION_CLASS}>
-        <div className="border-b border-neutral-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-neutral-800">{uiT(locale, "rules.filterTitle")}</div>
+        <div className="border-b border-[var(--ci-border-default)] px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-[var(--ci-border-default)]">{uiT(locale, "rules.filterTitle")}</div>
         <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 lg:grid-cols-5">
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "rules.keywordPlaceholder")}</span><input value={filters.keyword} onChange={(event) => updateFilters({ keyword: event.target.value })} placeholder={uiT(locale, "rules.keywordPlaceholder")} className={INPUT_CLASS} /></label>
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "rules.senderPlaceholder")}</span><input value={filters.sender} onChange={(event) => updateFilters({ sender: event.target.value })} placeholder={uiT(locale, "rules.senderPlaceholder")} className={INPUT_CLASS} /></label>
@@ -125,11 +122,11 @@ export function RulesPage({ locale }: RulesPageProps) {
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "rules.allCategories")}</span><select value={filters.category} onChange={(event) => updateFilters({ category: event.target.value })} className={INPUT_CLASS}><option value="">{uiT(locale, "rules.allCategories")}</option><option value="__unmatched__">{uiT(locale, "inbox.unmatched")}</option>{rules.map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label>
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "rules.allPriorities")}</span><select value={filters.priority} onChange={(event) => updateFilters({ priority: event.target.value })} className={INPUT_CLASS}><option value="">{uiT(locale, "rules.allPriorities")}</option><option value="high">{uiT(locale, "override.priorityHigh")}</option><option value="medium">{uiT(locale, "override.priorityMedium")}</option><option value="low">{uiT(locale, "override.priorityLow")}</option></select></label>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
           <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]"><input type="checkbox" checked={filters.includeIgnored} onChange={(event) => updateFilters({ includeIgnored: event.target.checked })} />{uiT(locale, "rules.includeIgnored")}</label>
           <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "rules.matchedCount", { count: rows.length })}</span>
         </div>
-        <div className="max-h-[320px] divide-y divide-neutral-200 overflow-y-auto border-t border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+        <div className="max-h-[320px] divide-y divide-[var(--ci-border-subtle)] overflow-y-auto border-t border-[var(--ci-border-default)]  dark:border-[var(--ci-border-default)]">
           {rows.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "inbox.emptyFiltered")}</p> : rows.map((row) => (
             <div key={row.email.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
               <div className="min-w-0 space-y-1">
@@ -144,14 +141,14 @@ export function RulesPage({ locale }: RulesPageProps) {
       </section>
 
       <section className={SECTION_CLASS}>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
           <span className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "rules.manageTitle")}</span>
           <button type="button" onClick={() => setEditorRule(null)} className={PRIMARY_CLASS}>{uiT(locale, "rules.newRule")}</button>
         </div>
         <div className="p-3">
           {editorRule !== undefined ? <RuleEditorForm locale={locale} rule={editorRule} onClose={() => setEditorRule(undefined)} /> : null}
           {rules.length === 0 ? <p className="mt-2 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "rules.emptyRules")}</p> : (
-            <div className="mt-2 divide-y divide-neutral-200 border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+            <div className="mt-2 divide-y divide-[var(--ci-border-subtle)] border border-[var(--ci-border-default)]  dark:border-[var(--ci-border-default)]">
               {rules.map((rule) => (
                 <div key={rule.id} className="space-y-2 p-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -174,7 +171,7 @@ export function RulesPage({ locale }: RulesPageProps) {
       </section>
 
       <section className={SECTION_CLASS}>
-        <div className="border-b border-neutral-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-neutral-800">{uiT(locale, "rules.historyTitle")}</div>
+        <div className="border-b border-[var(--ci-border-default)] px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-[var(--ci-border-default)]">{uiT(locale, "rules.historyTitle")}</div>
         <ul className="divide-y divide-[var(--ci-border-subtle)]">
           {(snapshots ?? []).slice(0, 10).map((snapshot) => {
             const id = snapshot.id;

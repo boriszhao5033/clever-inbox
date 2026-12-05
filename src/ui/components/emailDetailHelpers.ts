@@ -1,4 +1,4 @@
-﻿import type { ExtractedItem, LocaleCode, Rule, StoredEmail, VerifyStatus } from "../../index";
+import type { ExtractedItem, LocaleCode, Rule, StoredEmail, VerifyStatus } from "../../index";
 
 const SPLIT_KEY = "ci.pane.detailSplit";
 const MIN_SPLIT = 28;

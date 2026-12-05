@@ -17,9 +17,9 @@ interface TagEntry {
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const BADGE_CLASS =
-  "inline-flex items-center gap-1 rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-700 dark:border-neutral-800 dark:text-neutral-300";
+  "inline-flex items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]";
 const TOGGLE_CLASS =
-  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 
 function safeColor(value: string | undefined): string {
   const color = value?.trim() ?? "";

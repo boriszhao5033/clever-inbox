@@ -7,8 +7,8 @@ export interface AccountAiDateSectionProps {
   locale: LocaleCode;
 }
 
-const FIELD = "rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100";
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const FIELD = "ci-input px-2 py-1 text-xs";
+const BUTTON = "ci-btn px-2 py-1 text-[11px]";
 const LABEL = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
 
 export function AccountAiDateSection({ locale }: AccountAiDateSectionProps) {
@@ -24,8 +24,8 @@ export function AccountAiDateSection({ locale }: AccountAiDateSectionProps) {
   }, []);
 
   return (
-    <section className="border border-[var(--ci-border-default)]">
-      <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+    <section className="ci-card overflow-hidden">
+      <div className="border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
         <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "settings.section.aiDates")}</h2>
       </div>
       <div className="space-y-2 px-3 py-3">

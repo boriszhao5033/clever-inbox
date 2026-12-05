@@ -188,10 +188,10 @@ export function RulePatchScopeSection({ locale, patch, selectedOpIndices, radioN
       : { scope: option.scope, emailIds: option.emailIds });
   }, [analysis.requiresRerun, onSelectionChange, options, scope]);
   if (!analysis.requiresRerun) {
-    return <p className="mt-2 text-[11px] leading-4 text-emerald-700 dark:text-emerald-300">{uiT(locale, "tool.rulePatchDisplayOnly")}</p>;
+    return <p className="mt-2 text-[11px] leading-4 text-[var(--ci-success-text)] ">{uiT(locale, "tool.rulePatchDisplayOnly")}</p>;
   }
   return (
-    <fieldset className="mt-2 border border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+    <fieldset className="mt-2 border border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
       <legend className="px-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--ci-text-muted)]">
         {uiT(locale, "tool.rulePatchRerunLegend")}
       </legend>
@@ -202,7 +202,7 @@ export function RulePatchScopeSection({ locale, patch, selectedOpIndices, radioN
           <span>{uiT(locale, SCOPE_KEYS.future)}</span>
         </label>
         {options.map((option) => (
-          <label key={option.scope} className={`flex items-start gap-2 text-[11px] leading-4 ${option.count === 0 ? "text-neutral-400 dark:text-neutral-600" : ""}`}>
+          <label key={option.scope} className={`flex items-start gap-2 text-[11px] leading-4 ${option.count === 0 ? "text-[var(--ci-text-muted)] dark:text-[var(--ci-text-secondary)]" : ""}`}>
             <input type="radio" name={radioName} className={RADIO} checked={scope === option.scope}
               disabled={option.count === 0} onChange={() => setScope(option.scope)} />
             <span>{uiT(locale, SCOPE_KEYS[option.scope], { count: option.count, tokens: tokenText(option) })}</span>

@@ -47,17 +47,17 @@ export function EmailCleanedBodyView({ email, ext, locale }: EmailCleanedBodyVie
   return (
     <div className="space-y-2">
       {ext?.ingestionStatus === "encrypted" ? (
-        <p role="status" className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">
+        <p role="status" className="border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1 text-[11px] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]">
           {uiT(locale, "detail.encryptedNotice")}
         </p>
       ) : null}
       {ext?.ingestionStatus === "partial_error" ? (
-        <p role="status" className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">
+        <p role="status" className="border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1 text-[11px] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]">
           {uiT(locale, "detail.partialNotice")}
         </p>
       ) : null}
       {event !== null ? (
-        <div className="border border-neutral-200 p-2 dark:border-neutral-800">
+        <div className="border border-[var(--ci-border-default)] p-2 dark:border-[var(--ci-border-default)]">
           <p className={LABEL_CLASS}>{uiT(locale, "detail.calendarTitle")}</p>
           <p className="text-xs font-medium text-[var(--ci-text-primary)]">{event.summary}</p>
           <dl className="mt-1 space-y-0.5 text-[11px] text-[var(--ci-text-secondary)]">
@@ -83,17 +83,17 @@ export function EmailCleanedBodyView({ email, ext, locale }: EmailCleanedBodyVie
         </div>
       ) : null}
       {showTelemetry ? (
-        <p className="border-t border-neutral-200 pt-1 text-[10px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">{statsText}</p>
+        <p className="border-t border-[var(--ci-border-default)] pt-1 text-[10px] text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{statsText}</p>
       ) : null}
       <SafeMarkdown content={markdown} />
       {attachments.length > 0 ? (
-        <div className="border-t border-neutral-200 pt-1 dark:border-neutral-800">
+        <div className="border-t border-[var(--ci-border-default)] pt-1 dark:border-[var(--ci-border-default)]">
           <p className={LABEL_CLASS}>{uiT(locale, "detail.attachments", { count: attachments.length })}</p>
           <div className="mt-1 flex flex-wrap gap-1">
             {attachments.map((attachment, index) => (
-              <span key={`${attachment.name}-${index}`} className="flex max-w-full items-center gap-1 rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
+              <span key={`${attachment.name}-${index}`} className="flex max-w-full items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">
                 <span className="min-w-0 truncate">{attachment.name}</span>
-                <span className="shrink-0 text-neutral-400 dark:text-neutral-500">{formatSize(attachment.size)}</span>
+                <span className="shrink-0 text-[var(--ci-text-muted)] dark:text-[var(--ci-text-muted)]">{formatSize(attachment.size)}</span>
               </span>
             ))}
           </div>

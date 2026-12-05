@@ -19,9 +19,8 @@ type ImportStatus =
   | { kind: "ok"; count: number }
   | { kind: "error" };
 
-const idleZone =
-  "border-neutral-300 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:hover:bg-neutral-900";
-const activeZone = "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-[var(--ci-bg-elevated)]";
+const idleZone = "border-[var(--ci-border-default)] hover:bg-[var(--ci-bg-hover)]";
+const activeZone = "border-[var(--ci-border-focus)] bg-[var(--ci-bg-elevated)]";
 
 export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,15 +55,15 @@ export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
   }
 
   return (
-    <section className="border border-[var(--ci-border-default)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+    <section className="ci-card overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
         <span className="text-xs font-semibold uppercase tracking-wide">
           {uiT(locale, "keyfile.title")}
         </span>
         <button
           type="button"
           onClick={downloadTemplate}
-          className="flex items-center gap-1 rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900"
+          className="flex items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] "
         >
           <Download size={12} />
           {uiT(locale, "keyfile.download")}
@@ -105,12 +104,12 @@ export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
         }}
       />
       {status.kind === "ok" ? (
-        <p className="border-t border-neutral-200 px-3 py-2 text-[11px] text-emerald-700 dark:border-neutral-800 text-[var(--ci-success-text)]">
+        <p className="border-t border-[var(--ci-border-default)] px-3 py-2 text-[11px] text-[var(--ci-success-text)] dark:border-[var(--ci-border-default)] text-[var(--ci-success-text)]">
           {uiT(locale, "keyfile.imported", { count: status.count })}
         </p>
       ) : null}
       {status.kind === "error" ? (
-        <p className="border-t border-neutral-200 px-3 py-2 text-[11px] text-red-600 dark:border-neutral-800 text-[var(--ci-danger-text)]">
+        <p className="border-t border-[var(--ci-border-default)] px-3 py-2 text-[11px] text-[var(--ci-danger-text)] dark:border-[var(--ci-border-default)] text-[var(--ci-danger-text)]">
           {uiT(locale, "keyfile.invalid")}
         </p>
       ) : null}

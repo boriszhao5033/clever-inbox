@@ -23,10 +23,10 @@ const CAP_OPTIONS = [50, 100, 250] as const;
 
 const SECTION_CLASS = "mt-4 border border-[var(--ci-border-default)]";
 const INPUT_CLASS =
-  "rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100";
+  "rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
 const LABEL_CLASS = "flex items-center gap-1 text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 
 export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfillSectionProps) {
   const [windowDays, setWindowDays] = useState<number>(30);
@@ -71,11 +71,11 @@ export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfill
 
   return (
     <section className={SECTION_CLASS}>
-      <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+      <div className="border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
         <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.backfillTitle")}</h2>
         <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.backfillDesc")}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
         <label className={LABEL_CLASS}>
           <span>{uiT(locale, "data.backfillWindow")}</span>
           <select value={windowDays} onChange={(event) => setWindowDays(Number(event.target.value))} className={INPUT_CLASS}>
@@ -105,7 +105,7 @@ export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfill
         </p>
       ) : null}
       {result !== null ? (
-        <p className="px-3 pb-2 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">
+        <p className="px-3 pb-2 text-[11px] text-[var(--ci-success-text)] text-[var(--ci-success-text)]">
           {uiT(locale, "data.backfillDone", { scanned: result.scanned, updated: result.updated })}
         </p>
       ) : null}

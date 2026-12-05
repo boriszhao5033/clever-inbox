@@ -42,7 +42,7 @@ export interface DemoStep {
 
 export const MAX_TOOL_CALLS_PER_TURN = 5;
 export const COPILOT_TIMEOUT_MS = 65_000;
-const TOOL_NAMES: readonly ToolName[] = COPILOT_TOOL_SPECS.map((spec) => spec.name);
+export const TOOL_NAMES: readonly ToolName[] = COPILOT_TOOL_SPECS.map((spec) => spec.name);
 interface TimedSignal { signal: AbortSignal; dispose: () => void; }
 function createTimedSignal(signal: AbortSignal): TimedSignal {
   const controller = new AbortController();

@@ -14,8 +14,8 @@ import { uiActions, useUiState } from "../state/uiStore";
 
 type ProjectView = "timeline" | "comparison";
 export interface ProjectsPageProps { locale: LocaleCode; }
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const FIELD = "border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const FIELD = "border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
 const TAB = "rounded-sm border px-3 py-1 text-xs";
 
 export function ProjectsPage({ locale }: ProjectsPageProps) {
@@ -41,7 +41,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   }, [activeId, projects]);
 
   if (emails === undefined || items === undefined || config === undefined) {
-    return <main className="flex h-full items-center justify-center bg-white text-xs text-neutral-500 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-400">{uiT(locale, "common.loading")}</main>;
+    return <main className="flex h-full items-center justify-center bg-[var(--ci-bg-canvas)] text-xs text-[var(--ci-text-muted)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</main>;
   }
 
   const rawByEmail = new Map<string, ExtractedItem[]>();
@@ -70,7 +70,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   }
 
   return (
-    <main className="flex h-full min-h-0 bg-white text-neutral-900 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
+    <main className="flex h-full min-h-0 bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
       <ResizablePane storageKey="ci.pane.projects" side="left" defaultWidth={240} minWidth={200} maxWidth={360} locale={locale} title={uiT(locale, "projects.listTitle")}>
         <ProjectSetSidebar projects={projects} activeId={activeId} rules={rules} locale={locale} onSelect={setActiveId} />
       </ResizablePane>
@@ -79,15 +79,15 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
           <div className="p-6 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyProjects")}</div>
         ) : (
           <>
-            <header className="flex shrink-0 flex-col gap-2 border-b border-neutral-200 px-4 py-2 dark:border-neutral-800">
+            <header className="flex shrink-0 flex-col gap-2 border-b border-[var(--ci-border-default)] px-4 py-2 dark:border-[var(--ci-border-default)]">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h1 className="truncate text-sm font-semibold tracking-tight">{project.name}</h1>
                   <p className="mt-0.5 truncate text-[11px] text-[var(--ci-text-muted)]">{project.description || uiT(locale, "projects.descPlaceholder")}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
-                  <button type="button" onClick={() => setView("timeline")} className={`${TAB} ${view === "timeline" ? "ci-active" : "border-neutral-200 text-neutral-600 dark:border-neutral-800 dark:text-neutral-300"}`}>{uiT(locale, "projects.timeline")}</button>
-                  <button type="button" onClick={() => setView("comparison")} className={`${TAB} ${view === "comparison" ? "ci-active" : "border-neutral-200 text-neutral-600 dark:border-neutral-800 dark:text-neutral-300"}`}>{uiT(locale, "projects.comparison")}</button>
+                  <button type="button" onClick={() => setView("timeline")} className={`${TAB} ${view === "timeline" ? "ci-active" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]"}`}>{uiT(locale, "projects.timeline")}</button>
+                  <button type="button" onClick={() => setView("comparison")} className={`${TAB} ${view === "comparison" ? "ci-active" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]"}`}>{uiT(locale, "projects.comparison")}</button>
                   <button type="button" onClick={openCopilotTable} className={BUTTON}>{uiT(locale, "projects.askCopilotTable")}</button>
                   <button type="button" onClick={() => setShowAdjust((value) => !value)} aria-pressed={showAdjust} className={BUTTON}>{uiT(locale, "projects.manualAdjust")}</button>
                 </div>
@@ -105,7 +105,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               {view === "comparison" ? <ProjectComparisonTable project={project} locale={locale} /> : (
                 linkedEmails.length === 0 ? (
-                  <p className="border border-neutral-200 p-4 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">{uiT(locale, "projects.emptyTimeline")}</p>
+                  <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyTimeline")}</p>
                 ) : (
                   <div className="flex flex-col gap-2">
                     {linkedEmails.map((email) => {
@@ -113,7 +113,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                       const primary = emailItems[0];
                       const date = new Date(email.receivedAt).toLocaleDateString(locale);
                       return (
-                        <article key={email.id} className="border border-neutral-200 p-3 dark:border-neutral-800">
+                        <article key={email.id} className="border border-[var(--ci-border-default)] p-3 dark:border-[var(--ci-border-default)]">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ci-text-muted)]">
                             <span>{date}</span>
                             <span className="truncate">{email.sender}</span>

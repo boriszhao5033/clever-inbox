@@ -28,7 +28,7 @@ import { RulesPage } from "./pages/RulesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { DETECTED_BROWSER_LOCALE, isMailClientEnv, queries, useJobState } from "./services/runtime";
 import { tokenActions, useTokenTelemetry } from "./state/tokenStore";
-import { uiActions, useUiState, type ActivePage } from "./state/uiStore";
+import { resolveIsDarkTheme, uiActions, useUiState, type ActivePage } from "./state/uiStore";
 
 interface NavItem {
   page: ActivePage;
@@ -62,6 +62,7 @@ function readCopilotCollapsed(): boolean {
 export default function App() {
   const config = useLiveQuery(() => queries.getConfig(), []);
   const uiState = useUiState();
+  const isDarkTheme = resolveIsDarkTheme(uiState.theme);
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
   const [copilotCollapsed, setCopilotCollapsed] = useState<boolean>(readCopilotCollapsed);
@@ -146,8 +147,8 @@ export default function App() {
           <button type="button" onClick={() => uiActions.setManualOpen(true)} aria-label={uiT(locale, "top.manual")} title={uiT(locale, "top.manual")} className={iconButtonClass}>
             <BookOpen size={14} />
           </button>
-          <button type="button" onClick={uiActions.toggleTheme} aria-label={uiState.theme === "dark" ? uiT(locale, "top.themeLight") : uiT(locale, "top.themeDark")} title={uiState.theme === "dark" ? uiT(locale, "top.themeLight") : uiT(locale, "top.themeDark")} className={iconButtonClass}>
-            {uiState.theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+          <button type="button" onClick={uiActions.toggleTheme} aria-label={isDarkTheme ? uiT(locale, "top.themeLight") : uiT(locale, "top.themeDark")} title={isDarkTheme ? uiT(locale, "top.themeLight") : uiT(locale, "top.themeDark")} className={iconButtonClass}>
+            {isDarkTheme ? <Sun size={14} /> : <Moon size={14} />}
           </button>
           <button
             type="button"
@@ -206,7 +207,7 @@ export default function App() {
             })}
           </nav>
         </ResizablePane>
-        <div className="ci-canvas min-w-0 flex-1 overflow-y-auto ci-scroll">{renderPage()}</div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{renderPage()}</div>
         <ResizablePane
           storageKey="ci.pane.copilot"
           side="right"

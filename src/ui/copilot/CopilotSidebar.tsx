@@ -24,12 +24,12 @@ const QUICK_ACTIONS: readonly QuickAction[] = [
   { key: "copilot.quickPurge", prompt: "Suggest a cleanup of low priority old emails." },
 ];
 const TAB = "shrink-0 rounded-sm border px-2 py-0.5 text-[11px]";
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const ICON = "rounded-sm border border-neutral-200 p-1 text-neutral-600 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const PRIMARY = "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 ci-active";
-const STOP = "flex items-center gap-1 rounded-sm border border-red-500 bg-red-50 px-2 py-1 text-[11px] text-red-600 hover:bg-red-100 dark:bg-red-950 text-[var(--ci-danger-text)]";
-const CHIP = "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[10px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const FIELD = "w-full resize-none border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const ICON = "rounded-sm border border-[var(--ci-border-default)] p-1 text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const PRIMARY = "flex items-center gap-1 rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] disabled:cursor-not-allowed disabled:opacity-50 ci-active";
+const STOP = "flex items-center gap-1 rounded-sm border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)]  text-[var(--ci-danger-text)]";
+const CHIP = "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[10px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const FIELD = "w-full resize-none border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
 export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHDOG_MS }: CopilotSidebarProps) {
   const chat = useChatState();
   const uiState = useUiState();
@@ -144,10 +144,10 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
   if (session === undefined) return null;
   const contextPercent = computeSessionContextPercent(session, 800 + input.length);
   const high = contextPercent > 75;
-  const watermarkClass = high ? "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]" : "border-neutral-200 text-neutral-600 dark:border-neutral-800 dark:text-neutral-300";
+  const watermarkClass = high ? "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]";
   return (
     <>
-      <aside className="flex h-full min-h-0 flex-col bg-white text-neutral-900 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
+      <aside className="flex h-full min-h-0 flex-col bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
         <div className="shrink-0 border-b border-[var(--ci-border-default)]">
           <div className="flex items-center justify-between px-3 py-2">
             <span className="truncate text-xs font-semibold uppercase tracking-wide">{uiT(locale, "copilot.title")}</span>
@@ -161,18 +161,18 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
               return (
                 <span key={entry.id} className={`flex shrink-0 items-center border ${active ? "ci-active" : "border-[var(--ci-border-default)]"}`}>
                   <button type="button" onClick={() => chatActions.switchSession(entry.id)} title={label} className="max-w-28 truncate px-1.5 py-0.5 text-[11px]">{label}</button>
-                  <button type="button" onClick={() => chatActions.deleteSession(entry.id)} aria-label={uiT(locale, "copilot.deleteSession")} title={uiT(locale, "copilot.deleteSession")} className="px-1 text-[11px] hover:text-red-600">×</button>
+                  <button type="button" onClick={() => chatActions.deleteSession(entry.id)} aria-label={uiT(locale, "copilot.deleteSession")} title={uiT(locale, "copilot.deleteSession")} className="px-1 text-[11px] hover:text-[var(--ci-danger-text)]">×</button>
                 </span>
               );
             })}
-            <button type="button" onClick={() => chatActions.createSession()} className={`${TAB} flex items-center gap-1 border-neutral-300 text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900`}><Plus size={12} />{uiT(locale, "copilot.newSession")}</button>
+            <button type="button" onClick={() => chatActions.createSession()} className={`${TAB} flex items-center gap-1 border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] `}><Plus size={12} />{uiT(locale, "copilot.newSession")}</button>
           </div>
           <div className={`flex flex-wrap items-center justify-between gap-1 border-t px-3 py-1.5 ${watermarkClass}`}>
             <span className="border border-current px-1.5 py-0.5 text-[11px] tabular-nums">{uiT(locale, "copilot.contextUsage", { percent: contextPercent })}</span>
             {high ? <span className="text-[10px]">{uiT(locale, "copilot.watermarkHigh")}</span> : null}
             <button type="button" onClick={() => { void compress(); }} disabled={busy} className={BUTTON}>{uiT(locale, "copilot.compress")}</button>
           </div>
-          <div className="flex items-center gap-1 border-t border-neutral-200 px-3 py-1.5 dark:border-neutral-800">
+          <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-3 py-1.5 dark:border-[var(--ci-border-default)]">
             <button type="button" onClick={() => setMemoryOpen(true)} className={`${BUTTON} flex items-center gap-1`}><BookOpen size={12} />{uiT(locale, "copilot.openMemory")}</button>
             <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ci-text-muted)]" title={buildViewportBadge(locale, uiState.viewportContext)}>
               {uiT(locale, "copilot.viewportBadge", { summary: buildViewportBadge(locale, uiState.viewportContext) })}
@@ -182,12 +182,12 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           <CopilotMessageList locale={locale} session={session} busy={busy} onRetry={(retryPrompt) => { void submit(retryPrompt, false); }} />
         </div>
-        <div className="flex shrink-0 flex-wrap gap-1 border-t border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+        <div className="flex shrink-0 flex-wrap gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
           {QUICK_ACTIONS.map((action) => (
             <button key={action.key} type="button" disabled={busy} onClick={() => { void submit(action.prompt); }} className={CHIP}>{uiT(locale, action.key)}</button>
           ))}
         </div>
-        <div className="shrink-0 border-t border-neutral-200 p-2 dark:border-neutral-800">
+        <div className="shrink-0 border-t border-[var(--ci-border-default)] p-2 dark:border-[var(--ci-border-default)]">
           <textarea value={input} onChange={(event) => setInput(event.target.value)} rows={2} className={FIELD}
             placeholder={uiT(locale, "copilot.inputPlaceholder")}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit(input); } }} />

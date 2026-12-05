@@ -86,8 +86,8 @@ export interface SyncScopeControlsProps {
 const YEARS_PRESETS = [1, 2, 5, 10] as const;
 const chipBase = "rounded-sm border px-2 py-0.5 text-[11px]";
 const chipActive = "ci-active";
-const chipIdle = "border-neutral-200 text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const inputClass = "w-24 rounded-sm border border-neutral-300 bg-white px-1.5 py-0.5 text-[11px] text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100";
+const chipIdle = "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const inputClass = "w-24 rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
 const labelClass = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 export function SyncScopeControls(props: SyncScopeControlsProps) {
@@ -119,7 +119,7 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
           </ul>
         )}
         {selectedAccountIds.length === 0 ? (
-          <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">{uiT(locale, "sync.scope.noAccounts")}</p>
+          <p className="mt-1 text-[11px] text-[var(--ci-warn-text)] ">{uiT(locale, "sync.scope.noAccounts")}</p>
         ) : null}
       </div>
 
@@ -149,10 +149,10 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
       </div>
 
       {tier === "over10y" ? (
-        <p className="border border-red-500 bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{uiT(locale, "sync.scope.warn10y")}</p>
+        <p className="border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)]  ">{uiT(locale, "sync.scope.warn10y")}</p>
       ) : null}
       {tier === "over5y" ? (
-        <p className="border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]">{uiT(locale, "sync.scope.warn5y")}</p>
+        <p className="border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1 text-[11px] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]">{uiT(locale, "sync.scope.warn5y")}</p>
       ) : null}
       {showFirstImportNotice ? (
         <p className="border border-sky-500 bg-sky-50 px-2 py-1 text-[11px] text-sky-800 dark:bg-sky-950 dark:text-sky-200">{uiT(locale, "sync.scope.firstImport")}</p>

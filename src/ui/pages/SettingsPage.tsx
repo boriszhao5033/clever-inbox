@@ -39,42 +39,42 @@ const CATEGORIES: readonly SettingsCategory[] = [
     labelKey: "settings.tab.keys",
     descKey: "settings.nav.keys.desc",
     icon: KeyRound,
-    keywords: "keys key api connection secret 密钥 连接 文件",
+    keywords: "keys key api connection secret baseurl base url endpoint import file 密钥 连接 接口 接口地址 地址 导入 文件 新增 保存 删除 更换",
   },
   {
     id: "models",
     labelKey: "settings.tab.models",
     descKey: "settings.nav.models.desc",
     icon: Cpu,
-    keywords: "models model task slot assign 模型 任务 分配",
+    keywords: "models model task slot assign primary screen extract briefing vision table assistant 模型 任务 分配 槽位 初筛 筛选 提取 简报 视觉 图片 表格 规则 助手 主模型 复用",
   },
   {
     id: "general",
     labelKey: "settings.tab.general",
     descKey: "settings.nav.general.desc",
     icon: SlidersHorizontal,
-    keywords: "general appearance theme language timezone 常规 外观 主题 语言 时区",
+    keywords: "general appearance theme light dark system language timezone blocked sender auto report display 常规 外观 主题 浅色 深色 跟随系统 语言 时区 屏蔽 发件人 自动 简报 显示 忽略",
   },
   {
     id: "accounts",
     labelKey: "settings.tab.accounts",
     descKey: "settings.nav.accounts.desc",
     icon: Mailbox,
-    keywords: "accounts mailbox ai scope date 账户 邮箱 范围 日期",
+    keywords: "accounts mailbox ai scope date earliest earliest date range 账户 邮箱 账号 范围 日期 最早 最早日期 智能处理 图片识别 缓存 探测",
   },
   {
     id: "advanced",
-    labelKey: "settings.tab.usage",
+    labelKey: "settings.tab.advanced",
     descKey: "settings.nav.advanced.desc",
     icon: Gauge,
-    keywords: "usage cache guard limit reset 用量 缓存 守护 上限 重置",
+    keywords: "usage cache guard limit daily limit reset image probe cache 用量 缓存 守护 上限 每日上限 重置 图片探测 图片探测缓存 今日 本月",
   },
   {
     id: "maintenance",
     labelKey: "settings.tab.maintenance",
     descKey: "settings.nav.maintenance.desc",
     icon: Wrench,
-    keywords: "maintenance rerun local onboarding guide 维护 重跑 本地 向导",
+    keywords: "maintenance rerun local onboarding guide setup wizard 维护 重跑 本地重跑 向导 初装向导 重置 缓存邮件 重新打开",
   },
 ];
 
@@ -137,6 +137,7 @@ export function SettingsPage({ locale }: SettingsPageProps) {
               <button
                 type="button"
                 aria-current={active ? "page" : undefined}
+                data-settings-category={category.id}
                 onClick={() => selectTab(category.id)}
                 className={`ci-nav-item ${active ? "ci-nav-item-active" : ""}`}
               >

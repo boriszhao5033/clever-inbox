@@ -13,9 +13,9 @@ export interface SyncScopeModalProps {
 }
 
 const primaryClass =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 ci-active dark:hover:bg-neutral-300";
+  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-3 py-1 text-xs text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] disabled:cursor-not-allowed disabled:opacity-50 ci-active ";
 const secondaryClass =
-  "rounded-sm border border-neutral-300 px-3 py-1 text-xs text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-3 py-1 text-xs text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 
 export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
   const emailCount = useLiveQuery(() => store.emails.count(), []);
@@ -50,9 +50,9 @@ export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-sm border border-neutral-300 bg-white p-3 text-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
-        <div className="flex items-center justify-between gap-2 border-b border-neutral-200 pb-2 dark:border-neutral-800">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,0,0,0.45)] p-4">
+      <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] p-3 text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--ci-border-default)] pb-2 dark:border-[var(--ci-border-default)]">
           <h2 className="text-sm font-semibold">{uiT(locale, "sync.scope.title")}</h2>
           <button type="button" onClick={onClose} className={secondaryClass}>{uiT(locale, "sync.scope.cancel")}</button>
         </div>
@@ -70,7 +70,7 @@ export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
             showFirstImportNotice={(emailCount ?? 0) === 0}
           />
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-neutral-200 pt-2 dark:border-neutral-800">
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--ci-border-default)] pt-2 dark:border-[var(--ci-border-default)]">
           <button type="button" onClick={onClose} className={secondaryClass}>{uiT(locale, "sync.scope.cancel")}</button>
           <button type="button" disabled={!canStart} onClick={start} className={primaryClass}>{uiT(locale, "sync.scope.start")}</button>
         </div>

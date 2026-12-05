@@ -113,13 +113,16 @@ function extractManual(markdown: string, query: string, maxLines = 28, maxChars 
   const lines = markdown.split(/\r?\n/);
   const tokens = query.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/).filter((token) => token.length > 2);
   let start = lines.findIndex((line) => line.startsWith("#"));
+  if (start < 0) start = 0;
+  let bestScore = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
     if (!line.startsWith("#")) continue;
     const lower = line.toLowerCase();
-    if (tokens.some((token) => lower.includes(token))) { start = index; break; }
+    let score = 0;
+    for (const token of tokens) if (lower.includes(token)) score += 1;
+    if (score > bestScore) { bestScore = score; start = index; }
   }
-  if (start < 0) start = 0;
   return lines.slice(start, start + maxLines).join("\n").trim().slice(0, maxChars);
 }
 function readMemoryNotes(query: string): MemoryNote[] {

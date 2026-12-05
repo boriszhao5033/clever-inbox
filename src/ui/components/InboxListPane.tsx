@@ -20,9 +20,9 @@ export interface InboxListPaneProps {
 }
 
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 const ACTIVE_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-white ci-active";
+  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-1.5 py-0.5 text-[11px] text-[var(--ci-cta-text)] ci-active";
 
 function viewportFilters(filters: InboxFilterState): Record<string, string | boolean | null> {
   return {
@@ -73,13 +73,13 @@ export function InboxListPane({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-col gap-1 border-b border-neutral-200 p-1.5 dark:border-neutral-800">
+      <div className="flex shrink-0 flex-col gap-1 border-b border-[var(--ci-border-default)] p-1.5 dark:border-[var(--ci-border-default)]">
         <div className="flex items-center gap-1">
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={uiT(locale, "inbox.searchPlaceholder")}
-            className="min-w-0 flex-1 rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs"
+            className="min-w-0 flex-1 rounded-sm border border-[var(--ci-border-default)] ci-input px-1.5 py-1 text-xs"
           />
           <button
             type="button"
@@ -141,7 +141,7 @@ export function InboxListPane({
         ) : null}
         {showIgnored ? (
           <div className="border-t border-[var(--ci-border-default)]">
-            <button type="button" onClick={() => setIgnoredExpanded((value) => !value)} className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:text-neutral-400 dark:hover:bg-neutral-900">
+            <button type="button" onClick={() => setIgnoredExpanded((value) => !value)} className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] text-[var(--ci-text-muted)] hover:bg-[var(--ci-bg-hover)] dark:text-[var(--ci-text-muted)] ">
               <span className="w-2 shrink-0">{ignoredExpanded ? "−" : "+"}</span>
               {uiT(locale, "inbox.ignoredGroup", { count: ignored.length })}
             </button>

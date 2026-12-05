@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { getRegisteredLocales, uiT, type GlobalConfig, type LocaleCode } from "../../index";
+import { getRegisteredLocales, uiT, type GlobalConfig, type LocaleCode, type UiKey } from "../../index";
 import { queries, updateGlobalPreferences } from "../services/runtime";
-import { uiActions, useUiState } from "../state/uiStore";
+import { uiActions, useUiState, type UiTheme } from "../state/uiStore";
 
 export interface GeneralPrefsSectionProps {
   locale: LocaleCode;
@@ -20,11 +20,15 @@ const COMMON_TIMEZONES = [
   "America/Los_Angeles",
   "UTC",
 ];
-const inputClass =
-  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100";
-const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
-const smallButtonClass =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const THEME_OPTIONS: readonly { id: UiTheme; key: UiKey }[] = [
+  { id: "light", key: "pref.themeLight" },
+  { id: "dark", key: "pref.themeDark" },
+  { id: "system", key: "pref.themeSystem" },
+];
+const inputClass = "ci-input px-2 py-1 text-xs";
+const labelClass = "text-[11px] font-medium uppercase tracking-wide ci-text-muted";
+const smallButtonClass = "ci-btn px-2 py-1 text-[11px]";
+const primaryButtonClass = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
 
 function localeLabel(code: string): string {
   if (code === "zh-CN") return "简体中文 (zh-CN)";
@@ -84,11 +88,31 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
   }
 
   return (
-    <section className="border border-[var(--ci-border-default)]">
-      <div className="border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+    <section className="ci-card overflow-hidden" data-testid="general-prefs-section">
+      <div className="border-b border-[var(--ci-border-default)] px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "settings.section.general")}</h2>
       </div>
       <div className="space-y-4 px-3 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ci-border-default)] pb-3">
+          <div className="min-w-0">
+            <p className={labelClass}>{uiT(locale, "pref.appearance")}</p>
+            <p className="mt-0.5 text-[11px] ci-text-muted">{uiT(locale, "pref.appearanceHint")}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={uiT(locale, "pref.appearance")}>
+            {THEME_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                data-testid={`theme-${option.id}`}
+                aria-pressed={uiState.theme === option.id}
+                onClick={() => uiActions.setTheme(option.id)}
+                className={`ci-seg-btn text-[11px] ${uiState.theme === option.id ? "ci-seg-btn-active" : ""}`}
+              >
+                {uiT(locale, option.key)}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <label className="flex flex-col gap-1">
             <span className={labelClass}>{uiT(locale, "pref.uiLanguage")}</span>
@@ -134,16 +158,16 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
             </datalist>
           </label>
           <div className="flex items-end gap-2">
-            <button type="button" disabled={busy || config === undefined} onClick={saveLanguageAndZone} className={smallButtonClass}>
+            <button type="button" disabled={busy || config === undefined} onClick={saveLanguageAndZone} className={primaryButtonClass}>
               {uiT(locale, "settings.saveGeneral")}
             </button>
-            {status === "saved" ? <span className="text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "settings.saveSuccess")}</span> : null}
-            {status === "error" ? <span className="text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "settings.saveError")}</span> : null}
+            {status === "saved" ? <span className="text-[11px] ci-text-secondary">{uiT(locale, "settings.saveSuccess")}</span> : null}
+            {status === "error" ? <span className="text-[11px] ci-text-secondary">{uiT(locale, "settings.saveError")}</span> : null}
           </div>
         </div>
         <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-          <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
-            <input type="checkbox" checked={uiState.autoReportOnStartup} onChange={(event) => uiActions.setAutoReportOnStartup(event.target.checked)} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100" />
+          <label className="flex items-center gap-2 text-xs ci-text-secondary">
+            <input type="checkbox" checked={uiState.autoReportOnStartup} onChange={(event) => uiActions.setAutoReportOnStartup(event.target.checked)} className="h-4 w-4" />
             {uiT(locale, "pref.autoReport")}
           </label>
           <label className="flex flex-col gap-1">
@@ -157,12 +181,12 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
               <option value="hidden">{uiT(locale, "pref.ignoredHide")}</option>
             </select>
           </label>
-          <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
-            <input type="checkbox" checked={config?.global.auto_vision_for_image_only ?? false} disabled={busy || config === undefined} onChange={(event) => void persist({ auto_vision_for_image_only: event.target.checked })} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100" />
+          <label className="flex items-center gap-2 text-xs ci-text-secondary">
+            <input type="checkbox" checked={config?.global.auto_vision_for_image_only ?? false} disabled={busy || config === undefined} onChange={(event) => void persist({ auto_vision_for_image_only: event.target.checked })} className="h-4 w-4" />
             {uiT(locale, "pref.imageAuto")}
           </label>
         </div>
-        <div className="border-t border-neutral-200 pt-3 dark:border-neutral-800">
+        <div className="border-t border-[var(--ci-border-default)] pt-3">
           <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "settings.section.blocked")}</h3>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <input
@@ -176,21 +200,21 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
                   addBlocked();
                 }
               }}
-              className="min-w-0 flex-1 rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:focus:border-neutral-100"
+              className="ci-input min-w-0 flex-1 px-2 py-1 text-xs"
             />
             <button type="button" disabled={busy || config === undefined} onClick={addBlocked} className={smallButtonClass}>{uiT(locale, "pref.blockedAdd")}</button>
           </div>
           <div className="mt-2 flex flex-wrap gap-1">
             {blockedSenders.map((sender) => (
-              <span key={sender} className="flex items-center gap-1 rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 dark:border-neutral-700 dark:text-neutral-300">
+              <span key={sender} className="ci-chip flex items-center gap-1 px-1.5 py-0.5 text-[11px]">
                 {sender}
-                <button type="button" aria-label={uiT(locale, "pref.blockedRemove")} title={uiT(locale, "pref.blockedRemove")} disabled={busy} onClick={() => void persist({ blocked_senders: blockedSenders.filter((item) => item !== sender) })} className="text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100">
+                <button type="button" aria-label={uiT(locale, "pref.blockedRemove")} title={uiT(locale, "pref.blockedRemove")} disabled={busy} onClick={() => void persist({ blocked_senders: blockedSenders.filter((item) => item !== sender) })} className="px-0.5 ci-text-muted hover:text-[var(--ci-text-primary)]">
                   ×
                 </button>
               </span>
             ))}
           </div>
-          <p className="mt-2 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "pref.blockedHint")}</p>
+          <p className="mt-2 text-[11px] ci-text-muted">{uiT(locale, "pref.blockedHint")}</p>
         </div>
       </div>
     </section>

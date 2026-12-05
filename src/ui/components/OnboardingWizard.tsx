@@ -16,15 +16,11 @@ export interface OnboardingWizardProps {
 type TestStatus = "idle" | "testing" | "success" | "failed";
 
 const STEP_TITLES = ["onboarding.step0.title", "onboarding.step1.title", "onboarding.step2.title", "onboarding.step3.title"] as const;
-const inputClass =
-  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1.5 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const inputClass = "ci-input px-2 py-1.5 text-xs";
 const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
-const primaryClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 ci-active dark:hover:bg-neutral-300";
-const secondaryClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const stopClass =
-  "flex items-center gap-1 rounded-sm border border-red-500 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
+const primaryClass = "ci-btn ci-btn-primary flex items-center gap-1 px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50";
+const secondaryClass = "ci-btn flex items-center gap-1 px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50";
+const stopClass = "ci-btn ci-btn-danger flex items-center gap-1 px-3 py-1.5 text-xs";
 
 export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
   const [step, setStep] = useState(0);
@@ -113,12 +109,12 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
   ];
 
   return (
-    <div className="flex h-full items-start justify-center overflow-y-auto bg-neutral-50 px-4 py-8 dark:bg-[var(--ci-bg-canvas)]">
-      <div className="w-full max-w-3xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-2 dark:border-neutral-800">
+    <div className="flex h-full items-start justify-center overflow-y-auto bg-[var(--ci-bg-elevated)] px-4 py-8 dark:bg-[var(--ci-bg-canvas)]">
+      <div className="w-full max-w-3xl border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-4 py-2 dark:border-[var(--ci-border-default)]">
           <div className="flex flex-1 flex-wrap gap-1">
             {STEP_TITLES.map((title, index) => (
-              <div key={title} className={`min-w-0 flex-1 border px-2 py-1 text-[10px] ${index === step ? "border-neutral-900 text-neutral-900 dark:border-neutral-100 dark:text-neutral-100" : "border-neutral-200 text-neutral-400 dark:border-neutral-800 dark:text-neutral-500"}`}>
+              <div key={title} className={`min-w-0 flex-1 border px-2 py-1 text-[10px] ${index === step ? "border-[var(--ci-border-focus)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-focus)] dark:text-[var(--ci-text-primary)]" : "border-[var(--ci-border-default)] text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]"}`}>
                 <span className="mr-1 tabular-nums">{index + 1}</span>
                 <span className="truncate">{uiT(locale, title)}</span>
               </div>
@@ -135,13 +131,13 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
               <p className={labelClass}>{uiT(locale, "onboarding.step0.language")}</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {languageOptions.map((option) => (
-                  <button key={option.code} type="button" disabled={localeBusy} onClick={() => void chooseLanguage(option.code)} className={`border px-4 py-4 text-left text-sm ${locale === option.code ? "border-neutral-900 bg-neutral-50 dark:border-neutral-100 dark:bg-[var(--ci-bg-elevated)]" : "border-neutral-200 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:hover:bg-neutral-900"}`}>
+                  <button key={option.code} type="button" disabled={localeBusy} onClick={() => void chooseLanguage(option.code)} className={`border px-4 py-4 text-left text-sm ${locale === option.code ? "border-[var(--ci-border-focus)] bg-[var(--ci-bg-elevated)] dark:border-[var(--ci-border-focus)] dark:bg-[var(--ci-bg-elevated)]" : "border-[var(--ci-border-default)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] "}`}>
                     {option.label}
                   </button>
                 ))}
               </div>
               {localeBusy ? <p className="text-xs text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</p> : null}
-              {localeError ? <p className="text-xs text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "settings.saveError")}</p> : null}
+              {localeError ? <p className="text-xs text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{uiT(locale, "settings.saveError")}</p> : null}
             </div>
           ) : null}
           {step === 1 ? (
@@ -185,9 +181,9 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
                 <button type="button" onClick={uiActions.dismissOnboarding} className={secondaryClass}>{uiT(locale, "onboarding.step1.skip")}</button>
                 <button type="button" onClick={() => uiActions.openSettingsTab("models")} className={secondaryClass}>{uiT(locale, "onboarding.step1.detailedModels")}</button>
               </div>
-              {testStatus === "success" ? <p className="text-xs text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "onboarding.step1.testSuccess")}</p> : null}
-              {testStatus === "failed" ? <p className="text-xs text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "onboarding.step1.testFailed")}</p> : null}
-              {testStatus === "failed" && form.apiKey.trim().length === 0 && tier1HasKey ? <p className="text-xs text-amber-700 dark:text-amber-400">{uiT(locale, "settings.reenterKeyHint")}</p> : null}
+              {testStatus === "success" ? <p className="text-xs text-[var(--ci-success-text)] text-[var(--ci-success-text)]">{uiT(locale, "onboarding.step1.testSuccess")}</p> : null}
+              {testStatus === "failed" ? <p className="text-xs text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{uiT(locale, "onboarding.step1.testFailed")}</p> : null}
+              {testStatus === "failed" && form.apiKey.trim().length === 0 && tier1HasKey ? <p className="text-xs text-[var(--ci-warn-text)] ">{uiT(locale, "settings.reenterKeyHint")}</p> : null}
             </div>
           ) : null}
           {step === 2 ? (
@@ -206,7 +202,7 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
             </div>
           ) : null}
         </div>
-        <div className="flex items-center justify-between gap-2 border-t border-neutral-200 px-4 py-2 dark:border-neutral-800">
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--ci-border-default)] px-4 py-2 dark:border-[var(--ci-border-default)]">
           <button type="button" disabled={step === 0} onClick={() => setStep((current) => Math.max(0, current - 1))} className={secondaryClass}>{uiT(locale, "onboarding.back")}</button>
           {step < 3 ? (
             <button type="button" onClick={() => setStep((current) => Math.min(3, current + 1))} className={primaryClass}>{uiT(locale, "onboarding.next")}</button>

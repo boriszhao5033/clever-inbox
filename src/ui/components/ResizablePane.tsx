@@ -101,10 +101,12 @@ export function ResizablePane({
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
     window.addEventListener("blur", handleBlur);
+    window.addEventListener("resize", handleUp);
     return () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
       window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("resize", handleUp);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };

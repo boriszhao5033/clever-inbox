@@ -15,13 +15,13 @@ export interface EmailDetailHeaderProps {
 }
 
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 const ACTIVE_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-white ci-active";
+  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-1.5 py-0.5 text-[11px] text-[var(--ci-cta-text)] ci-active";
 const STOP_CLASS =
-  "flex items-center gap-1 rounded-sm border border-red-500/70 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
+  "flex items-center gap-1 rounded-sm border border-[var(--ci-danger-border)]/70 px-1.5 py-0.5 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
 const BANNER_CLASS =
-  "mt-1 flex items-start justify-between gap-2 border border-red-500 bg-red-50 px-1.5 py-1 text-[11px] text-red-700 dark:border-red-500 dark:bg-red-950 dark:text-red-200";
+  "mt-1 flex items-start justify-between gap-2 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-1.5 py-1 text-[11px] text-[var(--ci-danger-text)]   ";
 
 export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClient }: EmailDetailHeaderProps) {
   const jobState = useJobState();
@@ -63,7 +63,7 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
   }
 
   return (
-    <div className="shrink-0 border-b border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+    <div className="shrink-0 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
       <h2 className="truncate text-sm font-semibold text-[var(--ci-text-primary)]">{email.subject}</h2>
       <p className="mt-0.5 truncate text-[11px] text-[var(--ci-text-muted)]">{email.sender}</p>
       <p className="truncate text-[10px] text-[var(--ci-text-muted)]">
@@ -113,7 +113,7 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
         </div>
       ) : null}
       {email.visionTranscription ? (
-        <div className="mt-1 border-t border-neutral-200 pt-1 dark:border-neutral-800">
+        <div className="mt-1 border-t border-[var(--ci-border-default)] pt-1 dark:border-[var(--ci-border-default)]">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ci-text-muted)]">{uiT(locale, "detail.visionNote")}</p>
           <p className="mt-0.5 whitespace-pre-wrap text-[11px] text-[var(--ci-text-secondary)]">{email.visionTranscription}</p>
         </div>

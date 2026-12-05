@@ -16,13 +16,10 @@ interface SlotDraft {
 
 type Notice = { slot: SlotName; kind: "saved" | "key" };
 
-const inputClass =
-  "w-full rounded-sm border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100 dark:disabled:bg-neutral-900";
+const inputClass = "ci-input px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-60";
 const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
-const saveClass =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-700 ci-active dark:hover:bg-neutral-300";
-const smallButtonClass =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const saveClass = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
+const smallButtonClass = "ci-btn px-2 py-1 text-[11px]";
 
 function blankDrafts(): Record<SlotName, SlotDraft> {
   const drafts = {} as Record<SlotName, SlotDraft>;
@@ -113,8 +110,8 @@ export function SlotConfigSection({ locale }: SlotConfigSectionProps) {
   }
 
   return (
-    <section className="border border-[var(--ci-border-default)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+    <section className="ci-card overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "settings.section.models")}</h2>
           <p className="mt-0.5 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "settings.reuseAll.desc")}</p>
@@ -135,7 +132,7 @@ export function SlotConfigSection({ locale }: SlotConfigSectionProps) {
         const warning = warningFor(slot);
         const slotNotice = notice?.slot === slot ? notice.kind : null;
         return (
-          <div key={slot} className="border-t border-neutral-200 px-3 py-3 dark:border-neutral-800">
+          <div key={slot} className="border-t border-[var(--ci-border-default)] px-3 py-3 dark:border-[var(--ci-border-default)]">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-sm font-medium">{uiT(locale, `slot.${slot}.label`)}</h3>
@@ -175,13 +172,13 @@ export function SlotConfigSection({ locale }: SlotConfigSectionProps) {
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {key !== undefined ? (
-                <span className={`rounded-sm border px-1.5 py-0.5 text-[10px] ${key.hasApiKey ? "border-emerald-500 text-emerald-700 text-[var(--ci-success-text)]" : "border-amber-500 text-amber-700 dark:text-amber-400"}`}>
+                <span className={`rounded-sm border px-1.5 py-0.5 text-[10px] ${key.hasApiKey ? "border-[var(--ci-success-border)] text-[var(--ci-success-text)] text-[var(--ci-success-text)]" : "border-[var(--ci-warn-border)] text-[var(--ci-warn-text)] "}`}>
                   {uiT(locale, key.hasApiKey ? "namedKeys.configured" : "namedKeys.notConfigured")}
                 </span>
               ) : null}
-              {warning !== null ? <span className="text-[11px] text-amber-700 dark:text-amber-400">{warning}</span> : null}
-              {slotNotice === "key" ? <span className="text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "settings.selectKeyRequired")}</span> : null}
-              {slotNotice === "saved" ? <span className="text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "settings.slotSaved")}</span> : null}
+              {warning !== null ? <span className="text-[11px] text-[var(--ci-warn-text)] ">{warning}</span> : null}
+              {slotNotice === "key" ? <span className="text-[11px] text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{uiT(locale, "settings.selectKeyRequired")}</span> : null}
+              {slotNotice === "saved" ? <span className="text-[11px] text-[var(--ci-success-text)] text-[var(--ci-success-text)]">{uiT(locale, "settings.slotSaved")}</span> : null}
               <button type="button" onClick={() => void saveSlot(slot)} className={`ml-auto ${saveClass}`}>{uiT(locale, "settings.saveSlot")}</button>
             </div>
           </div>

@@ -88,6 +88,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   const [relatedCollapsed, setRelatedCollapsed] = useState(readRelatedCollapsed);
   const [tab, setTab] = useState<DetailTab>("cleaned");
   const [relatedMode, setRelatedMode] = useState<RelatedMode>("contact");
+  const [leftDragging, setLeftDragging] = useState(false);
   const [rightDragging, setRightDragging] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rightPaneRef = useRef<HTMLElement | null>(null);
@@ -120,8 +121,9 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
     function handleMove(event: MouseEvent): void {
       if (draggingRef.current) {
         const rect = containerRef.current?.getBoundingClientRect();
-        if (rect === undefined || rect.width <= 0) return;
-        setSplit(clampSplit(((event.clientX - rect.left) / rect.width) * 100));
+        const width = rect !== undefined && rect.width > 0 ? rect.width : 800;
+        const left = rect !== undefined && rect.width > 0 ? rect.left : 0;
+        setSplit(clampSplit(((event.clientX - left) / width) * 100));
         return;
       }
       const drag = rightDragRef.current;
@@ -138,6 +140,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
       if (!wasLeft && !wasRight) return;
       draggingRef.current = false;
       rightDragRef.current = null;
+      setLeftDragging(false);
       setRightDragging(false);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
@@ -148,10 +151,12 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
     window.addEventListener("blur", handleBlur);
+    window.addEventListener("resize", handleUp);
     return () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
       window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("resize", handleUp);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };
@@ -177,8 +182,14 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   function startDrag(event: ReactMouseEvent<HTMLDivElement>): void {
     event.preventDefault();
     draggingRef.current = true;
+    setLeftDragging(true);
     document.body.style.userSelect = "none";
     document.body.style.cursor = "col-resize";
+  }
+
+  function resetSplit(): void {
+    setSplit(50);
+    saveSplitPercent(50);
   }
 
   function startRightDrag(event: ReactMouseEvent<HTMLDivElement>): void {
@@ -207,19 +218,24 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
         </div>
       </section>
       <div
+        data-testid="detail-left-splitter"
         role="separator"
         aria-orientation="vertical"
         aria-label={uiT(locale, "pane.dragHint")}
         title={uiT(locale, "pane.dragHint")}
         onMouseDown={startDrag}
-        className="ci-divider-v w-px shrink-0 cursor-col-resize"
-      />
+        onDoubleClick={resetSplit}
+        className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center"
+      >
+        <span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--ci-border-default)] transition-colors group-hover:bg-[#525c6b] ${leftDragging ? "bg-[#525c6b]" : ""}`} />
+        <span className={`relative h-8 w-0.5 bg-[var(--ci-border-default)] transition-colors group-hover:bg-[#525c6b] ${leftDragging ? "bg-[#525c6b]" : ""}`} />
+      </div>
       <section ref={rightPaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div
           className="flex min-h-0 min-h-[150px] flex-col overflow-y-auto ci-scroll px-2 py-1.5"
           style={relatedCollapsed
             ? { flex: "1 1 auto", minHeight: 150 }
-            : { flexBasis: `${rightRatio * 100}%`, flexGrow: 0, flexShrink: 0, minHeight: 150 }}
+            : { flexBasis: `${Number((rightRatio * 100).toFixed(3))}%`, flexGrow: 0, flexShrink: 0, minHeight: 150 }}
         >
           {primaryItem !== undefined ? (
             <TagBadgeGroup rules={rules} ruleIds={[primaryItem.ruleId]} extraTags={getExtraTags(primaryItem)} maxVisible={3} locale={locale} />

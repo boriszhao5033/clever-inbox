@@ -13,11 +13,11 @@ export interface LocalCleanupTombstoneDrawerProps {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-sm border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-900 dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100";
+  "w-full rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 const DANGER_BUTTON =
-  "rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
+  "rounded-sm border border-[var(--ci-danger-border)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] disabled:cursor-not-allowed disabled:opacity-50 text-[var(--ci-danger-text)] ";
 
 export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDrawerProps) {
   const records = useLiveQuery(() => queries.listTombstones(), []);
@@ -120,7 +120,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
               />
             </label>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
             <span className="text-[11px] text-[var(--ci-text-muted)]">
               {uiT(locale, "data.blockedShowing", { shown: shown.length, total: matched.length })}
             </span>
@@ -154,20 +154,20 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
             </div>
           </div>
           {confirmClear ? (
-            <p className="px-3 pb-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{uiT(locale, "data.blockedClearWarn")}</p>
+            <p className="px-3 pb-2 text-[11px] text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{uiT(locale, "data.blockedClearWarn")}</p>
           ) : null}
           {message !== null ? (
-            <p className="px-3 pb-2 text-[11px] text-emerald-700 text-[var(--ci-success-text)]">{message}</p>
+            <p className="px-3 pb-2 text-[11px] text-[var(--ci-success-text)] text-[var(--ci-success-text)]">{message}</p>
           ) : null}
           {error !== null ? (
-            <p className="px-3 pb-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>
+            <p className="px-3 pb-2 text-[11px] text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{error}</p>
           ) : null}
           {list.length === 0 ? (
             <p className="px-3 pb-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.blockedEmpty")}</p>
           ) : matched.length === 0 ? (
             <p className="px-3 pb-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.blockedFilteredEmpty")}</p>
           ) : (
-            <ul className="divide-y divide-neutral-200 border-t border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+            <ul className="divide-y divide-[var(--ci-border-subtle)] border-t border-[var(--ci-border-default)]  dark:border-[var(--ci-border-default)]">
               {shown.map((record) => (
                 <li key={record.emailId} className="flex items-start justify-between gap-2 px-3 py-2">
                   <div className="min-w-0">
@@ -189,7 +189,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
             </ul>
           )}
           {canShowMore ? (
-            <div className="border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
+            <div className="border-t border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
               <button type="button" onClick={() => setLimit((current) => current + 100)} className={BUTTON_CLASS}>
                 {uiT(locale, "data.blockedShowMore")}
               </button>

@@ -33,9 +33,9 @@ function errorReason(locale: LocaleCode, email: StoredEmail): string {
   }
 }
 
-const stopClass = "flex shrink-0 items-center gap-1 rounded-sm border border-red-500/70 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
-const retryClass = "flex shrink-0 items-center gap-1 rounded-sm border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const iconClass = "rounded-sm border border-neutral-200 p-1 text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+const stopClass = "flex shrink-0 items-center gap-1 rounded-sm border border-[var(--ci-danger-border)]/70 px-1.5 py-0.5 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
+const retryClass = "flex shrink-0 items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const iconClass = "rounded-sm border border-[var(--ci-border-default)] p-1 text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 
 export function StatusBar({ locale }: StatusBarProps) {
   const jobState = useJobState();
@@ -85,10 +85,10 @@ export function StatusBar({ locale }: StatusBarProps) {
   }
 
   return (
-    <footer className="relative flex h-8 shrink-0 items-center justify-between gap-3 border-t border-neutral-200 bg-white px-2 text-[11px] text-neutral-700 dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-300">
+    <footer className="relative flex h-8 shrink-0 items-center justify-between gap-3 border-t border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 text-[11px] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-secondary)]">
       {drawerOpen ? (
-        <div className="absolute bottom-full left-0 right-0 border border-b-0 border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[var(--ci-bg-canvas)]">
-          <div className="flex items-center justify-between border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800">
+        <div className="absolute bottom-full left-0 right-0 border border-b-0 border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)]">
+          <div className="flex items-center justify-between border-b border-[var(--ci-border-default)] px-3 py-1.5 dark:border-[var(--ci-border-default)]">
             <span className="text-xs font-semibold text-[var(--ci-text-primary)]">{uiT(locale, "status.failedTitle")}</span>
             <div className="flex items-center gap-1">
               {running ? (
@@ -115,15 +115,15 @@ export function StatusBar({ locale }: StatusBarProps) {
           {failed.length === 0 ? (
             <p className="px-3 py-4 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "status.failedEmpty")}</p>
           ) : (
-            <ul className="max-h-64 divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
+            <ul className="max-h-64 divide-y divide-[var(--ci-border-subtle)] overflow-y-auto ">
               {failed.map((email) => (
                 <li key={email.id} className="flex items-start justify-between gap-3 px-3 py-2">
                   <div className="min-w-0">
-                    <button type="button" onClick={() => selectFailed(email)} className="block w-full truncate text-left text-xs font-medium text-neutral-900 hover:underline dark:text-neutral-100">
+                    <button type="button" onClick={() => selectFailed(email)} className="block w-full truncate text-left text-xs font-medium text-[var(--ci-text-primary)] hover:underline dark:text-[var(--ci-text-primary)]">
                       {email.subject}
                     </button>
                     <p className="truncate text-[11px] text-[var(--ci-text-muted)]">{email.sender}</p>
-                    <p className="mt-0.5 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{errorReason(locale, email)}</p>
+                    <p className="mt-0.5 text-[11px] text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{errorReason(locale, email)}</p>
                   </div>
                   <button
                     type="button"
@@ -158,7 +158,7 @@ export function StatusBar({ locale }: StatusBarProps) {
         ) : (
           <span className="truncate">{idleText}</span>
         )}
-        <span className="shrink-0 border border-neutral-200 px-1.5 py-0.5 text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
+        <span className="shrink-0 border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">
           {environment}
         </span>
       </div>
@@ -167,7 +167,7 @@ export function StatusBar({ locale }: StatusBarProps) {
           <button
             type="button"
             onClick={() => uiActions.setFailedDrawerOpen(!drawerOpen)}
-            className="flex items-center gap-1 rounded-sm border border-amber-500 px-1.5 py-0.5 text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950"
+            className="flex items-center gap-1 rounded-sm border border-[var(--ci-warn-border)] px-1.5 py-0.5 text-[var(--ci-warn-text)] hover:bg-[var(--ci-warn-bg)]  dark:hover:bg-[var(--ci-warn-bg)]"
           >
             <TriangleExclamationPoint size={12} />
             {uiT(locale, "status.failed", { count: failed.length })}

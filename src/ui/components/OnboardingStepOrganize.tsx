@@ -15,11 +15,11 @@ export interface OnboardingStepOrganizeProps {
 }
 
 const primaryClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 ci-active dark:hover:bg-neutral-300";
+  "flex items-center gap-1 rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-3 py-1.5 text-xs text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] disabled:cursor-not-allowed disabled:opacity-50 ci-active ";
 const secondaryClass =
-  "flex items-center gap-1 rounded-sm border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "flex items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-3 py-1.5 text-xs text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 const stopClass =
-  "flex items-center gap-1 rounded-sm border border-red-500 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
+  "flex items-center gap-1 rounded-sm border border-[var(--ci-danger-border)] px-3 py-1.5 text-xs text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
 
 export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganizeProps) {
   const jobState = useJobState();
@@ -97,18 +97,18 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
         <summary className="cursor-pointer px-3 py-2 text-xs font-semibold uppercase tracking-wide">
           {uiT(locale, "onboarding.step3.bootstrapTitle")}
         </summary>
-        <div className="border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
+        <div className="border-t border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
           <p className="mb-2 text-xs leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step3.bootstrapBody")}</p>
           <textarea
             value={prompt}
             rows={7}
             onChange={(event) => { setPrompt(event.target.value); uiActions.setBootstrapPrompt(event.target.value); }}
-            className="w-full rounded-sm border border-neutral-300 bg-white px-2 py-1.5 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100 dark:focus:border-neutral-100"
+            className="w-full rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1.5 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]"
           />
         </div>
       </details>
 
-      <div className="border border-neutral-200 p-3 dark:border-neutral-800">
+      <div className="border border-[var(--ci-border-default)] p-3 dark:border-[var(--ci-border-default)]">
         <SyncScopeControls
           locale={locale}
           accounts={accounts}
@@ -144,7 +144,7 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
 
       {estimate !== null ? (
         <div className="border border-[var(--ci-border-default)]">
-          <div className="border-b border-neutral-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-neutral-800">
+          <div className="border-b border-[var(--ci-border-default)] px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-[var(--ci-border-default)]">
             {uiT(locale, "onboarding.step3.statsTitle")}
           </div>
           {estimate.total === 0 ? (
@@ -157,14 +157,14 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
               <p>{uiT(locale, "onboarding.step3.image", { image: estimate.image })}</p>
               <p>{uiT(locale, "onboarding.step3.blocked", { blocked: estimate.blocked })}</p>
               <p>{uiT(locale, "onboarding.step3.chars", { chars: estimate.cleanedChars.toLocaleString() })}</p>
-              <p className="border-t border-neutral-200 pt-1 text-sm font-medium text-neutral-900 dark:border-neutral-800 dark:text-neutral-100">
+              <p className="border-t border-[var(--ci-border-default)] pt-1 text-sm font-medium text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-primary)]">
                 {uiT(locale, "onboarding.step3.cost", { minTokens: estimate.minTokens.toLocaleString(), maxTokens: estimate.maxTokens.toLocaleString() })}
               </p>
               <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "onboarding.step3.costNote")}</p>
             </div>
           )}
           {estimate.total > 0 && !jobState.running && !showDone ? (
-            <div className="border-t border-neutral-200 px-3 py-2 dark:border-neutral-800">
+            <div className="border-t border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
               <button type="button" disabled={selectedAccountIds.length === 0} onClick={startOrganize} className={primaryClass}>{uiT(locale, "onboarding.step3.confirm")}</button>
             </div>
           ) : null}
@@ -172,7 +172,7 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
       ) : null}
 
       {jobState.running ? (
-        <div className="flex flex-wrap items-center gap-2 border border-neutral-200 px-3 py-2 dark:border-neutral-800">
+        <div className="flex flex-wrap items-center gap-2 border border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
           <span className="flex min-w-0 items-center gap-1 text-xs text-[var(--ci-text-secondary)]">
             <Loader size={12} className="animate-spin" />
             {uiT(locale, "onboarding.step3.running")}
@@ -185,8 +185,8 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
           </button>
         </div>
       ) : null}
-      {showDone ? <p className="text-xs text-emerald-700 text-[var(--ci-success-text)]">{uiT(locale, "onboarding.step3.done")}</p> : null}
-      {!jobState.running && jobState.errorMessage !== null ? <p className="text-xs text-red-600 text-[var(--ci-danger-text)]">{jobState.errorMessage}</p> : null}
+      {showDone ? <p className="text-xs text-[var(--ci-success-text)] text-[var(--ci-success-text)]">{uiT(locale, "onboarding.step3.done")}</p> : null}
+      {!jobState.running && jobState.errorMessage !== null ? <p className="text-xs text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{jobState.errorMessage}</p> : null}
     </div>
   );
 }

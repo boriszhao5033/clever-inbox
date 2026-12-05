@@ -31,14 +31,14 @@ const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   dismissed: "tool.badgeDismissed",
 };
 const STATUS_CLASS: Record<ToolProposal["status"], string> = {
-  pending: "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950 text-[var(--ci-warn-text)]",
-  applied: "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
-  undone: "border-neutral-300 text-neutral-600 dark:border-neutral-700 dark:text-neutral-300",
-  dismissed: "border-neutral-300 text-neutral-500 dark:border-neutral-700 dark:text-neutral-400",
+  pending: "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]",
+  applied: "border-[var(--ci-success-border)] bg-[var(--ci-success-bg)] text-[var(--ci-success-text)]  ",
+  undone: "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]",
+  dismissed: "border-[var(--ci-border-default)] text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]",
 };
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
-const DANGER = "rounded-sm border border-red-500 px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 text-[var(--ci-danger-text)] dark:hover:bg-red-950";
+const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const PRIMARY = "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] ci-active";
+const DANGER = "rounded-sm border border-[var(--ci-danger-border)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
 
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
@@ -107,7 +107,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         <span className="font-medium">{uiT(locale, blockReimport ? "tool.cleanupModeBlock" : "tool.cleanupModeHard")}</span>
         <span>{uiT(locale, "tool.purgeCriteria", { criteria: textOf(payload["criteriaLabel"]) })}</span>
-        <span className="font-medium text-red-700 dark:text-red-300">
+        <span className="font-medium text-[var(--ci-danger-text)] ">
           {uiT(locale, "tool.purgeCounts", { emails: emailCount, items: numberOf(payload["itemCount"]) })}
         </span>
         <span>{uiT(locale, "tool.cleanupStageBreakdown", {
@@ -128,9 +128,9 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             </ul>
           </div>
         ) : null}
-        {emailCount === 0 ? <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.cleanupZeroMatches")}</span> : null}
-        <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.cleanupSafety")}</span>
-        <span className="text-red-700 dark:text-red-300">{uiT(locale, "tool.purgePermanentNote")}</span>
+        {emailCount === 0 ? <span className="text-[var(--ci-danger-text)] ">{uiT(locale, "tool.cleanupZeroMatches")}</span> : null}
+        <span className="text-[var(--ci-danger-text)] ">{uiT(locale, "tool.cleanupSafety")}</span>
+        <span className="text-[var(--ci-danger-text)] ">{uiT(locale, "tool.purgePermanentNote")}</span>
       </div>
     );
   }
@@ -171,7 +171,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
           <span className="flex flex-wrap items-center gap-1">
             <span className="font-medium">{textOf(payload["title"])}</span>
-            <span className="border border-neutral-300 px-1 text-[10px] dark:border-neutral-700">{textOf(payload["scope"], "global")}</span>
+            <span className="border border-[var(--ci-border-default)] px-1 text-[10px] dark:border-[var(--ci-border-default)]">{textOf(payload["scope"], "global")}</span>
           </span>
           <span className="line-clamp-4 text-[var(--ci-text-secondary)]">{textOf(payload["content"])}</span>
         </div>
@@ -193,8 +193,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     );
   }
   return (
-    <div className="mt-2 border border-neutral-300 bg-white text-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-canvas)] dark:text-neutral-100">
-      <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+    <div className="mt-2 border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
         <span className="truncate text-[11px] font-semibold">{uiT(locale, TITLE_KEYS[proposal.tool])}</span>
         <span className={`shrink-0 border px-1.5 py-0.5 text-[10px] ${STATUS_CLASS[proposal.status]}`}>{uiT(locale, STATUS_KEYS[proposal.status])}</span>
       </div>
@@ -205,7 +205,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         ) : null}
       </div>
       {pending ? (
-        <div className="flex items-center gap-1 border-t border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+        <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
           <button type="button" className={isCleanup ? DANGER : PRIMARY}
             disabled={(proposal.tool === "propose_rule_patch" && selected.length === 0) || (isCleanup && emailCount === 0) || isApplying}
             onClick={() => void confirm()}>
@@ -217,7 +217,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         </div>
       ) : null}
       {proposal.status === "applied" && !isCleanup ? (
-        <div className="flex items-center gap-1 border-t border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+        <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
           {jobState.running ? (
             <button type="button" className={DANGER} onClick={stopActiveJob}>
               {uiT(locale, "rerun.stop")}

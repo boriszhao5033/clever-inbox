@@ -10,16 +10,16 @@ export interface ProjectSetSidebarProps {
   onSelect: (projectId: string) => void;
 }
 
-const PRIMARY = "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
-const BUTTON = "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const FIELD = "w-full border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-[var(--ci-bg-elevated)] dark:text-neutral-100 dark:focus:border-neutral-100";
+const PRIMARY = "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] ci-active";
+const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const FIELD = "w-full border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
 const LABEL = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 function ProjectRow({ project, active, locale, onSelect }: { project: TrackedProject; active: boolean; locale: LocaleCode; onSelect: (projectId: string) => void }) {
   return (
     <div className={`mb-1 flex items-center gap-1 border px-1 py-1 ${active ? "border-[var(--ci-border-default)]" : "border-[var(--ci-border-default)]"}`}>
       <button type="button" onClick={() => onSelect(project.id)} className="min-w-0 flex-1 truncate text-left text-xs">{project.name}</button>
-      <button type="button" onClick={() => projectActions.deleteProject(project.id)} className="rounded-sm border border-neutral-300 px-1 py-0.5 text-[10px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900">{uiT(locale, "projects.deleteProject")}</button>
+      <button type="button" onClick={() => projectActions.deleteProject(project.id)} className="rounded-sm border border-[var(--ci-border-default)] px-1 py-0.5 text-[10px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ">{uiT(locale, "projects.deleteProject")}</button>
     </div>
   );
 }
@@ -72,7 +72,7 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect 
         <button type="button" onClick={() => setCreating((value) => !value)} className={`${PRIMARY} w-full`}>{uiT(locale, "projects.newProject")}</button>
       </div>
       {creating ? (
-        <div className="shrink-0 border-y border-neutral-200 p-2 dark:border-neutral-800">
+        <div className="shrink-0 border-y border-[var(--ci-border-default)] p-2 dark:border-[var(--ci-border-default)]">
           <div className="flex flex-col gap-1">
             <input value={name} onChange={(event) => setName(event.target.value)} placeholder={uiT(locale, "projects.namePlaceholder")} className={FIELD} />
             <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={uiT(locale, "projects.descPlaceholder")} className={FIELD} />
@@ -82,7 +82,7 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect 
               {setNames.map((entry) => <option key={entry} value={entry} />)}
             </datalist>
             <span className={LABEL}>{uiT(locale, "projects.linkedCategories")}</span>
-            <div className="max-h-20 overflow-y-auto border border-neutral-200 p-1 dark:border-neutral-800">
+            <div className="max-h-20 overflow-y-auto border border-[var(--ci-border-default)] p-1 dark:border-[var(--ci-border-default)]">
               {rules.map((rule) => (
                 <label key={rule.id} className="flex items-center gap-1 text-[11px]">
                   <input type="checkbox" checked={linkedRules.includes(rule.id)} onChange={() => toggleRule(rule.id)} />
@@ -110,10 +110,10 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect 
               const expanded = !collapsedSets.includes(setNameValue);
               return (
                 <div key={setNameValue} className="mb-2">
-                  <button type="button" onClick={() => toggleSet(setNameValue)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] font-semibold text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:text-neutral-200 dark:hover:bg-neutral-900">
+                  <button type="button" onClick={() => toggleSet(setNameValue)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] font-semibold text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:text-[var(--ci-text-primary)] ">
                     <span className="w-2 shrink-0">{expanded ? "−" : "+"}</span>
                     <span className="min-w-0 flex-1 truncate">{setNameValue}</span>
-                    <span className="shrink-0 text-neutral-400">({entries.length})</span>
+                    <span className="shrink-0 text-[var(--ci-text-muted)]">({entries.length})</span>
                   </button>
                   {expanded ? entries.map((project) => <ProjectRow key={project.id} project={project} active={project.id === activeId} locale={locale} onSelect={onSelect} />) : null}
                 </div>
@@ -123,8 +123,8 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect 
               <ProjectRow key={project.id} project={project} active={project.id === activeId} locale={locale} onSelect={onSelect} />
             ))}
             {ignoredProjects.length > 0 ? (
-              <div className="mt-2 border-t border-neutral-200 pt-1 dark:border-neutral-800">
-                <button type="button" onClick={() => setIgnoredOpen((value) => !value)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:text-neutral-400 dark:hover:bg-neutral-900">
+              <div className="mt-2 border-t border-[var(--ci-border-default)] pt-1 dark:border-[var(--ci-border-default)]">
+                <button type="button" onClick={() => setIgnoredOpen((value) => !value)} className="flex w-full items-center gap-1 px-1 py-1 text-left text-[11px] text-[var(--ci-text-muted)] hover:bg-[var(--ci-bg-hover)] dark:text-[var(--ci-text-muted)] ">
                   <span className="w-2 shrink-0">{ignoredOpen ? "−" : "+"}</span>
                   {uiT(locale, "projects.ignoredGroup", { count: ignoredProjects.length })}
                 </button>

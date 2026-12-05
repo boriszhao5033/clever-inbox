@@ -89,7 +89,7 @@ export function HomePage({ locale }: HomePageProps) {
   }
 
   return (
-    <main data-testid="home-scroll-canvas" className="ci-canvas flex h-full min-h-0 flex-col overflow-y-auto">
+    <main data-testid="home-scroll-canvas" className="ci-canvas flex h-full min-h-0 flex-col overflow-y-auto ci-scroll">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-4 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h1 className="text-sm font-semibold tracking-tight">{uiT(locale, "nav.home")}</h1>
@@ -131,7 +131,7 @@ export function HomePage({ locale }: HomePageProps) {
       <div className="shrink-0 px-4 pt-2">
         <TodayBriefingPanel reports={reports} hasEmails={emailCount > 0} locale={locale} autoReportOnStartup={uiState.autoReportOnStartup} />
       </div>
-      <div data-testid="home-mail-workspace" className="flex min-h-0 flex-1 flex-col" style={{ minHeight: "max(640px, 72vh)" }}>
+      <div data-testid="home-mail-workspace" data-min-height="max(640px, 72vh)" className="flex min-h-0 flex-1 flex-col" style={{ minHeight: "max(640px, 72vh)" }}>
         <div className="flex min-h-0 flex-1 flex-col px-4 pb-3 pt-2">
         {emptyWorkspace ? (
           <section className="ci-card p-4">

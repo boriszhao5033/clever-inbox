@@ -151,10 +151,12 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
     window.addEventListener("blur", handleBlur);
+    window.addEventListener("resize", handleUp);
     return () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
       window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("resize", handleUp);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };
@@ -278,6 +280,7 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
           {!collapsed ? (
             <button
               type="button"
+              data-testid="briefing-fit-toggle"
               onClick={() => setFitContent((value) => !value)}
               aria-pressed={fitContent}
               className={`ci-seg-btn ${fitContent ? "ci-seg-btn-active" : ""}`}
@@ -292,6 +295,8 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
       {collapsed ? null : (
         <>
           <div
+            data-testid="briefing-body"
+            data-fit-content={fitContent ? "true" : "false"}
             className={`space-y-2 px-2 py-1.5 ${fitContent ? "max-h-none" : ""}`}
             style={fitContent ? { maxHeight: "none" } : { height: `${height}px`, overflowY: "auto" }}
           >

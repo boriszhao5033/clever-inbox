@@ -28,12 +28,12 @@ interface FieldRow {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+  "w-full rounded-sm border border-[var(--ci-border-default)] ci-input px-1.5 py-1 text-xs";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 const PRIMARY_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
+  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] ci-active";
 const FIELD_TYPES = ["string", "datetime", "number", "url", "boolean"] as const;
 
 function toRow(field: CustomField): FieldRow {
@@ -119,7 +119,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="mt-2 border border-neutral-200 p-3 dark:border-neutral-800">
+    <form onSubmit={(event) => void submit(event)} className="mt-2 border border-[var(--ci-border-default)] p-3 dark:border-[var(--ci-border-default)]">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="space-y-1">
           <span className={LABEL_CLASS}>{uiT(locale, "rules.ruleName")}</span>
@@ -173,7 +173,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
           <button type="button" onClick={() => setFields((current) => [...current, emptyRow()])} className={BUTTON_CLASS}>{uiT(locale, "rules.addCustomField")}</button>
         </div>
         {fields.map((row, index) => (
-          <div key={index} className="border border-neutral-200 p-2 dark:border-neutral-800">
+          <div key={index} className="border border-[var(--ci-border-default)] p-2 dark:border-[var(--ci-border-default)]">
             <div className="flex items-center gap-1">
               <input value={row.label} onChange={(event) => changeLabel(index, event.target.value)} placeholder={uiT(locale, "rules.fieldLabel")} className={INPUT_CLASS} />
               <span className="shrink-0 text-[10px] text-[var(--ci-text-muted)]">{row.key.length > 0 ? row.key : "-"}</span>
@@ -199,7 +199,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
           </div>
         ))}
       </div>
-      {error === null ? null : <p className="mt-2 text-[11px] text-red-600 text-[var(--ci-danger-text)]">{error}</p>}
+      {error === null ? null : <p className="mt-2 text-[11px] text-[var(--ci-danger-text)] text-[var(--ci-danger-text)]">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-1">
         <button type="submit" disabled={busy} className={PRIMARY_CLASS}>{uiT(locale, "rules.saveRule")}</button>
         <button type="button" onClick={onClose} className={BUTTON_CLASS}>{uiT(locale, "rules.cancelEdit")}</button>

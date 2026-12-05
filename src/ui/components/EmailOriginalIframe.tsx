@@ -14,10 +14,8 @@ const BASE_CSS =
 const CSP_BLOCKED = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;";
 const CSP_REMOTE = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data: https: http:;";
 const BLOCKED_TAGS: readonly string[] = ["script", "object", "embed", "iframe", "base", "link"];
-const BUTTON =
-  "rounded-sm border border-neutral-300 px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
-const ACTIVE =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-0.5 text-[11px] text-white ci-active";
+const BUTTON = "ci-btn px-2 py-0.5 text-[11px]";
+const ACTIVE = "ci-seg-btn ci-seg-btn-active px-2 py-0.5 text-[11px]";
 
 function hasRemoteImages(html: string): boolean {
   const markup = /<img\b[^>]*\b(?:src|srcset)\s*=\s*["']?\s*https?:\/\//i;
@@ -158,7 +156,7 @@ export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-neutral-200 px-2 py-1 dark:border-neutral-800">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1 dark:border-[var(--ci-border-default)]">
         <div className="min-w-0">
           {remoteDetected && mode === "html" ? (
             <button

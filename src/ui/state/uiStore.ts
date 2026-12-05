@@ -9,7 +9,7 @@ export type SettingsTabId =
   | "maintenance"
   | "usage";
 export type IgnoredDisplayMode = "collapsed" | "hidden";
-export type UiTheme = "light" | "dark";
+export type UiTheme = "light" | "dark" | "system";
 export interface ViewportContext {
   current_page: ActivePage;
   active_account: string | null;
@@ -37,6 +37,7 @@ const AUTO_REPORT_KEY = "ci.autoReportOnStartup";
 const IGNORED_MODE_KEY = "ci.ignoredDisplayMode";
 const ONBOARDING_KEY = "ci.onboardingCompleted";
 const BOOTSTRAP_KEY = "ci.bootstrapPrompt";
+const DARK_QUERY = "(prefers-color-scheme: dark)";
 const listeners = new Set<Listener>();
 function readStorage(key: string): string | null {
   try {
@@ -55,7 +56,8 @@ function writeStorage(key: string, value: string): void {
   }
 }
 function readTheme(): UiTheme {
-  return readStorage(THEME_KEY) === "dark" ? "dark" : "light";
+  const raw = readStorage(THEME_KEY);
+  return raw === "dark" || raw === "system" ? raw : "light";
 }
 function readAutoReport(): boolean {
   return readStorage(AUTO_REPORT_KEY) === "true";
@@ -69,10 +71,22 @@ function readBootstrapPrompt(): string {
 function readIgnoredMode(): IgnoredDisplayMode {
   return readStorage(IGNORED_MODE_KEY) === "hidden" ? "hidden" : "collapsed";
 }
+function systemPrefersDark(): boolean {
+  try {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    return window.matchMedia(DARK_QUERY).matches;
+  } catch {
+    return false;
+  }
+}
+export function resolveIsDarkTheme(theme: UiTheme): boolean {
+  if (theme === "system") return systemPrefersDark();
+  return theme === "dark";
+}
 function applyTheme(theme: UiTheme): void {
   try {
     if (typeof document === "undefined" || document.documentElement === null) return;
-    document.documentElement.classList.toggle("dark", theme === "dark");
+    document.documentElement.classList.toggle("dark", resolveIsDarkTheme(theme));
   } catch {
     return;
   }
@@ -97,6 +111,20 @@ let state: UiState = {
   },
 };
 applyTheme(state.theme);
+function watchSystemTheme(): void {
+  try {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(DARK_QUERY);
+    const handleChange = (): void => {
+      if (state.theme === "system") applyTheme("system");
+    };
+    if (typeof query.addEventListener === "function") query.addEventListener("change", handleChange);
+    else if (typeof query.addListener === "function") query.addListener(handleChange);
+  } catch {
+    return;
+  }
+}
+watchSystemTheme();
 function emit(): void {
   for (const listener of listeners) listener();
 }
@@ -120,7 +148,7 @@ function setTheme(theme: UiTheme): void {
   commit({ ...state, theme });
 }
 function toggleTheme(): void {
-  setTheme(state.theme === "dark" ? "light" : "dark");
+  setTheme(resolveIsDarkTheme(state.theme) ? "light" : "dark");
 }
 function setActivePage(activePage: ActivePage): void {
   if (state.activePage === activePage) return;

@@ -14,7 +14,7 @@ export interface HighPriorityRadarProps {
 const CODE_KEYS = ["otp_or_ref", "assignment_code", "reference", "query_code"] as const;
 const DUE_KEYS = ["due_date", "deadline"] as const;
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-200 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 
 function textOf(value: unknown): string {
   if (typeof value === "string") return value.trim();
@@ -75,14 +75,14 @@ function RadarCard({ item, email, otp, code, due, locale, onSelectEmail, onOpenC
   }
   const badge = otp ? uiT(locale, "radar.otpBadge") : uiT(locale, "radar.urgentBadge");
   return (
-    <li className="flex flex-col gap-1 border border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
+    <li className="flex flex-col gap-1 border border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
       <div className="flex items-center justify-between gap-1">
-        <span className="border border-neutral-300 px-1 py-0.5 text-[10px] uppercase tracking-wide text-neutral-600 dark:border-neutral-700 dark:text-neutral-300">{badge}</span>
+        <span className="border border-[var(--ci-border-default)] px-1 py-0.5 text-[10px] uppercase tracking-wide text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]">{badge}</span>
         {due.length > 0 ? (
-          <span className="border border-amber-500 px-1 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">{uiT(locale, "radar.due", { date: due })}</span>
+          <span className="border border-[var(--ci-warn-border)] px-1 py-0.5 text-[10px] text-[var(--ci-warn-text)] ">{uiT(locale, "radar.due", { date: due })}</span>
         ) : null}
       </div>
-      <button type="button" onClick={() => onSelectEmail(email.id)} className="truncate text-left text-xs font-medium text-neutral-900 hover:underline dark:text-neutral-100">
+      <button type="button" onClick={() => onSelectEmail(email.id)} className="truncate text-left text-xs font-medium text-[var(--ci-text-primary)] hover:underline dark:text-[var(--ci-text-primary)]">
         {item.title || email.subject}
       </button>
       <div className="flex flex-wrap items-center gap-1">
@@ -126,7 +126,7 @@ export function HighPriorityRadar({ emails, effectiveItems, rules, locale, onSel
 
   return (
     <section className="border border-[var(--ci-border-default)]">
-      <div className="border-b border-neutral-200 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:border-neutral-800 dark:text-neutral-300">
+      <div className="border-b border-[var(--ci-border-default)] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]">
         {uiT(locale, "radar.title")}
       </div>
       {visible.length === 0 ? (

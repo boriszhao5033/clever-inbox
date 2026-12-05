@@ -55,14 +55,14 @@ export interface ManualOverrideDrawerProps {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+  "w-full rounded-sm border border-[var(--ci-border-default)] ci-input px-1.5 py-1 text-xs";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
 const BUTTON_CLASS =
-  "rounded-sm border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900";
+  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
 const PRIMARY_CLASS =
-  "rounded-sm border border-neutral-900 bg-neutral-900 px-2 py-1 text-[11px] text-white hover:bg-neutral-800 ci-active";
+  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] ci-active";
 const LOCK_BADGE =
-  "rounded-sm border border-amber-500 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300";
+  "rounded-sm border border-[var(--ci-warn-border)] px-1.5 py-0.5 text-[10px] text-[var(--ci-warn-text)] ";
 
 export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverrideDrawerProps) {
   const existing = getEmailOverride(email.id);
@@ -139,7 +139,7 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
         <span className="flex items-center gap-1"><ChevronDown size={12} />{uiT(locale, "override.title")}</span>
         {badge}
       </button>
-      <div className="space-y-2 border-t border-neutral-200 p-2 dark:border-neutral-800">
+      <div className="space-y-2 border-t border-[var(--ci-border-default)] p-2 dark:border-[var(--ci-border-default)]">
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1">
             <span className={LABEL_CLASS}>{uiT(locale, "override.category")}</span>
@@ -181,7 +181,7 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
           <button type="button" onClick={() => void sendFeedback("positive")} className={BUTTON_CLASS}>{uiT(locale, "override.prioritizeSender")}</button>
           <button type="button" onClick={() => void sendFeedback("negative")} className={BUTTON_CLASS}>{uiT(locale, "override.muteSender")}</button>
         </div>
-        {locked ? <p className="flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300"><Lock size={11} />{uiT(locale, "override.lockedHint")}</p> : null}
+        {locked ? <p className="flex items-center gap-1 text-[11px] text-[var(--ci-warn-text)] "><Lock size={11} />{uiT(locale, "override.lockedHint")}</p> : null}
         <div className="flex flex-wrap items-center gap-1">
           <button type="button" onClick={save} className={PRIMARY_CLASS}>{uiT(locale, "override.saveLock")}</button>
           <button type="button" onClick={unlock} className={BUTTON_CLASS}>{uiT(locale, "override.unlock")}</button>

@@ -22,12 +22,12 @@ function valueText(value: unknown): string {
 }
 
 function toneClass(status: VerifyStatus | undefined): string {
-  if (status === "verified") return "border-emerald-600/60 text-emerald-800 dark:text-emerald-300";
-  if (status === "mismatch") return "border-red-600/70 text-red-700 dark:text-red-300";
-  return "border-neutral-200 text-neutral-700 dark:border-neutral-800 dark:text-neutral-300";
+  if (status === "verified") return "border-[var(--ci-success-border)]/60 text-[var(--ci-success-text)] ";
+  if (status === "mismatch") return "border-[var(--ci-danger-border)]/70 text-[var(--ci-danger-text)] ";
+  return "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]";
 }
 
-const COPY_CLASS = "shrink-0 border border-neutral-200 p-0.5 text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900";
+const COPY_CLASS = "shrink-0 border border-[var(--ci-border-default)] p-0.5 text-[var(--ci-text-muted)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)] ";
 
 export function VerifiedFieldPill({ fieldKey, label, value, status, locale }: VerifiedFieldPillProps) {
   const [copied, setCopied] = useState(false);
@@ -59,7 +59,7 @@ export function VerifiedFieldPill({ fieldKey, label, value, status, locale }: Ve
       ) : (
         <span className="max-w-[220px] truncate">{text.length > 0 ? text : "—"}</span>
       )}
-      {status === "mismatch" ? <span className="shrink-0 border border-red-600/70 px-1 text-[10px] uppercase tracking-wide">{t(locale, "verify.mismatch")}</span> : null}
+      {status === "mismatch" ? <span className="shrink-0 border border-[var(--ci-danger-border)]/70 px-1 text-[10px] uppercase tracking-wide">{t(locale, "verify.mismatch")}</span> : null}
       {text.length > 0 ? (
         <button type="button" onClick={() => void copyValue()} aria-label={label} title={label} className={COPY_CLASS}>
           {copied ? <Check size={10} /> : <Copy size={10} />}

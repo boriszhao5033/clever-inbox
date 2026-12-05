@@ -17,7 +17,7 @@ function safeUrl(value: string): string {
   return "";
 }
 
-const linkClass = "text-neutral-900 underline decoration-neutral-400 underline-offset-2 hover:decoration-neutral-900 dark:text-neutral-100 dark:decoration-neutral-600 dark:hover:decoration-neutral-200";
+const linkClass = "text-[var(--ci-text-primary)] underline decoration-neutral-400 underline-offset-2 hover:decoration-neutral-900 dark:text-[var(--ci-text-primary)] dark:decoration-neutral-600 dark:hover:decoration-neutral-200";
 
 function SafeLink({ href, children }: ComponentPropsWithoutRef<"a">) {
   const url = href === undefined ? "" : safeUrl(href);
@@ -43,7 +43,7 @@ const components: Components = {
   ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-5 text-sm">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 list-decimal space-y-1 pl-5 text-sm">{children}</ol>,
   li: ({ children }) => <li className="leading-6">{children}</li>,
-  blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-neutral-300 pl-3 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-400">{children}</blockquote>,
+  blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-[var(--ci-border-default)] pl-3 text-sm text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{children}</blockquote>,
   hr: () => <hr className="my-4 border-[var(--ci-border-default)]" />,
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
@@ -53,11 +53,11 @@ const components: Components = {
   thead: ({ children }) => <thead className="bg-[var(--ci-bg-elevated)]">{children}</thead>,
   tbody: ({ children }) => <tbody>{children}</tbody>,
   tr: ({ children }) => <tr className="align-top">{children}</tr>,
-  th: ({ children }) => <th className="border border-neutral-200 px-2 py-1 text-left font-semibold break-words align-top dark:border-neutral-800">{children}</th>,
-  td: ({ children }) => <td className="border border-neutral-200 px-2 py-1 break-words align-top dark:border-neutral-800">{children}</td>,
-  del: ({ children }) => <del className="text-neutral-500 line-through dark:text-neutral-400">{children}</del>,
-  pre: ({ children }) => <pre className="my-3 overflow-x-auto border border-neutral-200 bg-neutral-50 p-3 text-xs leading-5 dark:border-neutral-800 dark:bg-[var(--ci-bg-elevated)]">{children}</pre>,
-  code: ({ children }) => <code className="rounded-sm border border-neutral-200 bg-neutral-50 px-1 py-0.5 font-mono text-[0.85em] dark:border-neutral-800 dark:bg-[var(--ci-bg-elevated)]">{children}</code>,
+  th: ({ children }) => <th className="border border-[var(--ci-border-default)] px-2 py-1 text-left font-semibold break-words align-top dark:border-[var(--ci-border-default)]">{children}</th>,
+  td: ({ children }) => <td className="border border-[var(--ci-border-default)] px-2 py-1 break-words align-top dark:border-[var(--ci-border-default)]">{children}</td>,
+  del: ({ children }) => <del className="text-[var(--ci-text-muted)] line-through dark:text-[var(--ci-text-muted)]">{children}</del>,
+  pre: ({ children }) => <pre className="my-3 overflow-x-auto border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] p-3 text-xs leading-5 dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)]">{children}</pre>,
+  code: ({ children }) => <code className="rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] px-1 py-0.5 font-mono text-[0.85em] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)]">{children}</code>,
   strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
 };

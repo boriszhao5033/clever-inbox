@@ -10,7 +10,7 @@ export interface InboxFilterDrawerProps {
 
 const UNMATCHED = "__unmatched__";
 const PRIORITIES: readonly RulePriority[] = ["high", "medium", "low"];
-const FIELD = "w-full rounded-sm border border-neutral-200 ci-input px-1.5 py-1 text-xs";
+const FIELD = "w-full rounded-sm border border-[var(--ci-border-default)] ci-input px-1.5 py-1 text-xs";
 const CHECK = "flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]";
 const LABEL = "text-[11px] text-[var(--ci-text-muted)]";
 
@@ -28,7 +28,7 @@ export function InboxFilterDrawer({ rules, filters, onChange, locale }: InboxFil
     onChange({ ...filters, ...changes });
   }
   return (
-    <div className="border-t border-neutral-200 p-1.5 dark:border-neutral-800">
+    <div className="border-t border-[var(--ci-border-default)] p-1.5 dark:border-[var(--ci-border-default)]">
       <div className="grid grid-cols-1 gap-2">
         <div>
           <p className={LABEL}>{uiT(locale, "filter.rules")}</p>

@@ -16,11 +16,11 @@ export interface InboxEmailRowProps {
 }
 
 const OPEN_CLASS =
-  "shrink-0 rounded-sm border border-neutral-200 px-1 py-0.5 text-[10px] text-neutral-500 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900";
+  "shrink-0 rounded-sm border border-[var(--ci-border-default)] px-1 py-0.5 text-[10px] text-[var(--ci-text-muted)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)] ";
 
 export function InboxEmailRow({ email, item, rules, locale, view, selected, onSelectEmail, onOpenClient }: InboxEmailRowProps) {
   const selectedClass = selected
-    ? "border-l-2 border-l-neutral-900 bg-neutral-50 dark:border-l-neutral-100 dark:bg-[var(--ci-bg-elevated)]"
+    ? "border-l-2 border-l-[var(--ci-accent-indicator)] bg-[var(--ci-bg-elevated)]  dark:bg-[var(--ci-bg-elevated)]"
     : "border-l-2 border-l-transparent";
   const locked = item !== undefined && item.ext["user_locked"] === true;
   const openButton = (
@@ -46,7 +46,7 @@ export function InboxEmailRow({ email, item, rules, locale, view, selected, onSe
           onSelectEmail(email.id);
         }
       }}
-      className={`cursor-pointer border-b border-neutral-200 px-2 py-1.5 hover:bg-[var(--ci-bg-hover)] dark:border-neutral-800 dark:hover:bg-neutral-900 ${selectedClass}`}
+      className={`cursor-pointer border-b border-[var(--ci-border-default)] px-2 py-1.5 hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)]  ${selectedClass}`}
     >
       {view === "cleaned" ? (
         <>
@@ -57,7 +57,7 @@ export function InboxEmailRow({ email, item, rules, locale, view, selected, onSe
           {item !== undefined ? (
             <div className="mt-0.5 flex flex-wrap items-center gap-1">
               <TagBadgeGroup rules={rules} ruleIds={[item.ruleId]} extraTags={getExtraTags(item)} maxVisible={3} locale={locale} />
-              {locked ? <span className="border border-amber-500 px-1 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">{uiT(locale, "inbox.lockedBadge")}</span> : null}
+              {locked ? <span className="border border-[var(--ci-warn-border)] px-1 py-0.5 text-[10px] text-[var(--ci-warn-text)] ">{uiT(locale, "inbox.lockedBadge")}</span> : null}
             </div>
           ) : null}
           <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--ci-text-secondary)]">{item?.reason || item?.summary || ""}</p>

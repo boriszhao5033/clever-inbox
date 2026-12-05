@@ -14,8 +14,8 @@ function cellText(row: ProjectTableRow, colKey: string): string {
 }
 
 function rowTone(highlight: ProjectTableRow["highlight"]): string {
-  if (highlight === "emerald") return "border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30";
-  if (highlight === "amber") return "border-amber-500 bg-amber-50/60 dark:bg-amber-950/30";
+  if (highlight === "emerald") return "border-[var(--ci-success-border)] bg-[var(--ci-success-bg)]/60 /30";
+  if (highlight === "amber") return "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] ";
   return "border-transparent";
 }
 
@@ -54,7 +54,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
   }
 
   if (visibleColumns.length === 0) {
-    return <p className="border border-neutral-200 p-4 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">{uiT(locale, "projects.emptyTable")}</p>;
+    return <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyTable")}</p>;
   }
 
   return (
@@ -68,10 +68,10 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
                 const active = project.sortBy?.columnKey === column.key;
                 const direction = active ? project.sortBy?.direction : null;
                 return (
-                  <th key={column.key} className="border border-neutral-200 p-0 font-semibold dark:border-neutral-800">
+                  <th key={column.key} className="border border-[var(--ci-border-default)] p-0 font-semibold dark:border-[var(--ci-border-default)]">
                     <button type="button" onClick={() => toggleSort(column.key)}
                       title={direction === "desc" ? uiT(locale, "projects.sortDesc") : uiT(locale, "projects.sortAsc")}
-                      className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                      className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left hover:bg-[var(--ci-bg-active)] ">
                       <span className="truncate">{column.label}</span>
                       <span className="shrink-0 text-[10px] text-[var(--ci-text-muted)]">{direction === "asc" ? "↑" : direction === "desc" ? "↓" : ""}</span>
                     </button>
@@ -87,7 +87,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
                   const isEditing = editing?.rowId === row.id && editing.colKey === column.key;
                   return (
                     <td key={column.key} onClick={isEditing ? undefined : () => beginEdit(row, column.key)}
-                      className="cursor-text border border-neutral-200 p-1 align-top dark:border-neutral-800">
+                      className="cursor-text border border-[var(--ci-border-default)] p-1 align-top dark:border-[var(--ci-border-default)]">
                       {isEditing ? (
                         <input autoFocus value={value}
                           onChange={(event) => setValue(event.target.value)}
@@ -96,7 +96,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
                             if (event.key === "Enter") { event.preventDefault(); commitEdit(); }
                             if (event.key === "Escape") setEditing(null);
                           }}
-                          className="w-full border border-neutral-900 bg-white px-1 py-0.5 text-xs outline-none dark:border-neutral-100 dark:bg-[var(--ci-bg-elevated)]" />
+                          className="w-full border border-[var(--ci-border-focus)] bg-[var(--ci-bg-canvas)] px-1 py-0.5 text-xs outline-none dark:border-[var(--ci-border-focus)] dark:bg-[var(--ci-bg-elevated)]" />
                       ) : (
                         <span className="block min-h-[16px] truncate">{cellText(row, column.key)}</span>
                       )}
@@ -109,7 +109,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
         </table>
       </div>
       {rows.length === 0 ? (
-        <p className="border border-neutral-200 p-4 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">{uiT(locale, "projects.emptyTable")}</p>
+        <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyTable")}</p>
       ) : null}
     </div>
   );
