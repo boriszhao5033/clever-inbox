@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 import { useLiveQuery } from "dexie-react-hooks";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { t, uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
-import { backfillSingleEmailBody } from "../services/runtime";
+import { backfillSingleEmailBody, queries } from "../services/runtime";
 import { getEmailBodyExt, needsLegacyBodyBackfill } from "../services/emailBodyStore";
 import { buildDeterministicMicroSummary } from "../services/microSummaryService";
 import { EmailCleanedBodyView } from "./EmailCleanedBodyView";
@@ -97,6 +97,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   const rightDragRef = useRef<{ startY: number; startRatio: number } | null>(null);
   const extQuery = useLiveQuery(() => (email ? getEmailBodyExt(email.id).then((row) => row ?? null) : Promise.resolve(null)), [email?.id], EXT_LOADING);
   const ext = extQuery === EXT_LOADING ? undefined : (extQuery ?? undefined);
+  const outputLanguage = useLiveQuery(() => queries.getConfig(), [])?.global.output_language;
 
   useEffect(() => {
     saveSplitPercent(split);
@@ -172,7 +173,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   }
 
   const primaryItem: ExtractedItem | undefined = (itemsByEmail.get(email.id) ?? [])[0];
-  const fallbackMicro = !email.isIgnored ? buildDeterministicMicroSummary(email, ext, locale, rules) : undefined;
+  const fallbackMicro = !email.isIgnored ? buildDeterministicMicroSummary(email, ext, locale, rules, outputLanguage) : undefined;
   const summaryText = primaryItem?.summary?.trim() ? primaryItem.summary : (!email.isIgnored ? fallbackMicro?.summary ?? "" : "");
   const rawCategory = primaryItem?.ext["categoryLabel"];
   const itemCategory = typeof rawCategory === "string" ? rawCategory : (!email.isIgnored ? fallbackMicro?.categoryLabel ?? "" : "");

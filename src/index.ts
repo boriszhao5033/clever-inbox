@@ -47,7 +47,22 @@ export {
   Tier2OutputSchema,
   wrapUntrustedEmail,
 } from "./core/prompts";
-export type { PromptBuildOptions, Tier3Options, Tier1AtomicEvent, Tier2Output } from "./core/prompts";
+export type { PromptBuildOptions, Tier3Options, Tier1AtomicEvent, Tier2Output, PromptRuntimeVariables, CanonicalEventStage } from "./core/prompts";
+export {
+  interpolatePromptVariables,
+  buildOutputLanguageLock,
+  CANONICAL_EVENT_STAGES,
+  CanonicalEventStageSchema,
+  sanitizeStatusLabel,
+} from "./core/prompts";
+export {
+  FACTORY_STAGE_DIRECTIVES,
+  getFactoryStageDirectives,
+  getFactoryStageDirective,
+  isStockFactoryDirective,
+  resolveFactoryPromptLocale,
+} from "./config/defaultPrompts";
+export type { FactoryPromptLocale } from "./config/defaultPrompts";
 export {
   MAX_TAGS_PER_EMAIL,
   MAX_AI_TAGS_PER_RUN,

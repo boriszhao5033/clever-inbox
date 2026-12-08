@@ -7,7 +7,7 @@ import type { LLMClientOptions } from "./llmClient";
 import { StructuredParseError, callStructuredLLM, callTextLLM } from "./llmClient";
 import { cleanEmail, computeEmailId, isSenderBlocked } from "./cleaner";
 import { restoreLinksInText, verifyAndRestoreExtraction, verifyFieldValue } from "./verifier";
-import { Tier1OutputSchema, Tier2OutputSchema, buildTier1Messages, buildTier2Messages, buildTier3Messages, buildVisionMessages, type Tier1AtomicEvent } from "./prompts";
+import { CANONICAL_EVENT_STAGES, Tier1OutputSchema, Tier2OutputSchema, buildTier1Messages, buildTier2Messages, buildTier3Messages, buildVisionMessages, sanitizeStatusLabel, type CanonicalEventStage, type Tier1AtomicEvent } from "./prompts";
 import { MAX_AI_TAGS_PER_RUN, MAX_TAGS_PER_EMAIL, sanitizeAiGeneratedTags } from "./tagHygiene";
 import { CoreEngineError, advancesGlobalCheckpoint, selectScopedData } from "./scopeFilter";
 import { markFailure, withVision, type RerunSnapshot } from "./runnerState";
@@ -40,6 +40,22 @@ function makeItem(email: StoredEmail, batchId: string, suffix: string, patch: Pa
   return { id: `${email.id}::${suffix}`, emailId: email.id, ruleId: null, syncBatchId: batchId, receivedAt: email.receivedAt,
     title: email.subject, summary: "", reason: "", importanceScore: 5, fields: {}, verifyMap: {}, isIgnored: false, ext: {}, ...patch };
 }
+function extString(ext: Record<string, unknown>, key: string): string | undefined {
+  const value = ext[key];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+function extCanonicalStage(value: unknown): CanonicalEventStage | undefined {
+  return typeof value === "string" && (CANONICAL_EVENT_STAGES as readonly string[]).includes(value)
+    ? (value as CanonicalEventStage)
+    : undefined;
+}
+function ruleBriefingPrefix(rule: Rule | undefined): string | undefined {
+  if (rule === undefined) return undefined;
+  const record = rule as unknown as Record<string, unknown>;
+  const prefix = record["fixed_briefing_prefix"];
+  return typeof prefix === "string" && prefix.trim().length > 0 ? prefix.trim() : undefined;
+}
+
 async function isEmailStillAlive(store: CleverInboxStore, emailId: string): Promise<boolean> {
   return (await store.emails.get(emailId)) !== undefined && !(await store.hasTombstone(emailId));
 }
@@ -64,9 +80,11 @@ async function runPool<T>(items: readonly T[], worker: (item: T) => Promise<void
 async function runTier1(deps: RunnerDeps, config: RulesConfig, batchId: string, email: StoredEmail, preserveExistingItems = false): Promise<Tier1AtomicEvent[]> {
   const slot = await resolveRequiredSlot(deps.store, "tier1", false);
   const policies = await deps.store.listPromptPolicies();
+  const nowIso = new Date().toISOString();
   const output = await callStructuredLLM(slot, buildTier1Messages(email, config, {
     directive: policies.stage1_screening.source === "default" ? undefined : policies.stage1_screening.directive,
     bootstrapPrompt: deps.getBootstrapPrompt?.(),
+    nowIso,
   }), Tier1OutputSchema, deps.llmOptions);
   const kept = output.atomic_events.filter((event) => {
     const rule = findRule(config, event.matched_rule_id);
@@ -149,6 +167,7 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
     const output = await callStructuredLLM(tier2Slot, buildTier2Messages(aiEmail, entry.event, entry.rule, config, nowIso, {
       directive: policies.stage2_extraction.source === "default" ? undefined : policies.stage2_extraction.directive,
       bootstrapPrompt: deps.getBootstrapPrompt?.(),
+      nowIso,
     }), Tier2OutputSchema, deps.llmOptions);
     const restored = verifyAndRestoreExtraction({ summary: output.summary, actionUrl: output.action_url ?? null, fields: output.fields ?? {},
       customFields: entry.rule?.custom_fields ?? [], rawPlainText: aiEmail.rawPlainText, linkMap: aiEmail.linkMap });
@@ -162,11 +181,24 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
       maxTotalTags: config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL,
     });
     for (const tag of sanitizedTags) aiTags.add(tag.toLowerCase());
+    const ext: Record<string, unknown> = {};
+    if (sanitizedTags.length > 0) ext["extra_tags"] = sanitizedTags;
+    const topicKey = output.topic_key?.trim();
+    if (topicKey !== undefined && topicKey.length > 0) ext["topic_key"] = topicKey;
+    const chainTitle = output.chain_title?.trim();
+    if (chainTitle !== undefined && chainTitle.length > 0) ext["chain_title"] = chainTitle;
+    const rawCanonical: unknown = output.canonical_stage;
+    const canonicalStage = extCanonicalStage(rawCanonical);
+    if (canonicalStage !== undefined) ext["canonical_stage"] = canonicalStage;
+    const statusLabel = sanitizeStatusLabel(output.status_label, canonicalStage ?? null, config.global.output_language);
+    if (statusLabel !== undefined) ext["status_label"] = statusLabel;
+    const residualNote = output.residual_note?.trim();
+    if (residualNote !== undefined && residualNote.length > 0) ext["residual_note"] = residualNote;
     finalItems.push(makeItem(email, batchId, `item_${index}`, {
       ruleId: entry.event.matched_rule_id, title: output.title, summary: restored.summary, reason: output.reason,
       importanceScore: entry.event.importance_score, deadline: output.deadline ?? null, actionUrl: restored.actionUrl,
       fields: restored.fields, verifyMap: restored.verifyMap,
-      ext: sanitizedTags.length > 0 ? { extra_tags: sanitizedTags } : {} }));
+      ext }));
   }
   if (!(await shouldSkipWrite(deps, email.id))) {
     await store.saveEmailItems(email.id, finalItems);
@@ -266,14 +298,26 @@ export async function runRerunAI(deps: RunnerDeps, emailIds: readonly string[], 
   return runQueue(deps, config, batchId, emails, opts, restore);
 }
 interface CompactItem {
-  id: string; ruleId: string | null; receivedAt: number; sender: string; title: string; summary: string;
+  id: string; ruleId: string | null; ruleName: string | null; fixedBriefingPrefix: string | null;
+  receivedAt: number; sender: string; title: string; summary: string;
   reason: string; importanceScore: number; deadline: string | null; actionUrl: string | null;
   fields: Record<string, unknown>; verifyMap: Record<string, VerifyStatus>;
+  topicKey: string | null; chainTitle: string | null; canonicalStage: CanonicalEventStage | null;
+  statusLabel: string | null; residualNote: string | null;
 }
-function compactItem(item: ExtractedItem, sender: string): CompactItem {
-  return { id: item.id, ruleId: item.ruleId, receivedAt: item.receivedAt, sender, title: item.title, summary: item.summary,
+function compactItem(item: ExtractedItem, sender: string, config: RulesConfig): CompactItem {
+  const rule = findRule(config, item.ruleId);
+  return {
+    id: item.id, ruleId: item.ruleId, ruleName: rule?.name ?? null, fixedBriefingPrefix: ruleBriefingPrefix(rule) ?? null,
+    receivedAt: item.receivedAt, sender, title: item.title, summary: item.summary,
     reason: item.reason, importanceScore: item.importanceScore, deadline: item.deadline ?? null, actionUrl: item.actionUrl ?? null,
-    fields: item.fields, verifyMap: item.verifyMap };
+    fields: item.fields, verifyMap: item.verifyMap,
+    topicKey: extString(item.ext, "topic_key") ?? null,
+    chainTitle: extString(item.ext, "chain_title") ?? null,
+    canonicalStage: extCanonicalStage(item.ext["canonical_stage"]) ?? null,
+    statusLabel: extString(item.ext, "status_label") ?? null,
+    residualNote: extString(item.ext, "residual_note") ?? null,
+  };
 }
 function fitBudget(items: CompactItem[], maxInputChars: number): number {
   let truncatedCount = 0;
@@ -307,13 +351,15 @@ export async function runGenerateReport(deps: RunnerDeps, params: GenerateReport
   const selection = await selectScopedData(store, params.timeScope, params.filters);
   if (selection.items.length === 0) throw new CoreEngineError("engine.error.report_empty");
   const sorted = [...selection.items].sort((a, b) => b.importanceScore - a.importanceScore || b.receivedAt - a.receivedAt);
-  const compact = sorted.map((item) => compactItem(item, selection.emailMap.get(item.emailId)?.sender ?? ""));
+  const compact = sorted.map((item) => compactItem(item, selection.emailMap.get(item.emailId)?.sender ?? "", config));
   const truncatedCount = fitBudget(compact, params.maxInputChars ?? MAX_INPUT_CHARS);
   const tier3Slot = await resolveRequiredSlot(store, "tier3", true);
   const policies = await store.listPromptPolicies();
+  const nowIso = new Date().toISOString();
   const markdown = await callTextLLM(tier3Slot, buildTier3Messages(JSON.stringify(compact), config, {
     previousReport: selection.latestPreviousReport, customInstruction: params.customInstruction, truncatedCount,
-    directive: policies.stage3_briefing.source === "default" ? undefined : policies.stage3_briefing.directive }), deps.llmOptions);
+    directive: policies.stage3_briefing.source === "default" ? undefined : policies.stage3_briefing.directive,
+    nowIso }), deps.llmOptions);
   const createdAt = Date.now();
   const report: StoredReport = { id: `report_${createdAt}_${randomHex()}`, createdAt,
     batchId: params.timeScope.mode === "batch" ? params.timeScope.batchId : undefined, markdown,

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { PromptStageId, Rule, RulesConfig } from "../types/config";
 import type { StoredEmail, StoredReport } from "../types/email";
 import type { ChatContentPart, ChatMessage } from "./llmClient";
+import { FACTORY_STAGE_DIRECTIVES, getFactoryStageDirective, resolveFactoryPromptLocale } from "../config/defaultPrompts";
 
 const PREPROCESS_INPUT_GUIDE = [
   "Preprocessing input rules:",
@@ -51,11 +52,7 @@ const TAGGING_STRATEGY = "Tagging rules: generate 0-5 concise, high-signal seman
 
 const STAGE3_BRIEFING_POLICY = "Highlight urgent deadlines, schedule conflicts, superseding updates, and batch-over-batch deltas. Group items clearly by priority and category, put concrete deadlines and actions first, and keep wording crisp and executive-ready.";
 
-export const DEFAULT_STAGE_DIRECTIVES: Readonly<Record<PromptStageId, string>> = {
-  stage1_screening: [STAGE1_SCREENING_POLICY, SUMMARY_TELEGRAPH_GUIDE, SIMPLE_INSTRUCTION].join("\n\n"),
-  stage2_extraction: [STAGE2_EXTRACTION_POLICY, SUMMARY_TELEGRAPH_GUIDE, TAGGING_STRATEGY].join("\n\n"),
-  stage3_briefing: STAGE3_BRIEFING_POLICY,
-};
+export const DEFAULT_STAGE_DIRECTIVES: Readonly<Record<PromptStageId, string>> = FACTORY_STAGE_DIRECTIVES["en-US"];
 
 export const MINIMAL_FALLBACK_DIRECTIVES: Readonly<Record<PromptStageId, string>> = {
   stage1_screening: "Screen out pure spam, split meaningful mail into atomic events, and keep each excerpt a fact-first BLUF sentence.",
@@ -92,10 +89,34 @@ export function sanitizeEditableDirective(raw: string): string {
   return stripped.slice(0, MAX_DIRECTIVE_CHARS);
 }
 
-export function resolveEffectiveDirective(stage: PromptStageId, customDirective?: string): string {
-  if (customDirective === undefined) return DEFAULT_STAGE_DIRECTIVES[stage];
+export function resolveEffectiveDirective(stage: PromptStageId, customDirective?: string, language?: string): string {
+  if (customDirective === undefined) return getFactoryStageDirective(stage, language);
   const sanitized = sanitizeEditableDirective(customDirective);
   return sanitized.trim().length > 0 ? sanitized : MINIMAL_FALLBACK_DIRECTIVES[stage];
+}
+
+export interface PromptRuntimeVariables {
+  output_language: string;
+  current_time: string;
+  timezone: string;
+  email_received_at: string;
+  email_age_minutes: string;
+  user_context: string;
+  active_event_chains: string;
+}
+
+export function interpolatePromptVariables(template: string, vars: PromptRuntimeVariables): string {
+  return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) => {
+    const table: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(vars));
+    return Object.prototype.hasOwnProperty.call(table, key) ? table[key] ?? match : match;
+  });
+}
+
+export function buildOutputLanguageLock(language: string): string {
+  return [
+    `Output-language enforcement lock (immutable): ALL human-readable text fields — temp_title, excerpt, title, summary, reason, chain_title, status_label, residual_note, tags, and briefing bullets/headings — MUST be written in ${language}, even when the source email is entirely in another language (for example an all-English bill, receipt, or university notice when the output language is ${language}).`,
+    "Preserve ONLY these tokens in their original characters: brand/merchant names, institution acronyms, course codes (e.g. COMP2521, UNSW), currency codes and exact amounts (e.g. AUD 128.50, $49.00), promo/verification codes, and proper street addresses.",
+  ].join(" ");
 }
 
 export const Tier1AtomicEventSchema = z.object({
@@ -113,6 +134,43 @@ export const Tier1OutputSchema = z.object({
 });
 export type Tier1Output = z.infer<typeof Tier1OutputSchema>;
 
+export const CANONICAL_EVENT_STAGES = ["urgent", "active", "planning", "mostly_done", "completed"] as const;
+export const CanonicalEventStageSchema = z.enum(CANONICAL_EVENT_STAGES);
+export type CanonicalEventStage = z.infer<typeof CanonicalEventStageSchema>;
+
+const ZH_STATUS_DEFAULTS: Readonly<Record<CanonicalEventStage, string>> = {
+  urgent: "\u7d27\u6025\u5f85\u5904\u7406",
+  active: "\u6301\u7eed\u63a8\u8fdb\u4e2d",
+  planning: "\u89c4\u5212\u7b79\u5907\u4e2d",
+  mostly_done: "\u57fa\u672c\u529e\u7ed3",
+  completed: "\u5df2\u529e\u7ed3",
+};
+
+const EN_STATUS_DEFAULTS: Readonly<Record<CanonicalEventStage, string>> = {
+  urgent: "Urgent",
+  active: "In Progress",
+  planning: "Planning",
+  mostly_done: "Mostly Done",
+  completed: "Completed",
+};
+
+export function sanitizeStatusLabel(
+  label: string | null | undefined,
+  canonicalStage: CanonicalEventStage | null | undefined,
+  outputLanguage: string,
+): string | undefined {
+  const zh = resolveFactoryPromptLocale(outputLanguage) === "zh-CN";
+  const trimmed = (label ?? "").replace(/\s+/g, " ").trim();
+  if (canonicalStage === null || canonicalStage === undefined) {
+    if (trimmed.length === 0) return undefined;
+    return zh ? trimmed.slice(0, 7) : trimmed.slice(0, 22);
+  }
+  const minLength = zh ? 3 : 1;
+  const maxLength = zh ? 7 : 22;
+  if (trimmed.length >= minLength && trimmed.length <= maxLength) return trimmed;
+  return zh ? ZH_STATUS_DEFAULTS[canonicalStage] : EN_STATUS_DEFAULTS[canonicalStage];
+}
+
 export const Tier2OutputSchema = z.object({
   title: z.string(),
   summary: z.string(),
@@ -121,6 +179,11 @@ export const Tier2OutputSchema = z.object({
   action_url: z.string().nullable().optional(),
   fields: z.record(z.unknown()).default({}),
   tags: z.array(z.string()).optional().default([]),
+  topic_key: z.string().nullable().optional(),
+  chain_title: z.string().nullable().optional(),
+  canonical_stage: CanonicalEventStageSchema.nullable().optional().catch(null),
+  status_label: z.string().nullable().optional(),
+  residual_note: z.string().nullable().optional(),
 });
 export type Tier2Output = z.infer<typeof Tier2OutputSchema>;
 
@@ -168,6 +231,51 @@ function injectionNotice(token: string): string {
 export interface PromptBuildOptions {
   directive?: string;
   bootstrapPrompt?: string;
+  nowIso?: string;
+  activeEventChains?: string;
+}
+
+interface ResolvedNow {
+  nowMs: number;
+  nowIso: string;
+}
+
+function resolveNow(nowIso?: string): ResolvedNow {
+  const parsed = nowIso === undefined ? Number.NaN : Date.parse(nowIso);
+  const nowMs = Number.isFinite(parsed) ? parsed : Date.now();
+  return { nowMs, nowIso: new Date(nowMs).toISOString() };
+}
+
+function computeEmailAgeMinutes(nowMs: number, receivedAt: number): number {
+  return Math.max(0, Math.round((nowMs - receivedAt) / 60_000));
+}
+
+function createRuntimeVariables(
+  config: RulesConfig,
+  nowIso: string,
+  emailReceivedAt: string,
+  emailAgeMinutes: number,
+  activeEventChains: string | undefined,
+): PromptRuntimeVariables {
+  return {
+    output_language: config.global.output_language,
+    current_time: nowIso,
+    timezone: config.global.timezone,
+    email_received_at: emailReceivedAt,
+    email_age_minutes: String(emailAgeMinutes),
+    user_context: config.global.user_context.trim().length > 0 ? config.global.user_context : "(none)",
+    active_event_chains: activeEventChains !== undefined && activeEventChains.trim().length > 0 ? activeEventChains.trim() : "(none)",
+  };
+}
+
+function runtimeBindingLines(vars: PromptRuntimeVariables): string[] {
+  return [
+    `Email received at: ${vars.email_received_at}`,
+    `Email age (minutes): ${vars.email_age_minutes}`,
+    `Current time: ${vars.current_time}`,
+    `Timezone: ${vars.timezone}`,
+    `Active event chains: ${vars.active_event_chains}`,
+  ];
 }
 
 export function buildTier1Messages(
@@ -181,6 +289,14 @@ export function buildTier1Messages(
   const { token, block } = makeUntrustedBlock(
     `Subject: ${email.subject}\nFrom: ${email.sender}\n\n${email.cleanMarkdown}`,
   );
+  const now = resolveNow(opts?.nowIso);
+  const vars = createRuntimeVariables(
+    config,
+    now.nowIso,
+    new Date(email.receivedAt).toISOString(),
+    computeEmailAgeMinutes(now.nowMs, email.receivedAt),
+    opts?.activeEventChains,
+  );
   const header = [
     "You are the Tier 1 catalog router. Decide whether this email is pure spam and split it into atomic events.",
     `Enabled rules catalog: ${JSON.stringify(catalog)}`,
@@ -188,17 +304,22 @@ export function buildTier1Messages(
     `Positive feedback: ${JSON.stringify(config.global.positive_feedback)}`,
     `Negative feedback: ${JSON.stringify(config.global.negative_feedback)}`,
     `Output language: ${config.global.output_language}.`,
+    ...runtimeBindingLines(vars),
   ];
   const bootstrapPrompt = opts?.bootstrapPrompt ?? "";
   if (bootstrapPrompt.trim().length > 0) {
     header.push(`Initial user organization guidance:\n${sanitizeEditableDirective(bootstrapPrompt)}`);
   }
-  const directive = resolveEffectiveDirective("stage1_screening", opts?.directive);
+  const directive = interpolatePromptVariables(
+    resolveEffectiveDirective("stage1_screening", opts?.directive, config.global.output_language),
+    vars,
+  );
   const envelope = [
     PREPROCESS_INPUT_GUIDE,
     "Preserve LINK_n keys in link_keys verbatim; never invent URLs or link keys.",
     injectionNotice(token),
     'Return ONLY JSON: {"is_pure_spam": boolean, "atomic_events": [{"temp_title": string, "excerpt": string, "importance_score": 1-10, "matched_rule_id": string|null, "link_keys": string[]}]}.',
+    buildOutputLanguageLock(config.global.output_language),
   ];
   const system = [...header, directive, ...envelope].join("\n\n");
   return [
@@ -225,10 +346,24 @@ export function buildTier2Messages(
     action_url: "LINK_n token or URL or null",
     fields: "object keyed by custom field key",
     tags: "optional string[] of concise semantic tags",
+    topic_key: "normalized slug for the ongoing affair, or null",
+    chain_title: "short human-readable chain title, or null",
+    canonical_stage: "urgent | active | planning | mostly_done | completed",
+    status_label: "Chinese 3-7 chars or English 1-3 words",
+    residual_note: "remaining restriction when mostly_done, or null",
   });
+  const now = resolveNow(opts?.nowIso ?? nowIso);
+  const vars = createRuntimeVariables(
+    config,
+    now.nowIso,
+    new Date(email.receivedAt).toISOString(),
+    computeEmailAgeMinutes(now.nowMs, email.receivedAt),
+    opts?.activeEventChains,
+  );
   const header = [
     "You are the Tier 2 field extractor. Extract exactly one structured item from the atomic event.",
-    `Output language: ${config.global.output_language}. Timezone: ${config.global.timezone}. Current time: ${nowIso}.`,
+    `Output language: ${config.global.output_language}. Timezone: ${config.global.timezone}. Current time: ${now.nowIso}.`,
+    ...runtimeBindingLines(vars),
     rule ? `Matched rule: ${rule.name} (${rule.id}).` : "No matched rule; use a default summary schema.",
     `Extract ONLY these custom fields: ${JSON.stringify(customFields)}`,
     `Write title and summary in ${config.global.output_language}. Write reason as one concise sentence in ${config.global.output_language}.`,
@@ -237,12 +372,16 @@ export function buildTier2Messages(
   if (bootstrapPrompt.trim().length > 0) {
     header.push(`Initial user organization guidance:\n${sanitizeEditableDirective(bootstrapPrompt)}`);
   }
-  const directive = resolveEffectiveDirective("stage2_extraction", opts?.directive);
+  const directive = interpolatePromptVariables(
+    resolveEffectiveDirective("stage2_extraction", opts?.directive, config.global.output_language),
+    vars,
+  );
   const envelope = [
     PREPROCESS_INPUT_GUIDE,
     "Preserve LINK_n keys for URLs verbatim; never invent URLs or fields.",
     injectionNotice(token),
     `Return ONLY JSON matching: ${schema}.`,
+    buildOutputLanguageLock(config.global.output_language),
   ];
   const system = [...header, directive, ...envelope].join("\n\n");
   return [
@@ -250,7 +389,6 @@ export function buildTier2Messages(
     { role: "user", content: block },
   ];
 }
-
 export function buildVisionMessages(email: StoredEmail): ChatMessage[] {
   const parts: ChatContentPart[] = [
     {
@@ -271,6 +409,8 @@ export interface Tier3Options {
   truncatedCount: number;
   directive?: string;
   bootstrapPrompt?: string;
+  nowIso?: string;
+  activeEventChains?: string;
 }
 
 export function buildTier3Messages(
@@ -278,15 +418,28 @@ export function buildTier3Messages(
   config: RulesConfig,
   opts: Tier3Options,
 ): ChatMessage[] {
+  const now = resolveNow(opts.nowIso);
+  const vars = createRuntimeVariables(
+    config,
+    now.nowIso,
+    now.nowIso,
+    0,
+    opts.activeEventChains,
+  );
   const header = [
     "You are the Tier 3 executive report writer for Clever Inbox.",
     `Write a structured Markdown executive report in ${config.global.output_language}. Anchor all times to ${config.global.timezone}.`,
     config.global.user_context ? `User context: ${config.global.user_context}` : "",
+    ...runtimeBindingLines(vars),
   ].filter((line) => line.length > 0);
-  const directive = resolveEffectiveDirective("stage3_briefing", opts.directive);
+  const directive = interpolatePromptVariables(
+    resolveEffectiveDirective("stage3_briefing", opts.directive, config.global.output_language),
+    vars,
+  );
   const envelope = [
     "Report body hygiene: never expose internal development field names in the generated Markdown. Do not write ruleId, itemId, emailId, importanceScore, verifyMap, Tier 1, Tier 2, Tier 3, JSON, or Schema. Use category names and natural language instead.",
     "Use only the provided compact JSON items. Never request or assume raw HTML.",
+    buildOutputLanguageLock(config.global.output_language),
   ];
   const system = [...header, directive, ...envelope].join("\n\n");
   const sections = [`Compact items JSON:\n${compactItemsJson}`];

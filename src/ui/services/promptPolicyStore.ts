@@ -1,5 +1,5 @@
 import {
-  DEFAULT_STAGE_DIRECTIVES, getBootstrapPrompt, sanitizeEditableDirective,
+  DEFAULT_STAGE_DIRECTIVES, getBootstrapPrompt, getFactoryStageDirective, isStockFactoryDirective, sanitizeEditableDirective,
   type LocaleCode, type PromptPolicyRecord, type PromptStageId, type PromptUpdateSource,
 } from "../../index";
 import { getUiSnapshot } from "../state/uiStore";
@@ -61,10 +61,16 @@ export function computeDirectiveDiff(beforeText: string, afterText: string): Dir
   return result;
 }
 
-export function hasDirectiveChangedFromDefault(record: PromptPolicyRecord): boolean {
+export function hasDirectiveChangedFromDefault(record: PromptPolicyRecord, outputLanguage?: string): boolean {
+  if (record.source === "default" && isStockFactoryDirective(record.stage, record.directive)) return false;
   const current = sanitizeEditableDirective(record.directive).trim();
-  const fallback = sanitizeEditableDirective(DEFAULT_STAGE_DIRECTIVES[record.stage]).trim();
+  const fallback = sanitizeEditableDirective(getFactoryStageDirective(record.stage, outputLanguage)).trim();
   return current !== fallback;
+}
+
+export async function getActiveOutputLanguage(): Promise<string> {
+  const config = await store.getConfig();
+  return config.global.output_language;
 }
 
 export function listPromptPolicies(): Promise<Record<PromptStageId, PromptPolicyRecord>> {

@@ -277,6 +277,7 @@ export const uiSettingsEn = {
   "promptPolicy.lockedFormat": "Structured output rules that keep results reliable and machine-readable.",
   "promptPolicy.loading": "Loading instructions…",
   "promptPolicy.loadError": "Could not load instructions. Please try again.",
+  "promptPolicy.readonlyBackupLink": "Open read-only initial backup in new tab (manual copy only)",
 
   "checkpoint.title": "Global Configuration Checkpoints",
   "checkpoint.subtitle": "Save a lightweight copy of all stage instructions, category rules, global preferences, memory notes, tracked projects, and mailbox date ranges. Messages themselves are not duplicated.",

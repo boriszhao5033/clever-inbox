@@ -277,6 +277,7 @@ export const uiSettingsZh = {
   "promptPolicy.lockedFormat": "结构化输出规则，确保结果稳定可靠、便于程序读取。",
   "promptPolicy.loading": "正在读取指令…",
   "promptPolicy.loadError": "指令加载失败，请重试。",
+  "promptPolicy.readonlyBackupLink": "在新标签页打开只读初始备份（仅供人工复制）",
 
   "checkpoint.title": "全局配置存档",
   "checkpoint.subtitle": "保存全部阶段指令、分类规则、全局偏好、记忆便笺、跟踪项目与邮箱日期范围的轻量副本，不会复制邮件正文。",

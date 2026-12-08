@@ -245,6 +245,9 @@ export async function updateGlobalPreferences(changes: Partial<GlobalConfig>, su
   } as const;
   await queries.previewPatch(patch);
   const result = await engine.applyPatch(patch);
+  if (changes.output_language !== undefined && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("ci:prompt-policy-updated"));
+  }
   return result.newConfig;
 }
 export function useJobState(): JobState {

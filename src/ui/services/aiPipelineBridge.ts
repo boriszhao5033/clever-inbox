@@ -218,7 +218,7 @@ export async function finalizePipelineBatch(
     const usableItems = existingItems.filter((item) => item.ext["tier1Pending"] !== true && item.summary.trim().length > 0);
     if (usableItems.length > 0) continue;
     const microItem = createMicroSummaryItem(current, current.syncBatchId, {
-      locale, ext, rules: config.rules, tier1Event: recentTier1Events.get(current.id),
+      locale, outputLanguage: config.global.output_language, ext, rules: config.rules, tier1Event: recentTier1Events.get(current.id),
     });
     const latestEmail = await store.emails.get(current.id);
     if (latestEmail === undefined || (await store.hasTombstone(current.id))) continue;

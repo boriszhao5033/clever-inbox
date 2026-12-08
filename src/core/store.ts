@@ -10,7 +10,8 @@ import type { EmailCursor } from "../types/adapter";
 import type { ExtractedItem, StoredEmail, StoredReport } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
-import { DEFAULT_STAGE_DIRECTIVES, sanitizeEditableDirective } from "./prompts";
+import { sanitizeEditableDirective } from "./prompts";
+import { getFactoryStageDirective } from "../config/defaultPrompts";
 import { MAX_TAGS_PER_EMAIL, sanitizeExtractedItemsForEmail } from "./tagHygiene";
 import {
   deleteNamedKeyImpl, deleteSlotBindingImpl, listMaskedSlotsImpl, listNamedKeysImpl,
@@ -203,13 +204,21 @@ export class CleverInboxStore extends Dexie {
     patchSummary: string,
   ): Promise<{ snapshotId: number; newConfig: RulesConfig }> {
     const parsed = RulesConfigSchema.parse(nextConfig);
-    return this.transaction("rw", this.config, this.config_history, async () => {
+    return this.transaction("rw", this.config, this.config_history, this.prompt_policies, async () => {
       const active = await this.config.get("active");
       const current = active?.config ?? createDefaultConfig({ uiLocale: parsed.global.ui_locale });
       const snapshotId = await this.config_history.add({ createdAt: Date.now(), patchSummary, config: current });
       const keys = await this.config_history.orderBy("id").primaryKeys();
       if (keys.length > MAX_CONFIG_SNAPSHOTS) {
         await this.config_history.bulkDelete(keys.slice(0, keys.length - MAX_CONFIG_SNAPSHOTS));
+      }
+      const languageChanged = current.global.output_language !== parsed.global.output_language;
+      if (languageChanged) {
+        const rows = await this.prompt_policies.toArray();
+        for (const row of rows) {
+          if (row.source !== "default") continue;
+          await this.prompt_policies.put({ ...row, directive: getFactoryStageDirective(row.stage, parsed.global.output_language) });
+        }
       }
       await this.config.put({ key: "active", config: parsed, updatedAt: Date.now() });
       return { snapshotId, newConfig: parsed };
@@ -227,27 +236,43 @@ export class CleverInboxStore extends Dexie {
       return restored;
     });
   }
+  private async resolveActiveOutputLanguage(): Promise<string> {
+    const row = await this.config.get("active");
+    return row?.config.global.output_language ?? "en-US";
+  }
   async getPromptPolicy(stage: PromptStageId): Promise<PromptPolicyRecord> {
+    const lang = await this.resolveActiveOutputLanguage();
     const row = await this.prompt_policies.get(stage);
-    if (row !== undefined) return row;
-    return { stage, directive: DEFAULT_STAGE_DIRECTIVES[stage], version: 1, updatedAt: 0, source: "default" };
+    if (row === undefined) {
+      return { stage, directive: getFactoryStageDirective(stage, lang), version: 1, updatedAt: 0, source: "default" };
+    }
+    if (row.source === "default") return { ...row, directive: getFactoryStageDirective(stage, lang) };
+    return row;
   }
   async listPromptPolicies(): Promise<Record<PromptStageId, PromptPolicyRecord>> {
+    const lang = await this.resolveActiveOutputLanguage();
     const rows = await this.prompt_policies.toArray();
     const byStage = new Map<PromptStageId, PromptPolicyRecord>(rows.map((row) => [row.stage, row] as const));
     const result = {} as Record<PromptStageId, PromptPolicyRecord>;
     for (const stage of PROMPT_STAGE_IDS) {
       const stored = byStage.get(stage);
-      result[stage] = stored ?? { stage, directive: DEFAULT_STAGE_DIRECTIVES[stage], version: 1, updatedAt: 0, source: "default" };
+      if (stored === undefined) {
+        result[stage] = { stage, directive: getFactoryStageDirective(stage, lang), version: 1, updatedAt: 0, source: "default" };
+      } else if (stored.source === "default") {
+        result[stage] = { ...stored, directive: getFactoryStageDirective(stage, lang) };
+      } else {
+        result[stage] = stored;
+      }
     }
     return result;
   }
   async getPromptDirectives(): Promise<Record<PromptStageId, string>> {
+    const lang = await this.resolveActiveOutputLanguage();
     const policies = await this.listPromptPolicies();
     const result = {} as Record<PromptStageId, string>;
     for (const stage of PROMPT_STAGE_IDS) {
       const record = policies[stage];
-      result[stage] = record.source === "default" ? DEFAULT_STAGE_DIRECTIVES[stage] : record.directive;
+      result[stage] = record.source === "default" ? getFactoryStageDirective(stage, lang) : record.directive;
     }
     return result;
   }
@@ -269,17 +294,17 @@ export class CleverInboxStore extends Dexie {
   }
   async resetPromptPolicy(stage: PromptStageId, source: PromptUpdateSource = "default"): Promise<PromptPolicyRecord> {
     const existing = await this.prompt_policies.get(stage);
+    const lang = await this.resolveActiveOutputLanguage();
     const record: PromptPolicyRecord = {
       stage,
-      directive: DEFAULT_STAGE_DIRECTIVES[stage],
+      directive: getFactoryStageDirective(stage, lang),
       version: (existing?.version ?? 1) + 1,
       updatedAt: Date.now(),
       source,
     };
     await this.prompt_policies.put(record);
     return record;
-  }
-  async resetAllPromptPolicies(): Promise<Record<PromptStageId, PromptPolicyRecord>> {
+  }  async resetAllPromptPolicies(): Promise<Record<PromptStageId, PromptPolicyRecord>> {
     const result = {} as Record<PromptStageId, PromptPolicyRecord>;
     for (const stage of PROMPT_STAGE_IDS) {
       result[stage] = await this.resetPromptPolicy(stage);

@@ -1,0 +1,133 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clever Inbox | 只读初始出厂提示词 / Read-Only Factory Prompts</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      padding: 32px 20px 64px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+      line-height: 1.7;
+      color: #1f2328;
+      background: #f6f7f9;
+    }
+    main { max-width: 920px; margin: 0 auto; }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    h2 { font-size: 19px; margin: 32px 0 8px; }
+    h3 { font-size: 16px; margin: 24px 0 6px; }
+    p, li { font-size: 14px; }
+    .notice {
+      border: 1px solid #d7dbe0;
+      border-left: 4px solid #3b82f6;
+      background: #ffffff;
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin: 16px 0 24px;
+    }
+    .backup-link {
+      display: inline-block;
+      margin: 8px 0 0;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid #3b82f6;
+      color: #1d4ed8;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      background: #eff6ff;
+    }
+    .backup-link:hover { background: #dbeafe; }
+    section {
+      background: #ffffff;
+      border: 1px solid #e3e6ea;
+      border-radius: 8px;
+      padding: 18px 20px;
+      margin: 16px 0;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; background: #eef1f4; padding: 1px 5px; border-radius: 4px; }
+    ul { padding-left: 22px; }
+    .muted { color: #5b6570; font-size: 13px; }
+    @media (prefers-color-scheme: dark) {
+      body { color: #e6edf3; background: #0d1117; }
+      section { background: #161b22; border-color: #30363d; }
+      .notice { background: #161b22; border-color: #30363d; }
+      code { background: #21262d; }
+      .backup-link { background: #12233f; color: #93c5fd; border-color: #1f6feb; }
+      .muted { color: #8b949e; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>只读初始出厂提示词 / Read-Only Initial Factory Prompts</h1>
+    <p class="muted">Clever Inbox / 智件箱</p>
+
+    <div class="notice">
+      <p><strong>仅供人工复制恢复。</strong>本页面是静态只读参考页，应用与助手不会读取它，也不会从这里加载任何指令。如果自定义指令被改坏，可人工复制下方对应阶段的文字恢复。</p>
+      <p><strong>Manual recovery only.</strong> This is a static read-only reference page. The application and the assistant never read it or load instructions from it. If an instruction is damaged, manually copy the matching stage text below.</p>
+      <a class="backup-link" href="./factory-prompts.backup.md">打开原始备份文件 / Open the raw backup file</a>
+    </div>
+
+    <section>
+      <h2>简体中文 (zh-CN)</h2>
+
+      <h3>阶段 1：初筛与摘要 (stage1_screening)</h3>
+      <ul>
+        <li>严格事实优先的 BLUF 电报体摘要：常规通知一句话，15 至 35 字；带截止或限制最多两句话，不超过 65 字。</li>
+        <li>严禁「这是一封……」「本邮件……」等元叙述开头，直接写核心事实。</li>
+        <li>推广须提取品牌、具体产品、优惠码与截止时间；账单须提取商家、币种金额与付款状态；通知须提取设施或机构、状态变化、时间与限制。</li>
+        <li>验证码按邮件到达时间判断：15 分钟内高重要性并写出验证码与用途；超过 15 分钟视为已过期，重要性最低。</li>
+      </ul>
+
+      <h3>阶段 2：深度提取与标签 (stage2_extraction)</h3>
+      <ul>
+        <li>先匹配持续事件链，复用已有事件主题；新事件输出规范化主题标识与简洁标题。</li>
+        <li>五档事件阶段：紧急、进行中、规划中、基本办结、已办结；状态标签中文严格 3 至 7 字。</li>
+        <li>明确区分「基本办结」（仍有降速或余留限制，需记录余留说明）与「已办结」（彻底完成、无余留影响）。</li>
+        <li>标签由来源、业务类型与关键状态组成，3 至 8 个短标签，禁止日期、金额、单号或长句。</li>
+      </ul>
+
+      <h3>阶段 3：简报生成 (stage3_briefing)</h3>
+      <ul>
+        <li>严禁任何 Markdown 表格，严禁官僚标题与套话。</li>
+        <li>仅用紧凑无序列表，最多两个区块：上方主列表放紧急待办、进行中与规划中更新、未支付账单及带余留注意事项的基本办结事项；下方次区块放已彻底办结事件、精选优惠与已结清收据。</li>
+        <li>每条顶层项目符号以单个方括号标签开头，例如 <code>- [标签] 核心结论</code>。</li>
+        <li>同一事件主题在窗口内多次变更必须合并为一条；先故障后完全恢复的放次区块，恢复但仍有限制的留在主列表并说明限制；超过 15 分钟的验证码省略。</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>English (en-US)</h2>
+
+      <h3>Stage 1: Screening &amp; Summary (stage1_screening)</h3>
+      <ul>
+        <li>Strict fact-first BLUF telegraph summaries: routine notices use one sentence of 15 to 35 characters; mail with deadlines or restrictions uses up to two sentences within 65 characters.</li>
+        <li>Never open with meta-narration such as "This email is about...". Start with the core fact.</li>
+        <li>Promotions must capture brand, concrete product, promo code, and deadline; bills must capture merchant, currency and amount, and payment status; notices must capture facility or institution, status change, time anchor, and restrictions.</li>
+        <li>Verification codes use email age: within 15 minutes are high importance with the code and purpose; older than 15 minutes are expired and lowest importance.</li>
+      </ul>
+
+      <h3>Stage 2: Deep Extraction &amp; Tagging (stage2_extraction)</h3>
+      <ul>
+        <li>Match active event chains first and reuse an existing topic when the mail continues the same affair; for a new affair emit a normalized topic key and concise chain title.</li>
+        <li>Five-tier canonical stage: urgent, active, planning, mostly done, completed; English status labels are 1 to 3 words and at most 22 characters.</li>
+        <li>Distinguish mostly done (residual restrictions remain and are recorded as a residual note) from completed (fully resolved with zero residual impact).</li>
+        <li>Tags combine source, business type, and key state into 3 to 8 short tags; never use dates, amounts, order numbers, or long sentences.</li>
+      </ul>
+
+      <h3>Stage 3: Briefing Generation (stage3_briefing)</h3>
+      <ul>
+        <li>Strictly forbid Markdown tables and bureaucratic boilerplate titles.</li>
+        <li>Use a compact unordered list with at most two blocks: the upper main list for urgent to-dos, active and planning updates, unpaid bills, and mostly done items with residual caveats; the lower secondary block for fully completed events, curated promos, and settled receipts.</li>
+        <li>Every top-level bullet starts with a single bracketed tag, for example <code>- [Tag] Core conclusion</code>.</li>
+        <li>Merge multiple updates of the same topic in the window into one bullet; place fully restored events in the secondary block, keep mostly done items with restrictions in the main list, and omit verification codes older than 15 minutes.</li>
+      </ul>
+    </section>
+
+    <p class="muted">完整原文请使用上方按钮打开原始备份文件。 For the complete original text, open the raw backup file with the button above.</p>
+  </main>
+</body>
+</html>

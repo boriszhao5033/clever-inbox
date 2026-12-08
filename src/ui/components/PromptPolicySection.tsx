@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, RotateCcw, Save } from "lucide-react";
 import {
-  DEFAULT_STAGE_DIRECTIVES,
+  getFactoryStageDirective,
   PROMPT_STAGE_IDS,
   uiT,
   type LocaleCode,
@@ -11,6 +11,7 @@ import {
 } from "../../index";
 import {
   computeDirectiveDiff,
+  getActiveOutputLanguage,
   hasDirectiveChangedFromDefault,
   listPromptPolicies,
   markBootstrapGuidanceCustomized,
@@ -71,14 +72,16 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
   const [error, setError] = useState<string | null>(null);
   const [bootstrapDraft, setBootstrapDraft] = useState(uiState.bootstrapPrompt);
   const [busy, setBusy] = useState(false);
+  const [outputLanguage, setOutputLanguage] = useState<string>("");
 
   useEffect(() => {
     let cancelled = false;
-    void listPromptPolicies()
-      .then((loaded) => {
+    void Promise.all([listPromptPolicies(), getActiveOutputLanguage()])
+      .then(([loaded, language]) => {
         if (cancelled) return;
         setPolicies(loaded);
         setDrafts(emptyDrafts(loaded));
+        setOutputLanguage(language);
       })
       .catch(() => {
         if (!cancelled) setError(uiT(locale, "promptPolicy.loadError"));
@@ -88,9 +91,10 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
 
   useEffect(() => {
     function handleExternalUpdate(): void {
-      void listPromptPolicies().then((loaded) => {
+      void Promise.all([listPromptPolicies(), getActiveOutputLanguage()]).then(([loaded, language]) => {
         setPolicies(loaded);
         setDrafts(emptyDrafts(loaded));
+        setOutputLanguage(language);
       }).catch(() => undefined);
     }
     window.addEventListener("ci:prompt-policy-updated", handleExternalUpdate);
@@ -108,8 +112,8 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
   const currentPolicy = policies === null ? null : policies[stage];
   const currentDraft = drafts === null ? "" : drafts[stage];
   const dirty = currentPolicy !== null && currentDraft !== currentPolicy.directive;
-  const customized = currentPolicy !== null && hasDirectiveChangedFromDefault(currentPolicy);
-  const diffLines = diffOpen ? computeDirectiveDiff(DEFAULT_STAGE_DIRECTIVES[stage], currentDraft) : [];
+  const customized = currentPolicy !== null && hasDirectiveChangedFromDefault(currentPolicy, outputLanguage);
+  const diffLines = diffOpen ? computeDirectiveDiff(getFactoryStageDirective(stage, outputLanguage), currentDraft) : [];
 
   function updateDraft(value: string): void {
     setDrafts((previous) => previous === null ? previous : { ...previous, [stage]: value });
@@ -171,7 +175,18 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
   return (
     <section className="ci-card p-3">
       <header className="flex flex-col gap-1">
-        <h2 className="text-xs font-semibold">{uiT(locale, "promptPolicy.title")}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold">{uiT(locale, "promptPolicy.title")}</h2>
+          <a
+            href="./prompts/readonly-factory-backup.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="prompt-readonly-backup-link"
+            className="ci-link text-[11px]"
+          >
+            {uiT(locale, "promptPolicy.readonlyBackupLink")}
+          </a>
+        </div>
         <p className="text-[11px] leading-5 ci-text-muted">{uiT(locale, "promptPolicy.subtitle")}</p>
         <p className="text-[11px] leading-5 ci-text-secondary">{uiT(locale, "promptPolicy.fixedVisionNote")}</p>
       </header>
@@ -196,7 +211,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
         {STAGES.map((tab) => {
           const active = tab.id === stage;
           const record = policies === null ? null : policies[tab.id];
-          const tabCustomized = record !== null && hasDirectiveChangedFromDefault(record);
+          const tabCustomized = record !== null && hasDirectiveChangedFromDefault(record, outputLanguage);
           return (
             <button
               key={tab.id}

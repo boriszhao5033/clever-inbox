@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEFAULT_STAGE_DIRECTIVES, PROMPT_STAGE_IDS, SlotNameSchema, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT } from "../../index";
+import { getFactoryStageDirective, PROMPT_STAGE_IDS, SlotNameSchema, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT } from "../../index";
 import type { LocaleCode, MailAccountInfo, PromptStageId, RulesConfig, SlotName } from "../../index";
 import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
@@ -253,14 +253,15 @@ async function buildPipelinePromptsReport(args: Record<string, unknown>, locale:
   const includeDefaultDiff = args["includeDefaultDiff"] !== false;
   const includeWorkspaceSettings = args["includeWorkspaceSettings"] !== false;
   const [policies, config] = await Promise.all([listPromptPolicies(), queries.getConfig()]);
+  const outputLanguage = config.global.output_language;
   const lines: string[] = ["Editable pipeline directives (the protocol envelope stays locked):"];
   for (const stage of stages) {
     const record = policies[stage];
-    const customized = hasDirectiveChangedFromDefault(record);
+    const customized = hasDirectiveChangedFromDefault(record, outputLanguage);
     lines.push("");
     lines.push(`[${stage}] version=${record.version} source=${record.source} updatedAt=${isoOf(record.updatedAt)} customizedFromDefault=${customized}`);
     if (includeDefaultDiff && customized) {
-      const diff = computeDirectiveDiff(DEFAULT_STAGE_DIRECTIVES[stage], record.directive);
+      const diff = computeDirectiveDiff(getFactoryStageDirective(stage, outputLanguage), record.directive);
       const added = diff.filter((line) => line.type === "add").length;
       const removed = diff.filter((line) => line.type === "remove").length;
       lines.push(`Default diff vs factory: +${added} added / -${removed} removed lines.`);
@@ -423,14 +424,15 @@ async function buildPromptUpdateProposal(args: Record<string, unknown>): Promise
   }
   const followUpRaw = asString(args["suggestedFollowUp"], "none");
   const suggestedFollowUp = followUpRaw === "rerun_selected_email" || followUpRaw === "open_data_repair" ? followUpRaw : "none";
-  const policies = await listPromptPolicies();
+  const [policies, config] = await Promise.all([listPromptPolicies(), queries.getConfig()]);
+  const outputLanguage = config.global.output_language;
   const previews: PromptStageUpdatePreview[] = [];
   for (const update of updates) {
     const record = policies[update.stage];
     const beforeDirective = record.directive;
     let rawAfter: string;
     if (update.mode === "reset_default") {
-      rawAfter = DEFAULT_STAGE_DIRECTIVES[update.stage];
+      rawAfter = getFactoryStageDirective(update.stage, outputLanguage);
     } else if (update.mode === "replace_all") {
       if (typeof update.newDirective !== "string") {
         return { content: `Prompt update rejected: replace_all for ${update.stage} requires a string newDirective. Call read_pipeline_prompts first to inspect the current directive.` };
