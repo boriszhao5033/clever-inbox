@@ -67,6 +67,27 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
     summary: "Prepare a local cleanup preview for cached messages. Only plugin-local records are removed; original mail in the client is never modified or deleted.",
     returns: "A pending cleanup proposal with frozen matched IDs and counts. On confirmation local records are cleared in the chosen mode.",
   },
+  {
+    name: "read_pipeline_prompts",
+    permission: "read-only",
+    args: "{\"stages?\":[\"stage1_screening\"|\"stage2_extraction\"|\"stage3_briefing\"],\"includeDefaultDiff?\":boolean,\"includeWorkspaceSettings?\":boolean}",
+    summary: "Read active editable pipeline prompts (stage1_screening, stage2_extraction, stage3_briefing), factory-default diffs, rules summary, global preferences, tag health, projects, checkpoints, and account earliest AI dates",
+    returns: "Current editable directives, version/source metadata, default diff status, rules & global preferences, tag overview, projects, checkpoints, and account AI dates (never exposes API keys or editable access to the locked protocol envelope)",
+  },
+  {
+    name: "propose_prompt_update",
+    permission: "propose-then-confirm",
+    args: "{\"rationale\":\"string\",\"updates\":[{\"stage\":\"stage1_screening\"|\"stage2_extraction\"|\"stage3_briefing\",\"mode\":\"replace_section\"|\"replace_all\"|\"append\"|\"reset_default\",\"targetSnippet?\":\"string\",\"replacementSnippet?\":\"string\",\"newDirective?\":\"string\",\"appendText?\":\"string\"}],\"suggestedFollowUp?\":\"rerun_selected_email\"|\"open_data_repair\"|\"none\"}",
+    summary: "Propose targeted or full updates (or factory reset) to one or more pipeline stage prompts with visual diff confirmation",
+    returns: "Visual diff confirmation card; writes to promptPolicyStore only after user clicks Confirm, with one-click rerun or data repair shortcuts",
+  },
+  {
+    name: "propose_data_repair",
+    permission: "propose-then-confirm",
+    args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",
+    summary: "Propose a layered AI audit & repair or full re-clean of local email extractions and tags (never modifies existing briefings or original mail)",
+    returns: "Data repair confirmation card with matched candidate count and safety summary; executes only after user confirmation",
+  },
 ];
 
 export const READ_ONLY_TOOL_NAMES: readonly ToolName[] = COPILOT_TOOL_SPECS
@@ -81,7 +102,7 @@ export function buildCopilotToolProtocolSection(): string {
     "Registered tools:",
   ];
   for (const spec of COPILOT_TOOL_SPECS) {
-    lines.push(`- ${spec.name} [${spec.permission}] args ${spec.args} — ${spec.summary} Returns: ${spec.returns}`);
+    lines.push(`- ${spec.name} [${spec.permission}] args ${spec.args} - ${spec.summary} Returns: ${spec.returns}`);
   }
   return lines.join("\n");
 }

@@ -3,12 +3,14 @@ import type { ChatMessage, ExtractedItem, LocaleCode, RulesConfig, StoredEmail }
 import {
   COPILOT_WATCHDOG_MS, callSlotText, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
 } from "../services/copilotRuntime";
-import { queries } from "../services/runtime";
+import { queries, getAccountAiMinDates } from "../services/runtime";
 import { chatActions, createTurn, findSession, type ChatTurn, type ReadToolTrace, type ToolName, type ToolProposal } from "../state/chatStore";
 import { getMemorySnapshot, type MemoryNote } from "../state/memoryStore";
+import { getEmailOverride, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
+import { listPromptPolicies } from "../services/promptPolicyStore";
 import { getProjectsSnapshot, type TrackedProject } from "../state/projectStore";
 import { getUiSnapshot, type ViewportContext } from "../state/uiStore";
-import { buildCopilotContext, type CopilotContextBundle } from "./copilotContext";
+import { buildCopilotContext, type CopilotContextBundle, type CopilotFocusDiagnostics } from "./copilotContext";
 import { buildDemoStep } from "./copilotDemoResponder";
 import { COPILOT_TOOL_SPECS } from "./copilotToolSpecs";
 import { executeToolCall, sanitizeCleanupToolArgs } from "./copilotToolRunner";
@@ -146,15 +148,31 @@ export async function runCopilotTurn(params: {
   let breaker = false;
   try {
     await withCopilotWatchdog(async () => {
-      const [emails, items, config] = await Promise.all([
+      const [emails, items, config, promptPolicies] = await Promise.all([
         queries.listEmails({ filters: { excludeIgnored: false } }),
         queries.listItems({ filters: { excludeIgnored: false } }),
         queries.getConfig(),
+        listPromptPolicies(),
       ]);
       const emailList: readonly StoredEmail[] = emails;
       const itemList: readonly ExtractedItem[] = items;
       const rulesConfig: RulesConfig = config;
-      const context = buildCopilotContext(locale, selectedEmail(emailList));
+      const selected = selectedEmail(emailList);
+      const accountAiMinDates = getAccountAiMinDates();
+      const diagnostics: CopilotFocusDiagnostics = {
+        rules: config.rules,
+        globalConfig: config.global,
+        promptPolicies,
+        accountAiMinDates,
+      };
+      if (selected !== null) {
+        const override = getEmailOverride(selected.id);
+        const ownItems = itemList.filter((item) => item.emailId === selected.id);
+        diagnostics.selectedEmailItems = mergeEmailItemsWithOverride(selected, ownItems, override);
+        diagnostics.selectedEmailLocked = override?.user_locked === true || ownItems.some((item) => item.ext["user_locked"] === true);
+        diagnostics.selectedEmailExtraTags = override?.extraTags ?? [];
+      }
+      const context = buildCopilotContext(locale, selected, diagnostics);
       const live = await hasLiveSlotKey("chat");
       const local: ChatMessage[] = [];
       let lastResult: { tool: ToolName; content: string } | null = null;

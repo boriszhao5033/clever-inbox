@@ -58,6 +58,17 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [bodyStoreBytes, setBodyStoreBytes] = useState<{ count: number; approxBytes: number } | null>(null);
 
+  useEffect(() => {
+    function focusRepair(): void {
+      const anchor = document.querySelector("[data-ci-repair-anchor]");
+      if (anchor !== null && typeof anchor.scrollIntoView === "function") {
+        anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    window.addEventListener("ci:focus-data-repair", focusRepair);
+    return () => window.removeEventListener("ci:focus-data-repair", focusRepair);
+  }, []);
+
   const accounts = new Map<string, string>();
   for (const email of emails) accounts.set(email.accountId, email.accountName);
   const metaChars = useMemo(() => {
@@ -198,7 +209,7 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
 
       <DataCenterBackfillSection locale={locale} emails={emails} />
       <BriefingHistorySection locale={locale} reports={reports} />
-      <ArchiveAndBackupSection locale={locale} emails={emails} items={items} rules={rules} />
+      <div data-ci-repair-anchor className="scroll-mt-4"><ArchiveAndBackupSection locale={locale} emails={emails} items={items} rules={rules} /></div>
     </main>
   );
 }

@@ -154,12 +154,44 @@ function fallbackReply(input: DemoInput, locale: LocaleCode): string {
   }
   return `${heading}\n\n${selectedEmailText(input, selected)}\n\n${uiT(locale, "copilot.demoHint")}`;
 }
+function promptUpdateCall(prompt: string, locale: LocaleCode): PlannedToolCall {
+  const zh = locale.startsWith("zh");
+  const text = prompt.toLowerCase();
+  const stage = has(text, /brief|简报|报告/) ? "stage3_briefing" : has(text, /tag|标签|提取|extract/) ? "stage2_extraction" : "stage1_screening";
+  const guidance = stage === "stage3_briefing"
+    ? (zh ? "简报先列出具体截止时间与需要我立即处理的事项，再按类别分组。" : "Lead the briefing with concrete deadlines and actions I must take, then group by category.")
+    : stage === "stage2_extraction"
+      ? (zh ? "标签只保留具体、可复用的主题词，避免空泛或重复标签。" : "Keep tags concrete and reusable; avoid vague or duplicate tags.")
+      : (zh ? "摘要优先突出截止时间与需要我立即处理的事项。" : "Prioritize deadlines and anything that needs my immediate action in summaries.");
+  return {
+    tool: "propose_prompt_update",
+    args: {
+      rationale: compact(prompt).slice(0, 200),
+      updates: [{ stage, mode: "append", appendText: guidance }],
+      suggestedFollowUp: "rerun_selected_email",
+    },
+  };
+}
+function dataRepairCall(prompt: string, locale: LocaleCode): PlannedToolCall {
+  const zh = locale.startsWith("zh");
+  return {
+    tool: "propose_data_repair",
+    args: {
+      rationale: compact(prompt).slice(0, 200) || (zh ? "按当前指令重新查验已有结果" : "Re-audit existing results against the current instructions"),
+      mode: "smart_layered_audit",
+      range: "30d",
+      ...(zh ? { createCheckpointNote: "数据修复前自动留存" } : { createCheckpointNote: "Automatic safety snapshot before data repair" }),
+    },
+  };
+}
 function callForPrompt(input: DemoInput): PlannedToolCall | null {
   const prompt = input.userPrompt.toLowerCase();
   if (has(prompt, /manual|help|how to|how do|guide|手册|怎么用|使用说明|帮助/)) return manualCall(input.userPrompt);
   if (has(prompt, /search|find mail|look up mail|搜索邮件|查找邮件|找一下.*邮件/)) return searchCall(input.userPrompt);
   if (has(prompt, /read memory|view memory|查看记忆|读取记忆/)) return memoryReadCall(input.userPrompt, input);
   if (has(prompt, /remember|preference|save note|记住|偏好|保存.*(笔记|记忆)|记忆/)) return memoryWriteCall(input.userPrompt);
+  if (has(prompt, /数据修复|修复数据|重新清洗|重洗|repair data|reclean|标签.*(不对|乱|错)|tag.*(wrong|messy|incorrect)/)) return dataRepairCall(input.userPrompt, input.locale);
+  if (has(prompt, /prompt|提示词|指令|摘要风格|摘要总|筛选风格|提取.*(不对|不准)|简报风格|标签.*(不对|乱|错)/)) return promptUpdateCall(input.userPrompt, input.locale);
   if (has(prompt, /rule|category|tag|filter|规则|分类|标签|筛选/)) return ruleCall(input.userPrompt);
   if (has(prompt, /table|compare|project|表格|对比|专项|项目/)) return tableCall(input);
   if (has(prompt, /briefing|report|summary|简报|报告|汇总/)) return reportCall(input.userPrompt);

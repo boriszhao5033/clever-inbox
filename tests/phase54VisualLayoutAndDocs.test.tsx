@@ -484,7 +484,7 @@ describe("Phase 5.4 documentation and AI interface parity guards", () => {
   const specText = readFileSync(specPath, "utf8");
 
   it("keeps registered tools, runtime prompts, specs, and the AI spec in exact parity", () => {
-    expect(TOOL_NAMES).toHaveLength(8);
+    expect(TOOL_NAMES).toHaveLength(11);
     const specNames = COPILOT_TOOL_SPECS.map((spec) => spec.name);
     expect([...TOOL_NAMES].sort()).toEqual([...specNames].sort());
     expect(new Set(TOOL_NAMES).size).toBe(TOOL_NAMES.length);
@@ -501,7 +501,7 @@ describe("Phase 5.4 documentation and AI interface parity guards", () => {
 
     const headingMatches = Array.from(specText.matchAll(/^### 2\.\d+ `([^`]+)`/gm));
     const documented = headingMatches.map((match) => match[1] ?? "");
-    expect(documented).toHaveLength(8);
+    expect(documented).toHaveLength(11);
     expect(new Set(documented).size).toBe(documented.length);
     expect([...documented].sort()).toEqual([...TOOL_NAMES].sort());
   });

@@ -60,7 +60,7 @@ The parser also accepts single-tool shapes such as `{ "tool": "...", "args": { .
 
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
-The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **8** registered tools.
+The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **11** registered tools.
 
 ### 2.1 `read_manual` — read-only
 
@@ -282,6 +282,78 @@ Behavior:
 
 ---
 
+### 2.9 `read_pipeline_prompts` — read-only
+
+Input:
+
+```ts
+{
+  stages?: ("stage1_screening" | "stage2_extraction" | "stage3_briefing")[];
+  includeDefaultDiff?: boolean;          // default: true
+  includeWorkspaceSettings?: boolean;    // default: true
+}
+```
+
+Behavior:
+
+- Returns the active editable directive for each requested stage, with `version`, `source`, `updatedAt`, and whether it differs from the factory default.
+- When a stage is customized and `includeDefaultDiff` is true, reports the added and removed line counts against the factory default.
+- With `includeWorkspaceSettings` (default true), appends the active initial guidance, rules catalog, global preferences, global tag overview, projects, recent checkpoints, and per-account earliest AI dates.
+- States that the protocol envelope is locked: Vision transcription, untrusted-email fences, preprocessing guards, `LINK_n` preservation, and parser output contracts are not editable.
+- Never exposes API keys or secret slot configuration.
+
+### 2.10 `propose_prompt_update` — propose-then-confirm
+
+Input:
+
+```ts
+{
+  rationale: string;
+  updates: Array<{
+    stage: "stage1_screening" | "stage2_extraction" | "stage3_briefing";
+    mode: "replace_section" | "replace_all" | "append" | "reset_default";
+    targetSnippet?: string;      // required for replace_section
+    replacementSnippet?: string;
+    newDirective?: string;       // required for replace_all
+    appendText?: string;         // required for append
+  }>;
+  suggestedFollowUp?: "rerun_selected_email" | "open_data_repair" | "none";
+}
+```
+
+Behavior:
+
+- Builds a visual per-stage diff preview with added/removed line counts and writes nothing before the user confirms.
+- `replace_section` requires an exact or normalized match of `targetSnippet` in the current directive; a miss returns guidance to call `read_pipeline_prompts` first and inspect the exact text.
+- Forged untrusted-email fence markers are stripped from the proposed text before preview.
+- `reset_default` restores the factory directive for that stage.
+- On confirmation the editable directive is persisted with source `copilot`; the previous directives are kept for undo.
+- When the change was confirmed in a chat turn, an incremental delta is recorded so rolling back that chat node restores the previous directives.
+- The applied card offers one-click rerun of the selected message with the new instructions and a shortcut to the data repair area. The rerun also records an email extraction delta.
+
+### 2.11 `propose_data_repair` — propose-then-confirm
+
+Input:
+
+```ts
+{
+  rationale?: string;
+  mode: "smart_layered_audit" | "full_reclean";
+  range?: "7d" | "30d" | "90d" | "all" | "selected"; // default: "30d"
+  accountId?: string;
+  createCheckpointNote?: string;
+  accountMinDates?: Record<string, string>;            // YYYY-MM-DD
+}
+```
+
+Behavior:
+
+- Plans candidate messages in read-only mode and returns a confirmation card with the matched count and the ignored and locked exclusions.
+- `smart_layered_audit` audits existing screening and extraction results and repairs only what fails against the current instructions; `full_reclean` reruns the full local pipeline for the chosen scope.
+- A repair never changes generated briefings and never touches original mail in the client.
+- On confirmation it optionally records a safety checkpoint, updates per-account earliest AI dates, and runs the repair job. The confirmation turn records an incremental delta for rollback when the candidate set is small enough.
+
+---
 ## 3. Core Data Entities the AI May Read or Change / AI 可读取或参与变更的核心数据实体
 
 ### 3.1 `RulesConfig` / `GlobalConfig` / `Rule` / `CustomField`

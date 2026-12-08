@@ -1,18 +1,24 @@
 import { z } from "zod";
-import { t, uiT } from "../../index";
-import type { LocaleCode } from "../../index";
+import { DEFAULT_STAGE_DIRECTIVES, PROMPT_STAGE_IDS, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT } from "../../index";
+import type { LocaleCode, PromptStageId, RulesConfig } from "../../index";
 import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
-import { queries } from "../services/runtime";
+import { queries, store } from "../services/runtime";
+import { getAccountAiMinDates } from "../services/runtimeSupport";
+import { listGlobalCheckpoints } from "../services/checkpointService";
+import { planDataRepairCandidates } from "../services/dataRepairEngine";
+import { computeDirectiveDiff, getEffectiveBootstrapGuidance, hasDirectiveChangedFromDefault, listPromptPolicies } from "../services/promptPolicyStore";
 import { planLocalCleanup } from "../services/localCleanupEngine";
 import type {
   CleanupMode, CleanupStageCounts, LocalCleanupFilter, LocalCleanupSampleSubject,
 } from "../services/localCleanupEngine";
 import { getOverridesSnapshot } from "../state/manualOverrideStore";
-import type { ReadToolTrace, ToolProposal } from "../state/chatStore";
+import type { PromptStageUpdatePreview, ReadToolTrace, ToolProposal } from "../state/chatStore";
 import { nextId } from "../state/chatStore";
 import { getMemorySnapshot } from "../state/memoryStore";
 import type { MemoryNote } from "../state/memoryStore";
+import { getProjectsSnapshot } from "../state/projectStore";
+import { getUiSnapshot } from "../state/uiStore";
 import type { PlannedToolCall } from "./copilotTools";
 
 export interface ToolRunResult {
@@ -214,6 +220,288 @@ function estimateReportScope(
   return { entries, tokensMin, tokensMax };
 }
 
+const PROMPT_STAGE_SET = new Set<string>(PROMPT_STAGE_IDS);
+
+function parsePromptStages(raw: unknown): PromptStageId[] | null {
+  if (raw === undefined) return [...PROMPT_STAGE_IDS];
+  if (!Array.isArray(raw) || raw.length === 0) return [...PROMPT_STAGE_IDS];
+  const stages = new Set<PromptStageId>();
+  for (const entry of raw) {
+    if (typeof entry === "string" && PROMPT_STAGE_SET.has(entry)) stages.add(entry as PromptStageId);
+  }
+  return stages.size > 0 ? [...stages] : null;
+}
+
+function isoOf(ts: number): string {
+  return ts > 0 ? new Date(ts).toISOString() : "(never)";
+}
+
+function formatRuleSummary(rule: RulesConfig["rules"][number]): string {
+  const fields = rule.custom_fields
+    .map((field) => `${field.key}:${field.label}:${field.required ? "required" : "optional"}`)
+    .join(", ");
+  return `- id=${rule.id} name=${rule.name} enabled=${rule.enabled} priority=${rule.priority} override_spam=${rule.override_spam} match_hint=${rule.match_hint} custom_fields=[${fields}]`;
+}
+
+async function buildPipelinePromptsReport(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const stages = parsePromptStages(args["stages"]);
+  if (stages === null) {
+    return { content: "Invalid stages filter. Use stage1_screening, stage2_extraction, or stage3_briefing." };
+  }
+  const includeDefaultDiff = args["includeDefaultDiff"] !== false;
+  const includeWorkspaceSettings = args["includeWorkspaceSettings"] !== false;
+  const [policies, config] = await Promise.all([listPromptPolicies(), queries.getConfig()]);
+  const lines: string[] = ["Editable pipeline directives (the protocol envelope stays locked):"];
+  for (const stage of stages) {
+    const record = policies[stage];
+    const customized = hasDirectiveChangedFromDefault(record);
+    lines.push("");
+    lines.push(`[${stage}] version=${record.version} source=${record.source} updatedAt=${isoOf(record.updatedAt)} customizedFromDefault=${customized}`);
+    if (includeDefaultDiff && customized) {
+      const diff = computeDirectiveDiff(DEFAULT_STAGE_DIRECTIVES[stage], record.directive);
+      const added = diff.filter((line) => line.type === "add").length;
+      const removed = diff.filter((line) => line.type === "remove").length;
+      lines.push(`Default diff vs factory: +${added} added / -${removed} removed lines.`);
+    }
+    lines.push("Editable directive:");
+    lines.push(record.directive.trim().length > 0 ? record.directive : "(empty)");
+  }
+  lines.push("");
+  lines.push("Locked by the protocol envelope (not editable): Vision image transcription is fixed. Untrusted email fences, preprocessing diagnostic guards, LINK_n preservation, and parser output contracts are permanent.");
+  if (includeWorkspaceSettings) {
+    const bootstrapGuidance = getEffectiveBootstrapGuidance(locale);
+    const tagAudit = await inspectAndCleanStoreTags(store, {
+      dryRun: true,
+      overridesMap: getOverridesSnapshot(),
+      activeRuleNames: config.rules.filter((rule) => rule.enabled).map((rule) => rule.name),
+    });
+    const projects = getProjectsSnapshot();
+    const checkpoints = await listGlobalCheckpoints();
+    const accountDates = getAccountAiMinDates();
+    lines.push("");
+    lines.push("Initial user guidance:");
+    lines.push(bootstrapGuidance.trim().length > 0 ? bootstrapGuidance : "(stock guidance, not customized)");
+    lines.push("");
+    lines.push(`Rules catalog (${config.rules.length}):`);
+    for (const rule of config.rules) lines.push(formatRuleSummary(rule));
+    lines.push("");
+    lines.push("Global preferences:");
+    lines.push(`- output_language=${config.global.output_language} timezone=${config.global.timezone} tier2_threshold=${config.global.tier2_threshold}`);
+    lines.push(`- user_context=${config.global.user_context || "(empty)"}`);
+    lines.push(`- positive_feedback=${JSON.stringify(config.global.positive_feedback)}`);
+    lines.push(`- negative_feedback=${JSON.stringify(config.global.negative_feedback)}`);
+    lines.push(`- blocked_senders=${JSON.stringify(config.global.blocked_senders)}`);
+    lines.push("");
+    lines.push(`Global tag overview (active total ${tagAudit.activeTags.length}, dirty items ${tagAudit.modifiedItems}, orphan overrides ${tagAudit.orphanOverrideEmailIds.length}):`);
+    lines.push(tagAudit.activeTags.slice(0, 80).join(", ") || "(none)");
+    lines.push("");
+    lines.push(`Projects (${projects.length}):`);
+    for (const project of projects) {
+      lines.push(`- id=${project.id} name=${project.name} setName=${project.setName ?? ""} isIgnored=${project.isIgnored === true} linkedRuleIds=${JSON.stringify(project.linkedRuleIds)} keywordFilters=${JSON.stringify(project.keywordFilters)}`);
+    }
+    lines.push("");
+    lines.push("Account earliest AI dates:");
+    const accountEntries = Object.entries(accountDates);
+    if (accountEntries.length === 0) lines.push("(none)");
+    for (const [accountId, isoDate] of accountEntries) lines.push(`- ${accountId}: ${isoDate}`);
+    lines.push("");
+    lines.push(`Recent checkpoints (${Math.min(checkpoints.length, 10)} of ${checkpoints.length}):`);
+    if (checkpoints.length === 0) lines.push("(none)");
+    for (const checkpoint of checkpoints.slice(0, 10)) {
+      lines.push(`- id=${checkpoint.id} note=${checkpoint.note} createdAt=${isoOf(checkpoint.createdAt)}`);
+    }
+  }
+  return {
+    content: lines.join("\n"),
+    trace: { tool: "read_pipeline_prompts", detail: uiT(locale, "tool.readPipelinesTrace") },
+  };
+}
+
+interface ParsedPromptUpdate {
+  stage: PromptStageId;
+  mode: "replace_section" | "replace_all" | "append" | "reset_default";
+  targetSnippet?: string;
+  replacementSnippet?: string;
+  newDirective?: string;
+  appendText?: string;
+}
+
+function parsePromptUpdates(raw: unknown): { updates: ParsedPromptUpdate[]; error: string | null } {
+  if (!Array.isArray(raw) || raw.length === 0) return { updates: [], error: "The updates array is missing or empty." };
+  const updates: ParsedPromptUpdate[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) return { updates: [], error: "Every update entry must be an object." };
+    const stage = entry["stage"];
+    if (typeof stage !== "string" || !PROMPT_STAGE_SET.has(stage)) {
+      return { updates: [], error: "Each update stage must be stage1_screening, stage2_extraction, or stage3_briefing." };
+    }
+    const mode = entry["mode"];
+    if (mode !== "replace_section" && mode !== "replace_all" && mode !== "append" && mode !== "reset_default") {
+      return { updates: [], error: "Each update mode must be replace_section, replace_all, append, or reset_default." };
+    }
+    const update: ParsedPromptUpdate = { stage: stage as PromptStageId, mode };
+    if (typeof entry["targetSnippet"] === "string") update.targetSnippet = entry["targetSnippet"];
+    if (typeof entry["replacementSnippet"] === "string") update.replacementSnippet = entry["replacementSnippet"];
+    if (typeof entry["newDirective"] === "string") update.newDirective = entry["newDirective"];
+    if (typeof entry["appendText"] === "string") update.appendText = entry["appendText"];
+    updates.push(update);
+  }
+  return { updates, error: null };
+}
+
+function replaceSectionText(before: string, target: string, replacement: string): string | null {
+  const trimmedTarget = target.trim();
+  if (trimmedTarget.length === 0) return null;
+  if (before.includes(target)) return before.replace(target, replacement);
+  const normalizedBefore = before.replace(/\r\n/g, "\n");
+  const normalizedTarget = target.replace(/\r\n/g, "\n").trim();
+  const directIndex = normalizedBefore.indexOf(normalizedTarget);
+  if (directIndex >= 0) {
+    return `${normalizedBefore.slice(0, directIndex)}${replacement}${normalizedBefore.slice(directIndex + normalizedTarget.length)}`;
+  }
+  const beforeLines = normalizedBefore.split("\n");
+  const targetLines = normalizedTarget.split("\n").map((line) => line.trim());
+  for (let start = 0; start + targetLines.length <= beforeLines.length; start += 1) {
+    let matched = true;
+    for (let offset = 0; offset < targetLines.length; offset += 1) {
+      if ((beforeLines[start + offset] ?? "").trim() !== targetLines[offset]) { matched = false; break; }
+    }
+    if (!matched) continue;
+    const prefix = beforeLines.slice(0, start).join("\n");
+    const suffix = beforeLines.slice(start + targetLines.length).join("\n");
+    return [prefix, replacement, suffix].filter((part) => part.length > 0).join("\n");
+  }
+  return null;
+}
+
+async function buildPromptUpdateProposal(args: Record<string, unknown>): Promise<ToolRunResult> {
+  const rationale = asString(args["rationale"]).trim();
+  const parsed = parsePromptUpdates(args["updates"]);
+  if (parsed.error !== null) return { content: `Prompt update rejected: ${parsed.error}` };
+  const followUpRaw = asString(args["suggestedFollowUp"], "none");
+  const suggestedFollowUp = followUpRaw === "rerun_selected_email" || followUpRaw === "open_data_repair" ? followUpRaw : "none";
+  const policies = await listPromptPolicies();
+  const previews: PromptStageUpdatePreview[] = [];
+  for (const update of parsed.updates) {
+    const record = policies[update.stage];
+    const beforeDirective = record.directive;
+    let rawAfter: string;
+    if (update.mode === "reset_default") {
+      rawAfter = DEFAULT_STAGE_DIRECTIVES[update.stage];
+    } else if (update.mode === "replace_all") {
+      if (typeof update.newDirective !== "string") {
+        return { content: `Prompt update rejected: replace_all for ${update.stage} requires a string newDirective. Call read_pipeline_prompts first to inspect the current directive.` };
+      }
+      rawAfter = update.newDirective;
+    } else if (update.mode === "append") {
+      const appendText = (update.appendText ?? "").trim();
+      if (appendText.length === 0) {
+        return { content: `Prompt update rejected: append for ${update.stage} requires non-empty appendText.` };
+      }
+      rawAfter = `${beforeDirective.trimEnd()}\n\n${appendText}`;
+    } else {
+      const targetSnippet = update.targetSnippet ?? "";
+      if (targetSnippet.trim().length === 0) {
+        return { content: `Prompt update rejected: replace_section for ${update.stage} requires a non-empty targetSnippet.` };
+      }
+      const replaced = replaceSectionText(beforeDirective, targetSnippet, update.replacementSnippet ?? "");
+      if (replaced === null) {
+        return { content: `Prompt update rejected: targetSnippet was not found in the current ${update.stage} directive. Call read_pipeline_prompts first to inspect the exact current directive text, then retry with an exact snippet.` };
+      }
+      rawAfter = replaced;
+    }
+    const afterDirective = sanitizeEditableDirective(rawAfter);
+    const actuallyChanged = afterDirective !== beforeDirective || (update.mode === "reset_default" && record.source !== "default");
+    if (!actuallyChanged) continue;
+    const diffLines = computeDirectiveDiff(beforeDirective, afterDirective);
+    previews.push({
+      stage: update.stage,
+      mode: update.mode,
+      currentVersion: record.version,
+      beforeDirective,
+      afterDirective,
+      addedLines: diffLines.filter((line) => line.type === "add").length,
+      removedLines: diffLines.filter((line) => line.type === "remove").length,
+      diffLines,
+    });
+  }
+  if (previews.length === 0) {
+    return { content: "Prompt update rejected: no requested stage actually changed the current directive text." };
+  }
+  const selectedId = getUiSnapshot().viewportContext.selected_email_id;
+  const proposal: ToolProposal = {
+    id: nextId("proposal"),
+    tool: "propose_prompt_update",
+    status: "pending",
+    summary: rationale.length > 0 ? rationale.slice(0, 200) : "Pipeline prompt update",
+    payload: { stages: previews.map((preview) => preview.stage) },
+    kind: "prompt_update",
+    rationale,
+    updates: previews,
+    suggestedFollowUp,
+    targetEmailId: selectedId,
+  };
+  return { content: "Prepared a pending pipeline prompt update for confirmation. Nothing has been written yet.", proposal };
+}
+
+function parseAccountMinDates(raw: unknown): { dates: Record<string, string>; error: string | null } {
+  const dates: Record<string, string> = {};
+  if (raw === undefined) return { dates, error: null };
+  if (!isRecord(raw)) return { dates, error: "accountMinDates must be an object mapping account ids to YYYY-MM-DD dates." };
+  for (const [accountId, value] of Object.entries(raw)) {
+    if (accountId.trim().length === 0) return { dates, error: "accountMinDates contains an empty account id." };
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return { dates, error: "Every accountMinDates value must be a YYYY-MM-DD date." };
+    }
+    dates[accountId] = value;
+  }
+  return { dates, error: null };
+}
+
+async function buildDataRepairProposal(args: Record<string, unknown>): Promise<ToolRunResult> {
+  const mode = args["mode"];
+  if (mode !== "smart_layered_audit" && mode !== "full_reclean") {
+    return { content: "Data repair rejected: mode must be smart_layered_audit or full_reclean." };
+  }
+  const rawRange = args["range"];
+  const range = rawRange === "7d" || rawRange === "30d" || rawRange === "90d" || rawRange === "all" || rawRange === "selected" ? rawRange : "30d";
+  const accountRaw = args["accountId"];
+  const accountId = typeof accountRaw === "string" && accountRaw.trim().length > 0 ? accountRaw.trim() : null;
+  const checkpointRaw = args["createCheckpointNote"];
+  const createCheckpointNote = typeof checkpointRaw === "string" && checkpointRaw.trim().length > 0 ? checkpointRaw.trim() : undefined;
+  const parsedDates = parseAccountMinDates(args["accountMinDates"]);
+  if (parsedDates.error !== null) return { content: `Data repair rejected: ${parsedDates.error}` };
+  let explicitEmailIds: string[] | undefined;
+  if (range === "selected") {
+    const selectedId = getUiSnapshot().viewportContext.selected_email_id;
+    if (selectedId !== null && selectedId.trim().length > 0) explicitEmailIds = [selectedId];
+  }
+  const plan = await planDataRepairCandidates({
+    range: range === "selected" ? "all" : range,
+    ...(accountId !== null ? { accountId } : {}),
+    ...(explicitEmailIds !== undefined ? { explicitEmailIds } : {}),
+  });
+  const rationale = asString(args["rationale"]).trim();
+  const proposal: ToolProposal = {
+    id: nextId("proposal"),
+    tool: "propose_data_repair",
+    status: "pending",
+    summary: rationale.length > 0 ? rationale.slice(0, 200) : "Data repair",
+    payload: {},
+    kind: "data_repair",
+    rationale,
+    mode,
+    range,
+    accountId,
+    ...(explicitEmailIds !== undefined ? { explicitEmailIds } : {}),
+    candidateCount: plan.candidates.length,
+    excludedIgnoredCount: plan.excludedIgnoredCount,
+    excludedLockedCount: plan.excludedLockedCount,
+    ...(createCheckpointNote !== undefined ? { createCheckpointNote } : {}),
+    ...(Object.keys(parsedDates.dates).length > 0 ? { accountMinDates: parsedDates.dates } : {}),
+  };
+  return { content: `Prepared a pending data repair proposal for ${plan.candidates.length} matched messages. Nothing has been written yet.`, proposal };
+}
 export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode): Promise<ToolRunResult> {
   if (call.tool === "search_local_emails") {
     const result = await runLocalEmailSearchTool(call.args, locale);
@@ -301,5 +589,8 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     const proposal = newProposal("write_memory", payload.title, payload);
     return { content: "Prepared a pending memory note for confirmation.", proposal };
   }
+  if (call.tool === "read_pipeline_prompts") return buildPipelinePromptsReport(call.args, locale);
+  if (call.tool === "propose_prompt_update") return buildPromptUpdateProposal(call.args);
+  if (call.tool === "propose_data_repair") return buildDataRepairProposal(call.args);
   return buildCleanupProposal(call.args, locale);
 }

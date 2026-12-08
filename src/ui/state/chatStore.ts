@@ -1,4 +1,21 @@
 import { useSyncExternalStore } from "react";
+import type { PromptStageId } from "../../index";
+
+export type PromptStageUpdateMode = "replace_section" | "replace_all" | "append" | "reset_default";
+export type PromptSuggestedFollowUp = "rerun_selected_email" | "open_data_repair" | "none";
+export type DataRepairProposalMode = "smart_layered_audit" | "full_reclean";
+export type DataRepairProposalRange = "7d" | "30d" | "90d" | "all" | "selected";
+
+export interface PromptStageUpdatePreview {
+  stage: PromptStageId;
+  mode: PromptStageUpdateMode;
+  currentVersion: number;
+  beforeDirective: string;
+  afterDirective: string;
+  addedLines: number;
+  removedLines: number;
+  diffLines: Array<{ type: "same" | "add" | "remove"; text: string }>;
+}
 
 export type ToolName =
   | "propose_rule_patch"
@@ -9,6 +26,9 @@ export type ToolName =
   | "read_manual"
   | "propose_purge"
   | "propose_local_cleanup"
+  | "propose_prompt_update"
+  | "propose_data_repair"
+  | "read_pipeline_prompts"
   | "search_local_emails";
 
 export type StateChangingTool =
@@ -17,10 +37,11 @@ export type StateChangingTool =
   | "organize_project_table"
   | "write_memory"
   | "propose_purge"
-  | "propose_local_cleanup";
-
+  | "propose_local_cleanup"
+  | "propose_prompt_update"
+  | "propose_data_repair";
 export interface ReadToolTrace {
-  tool: "read_manual" | "read_memory" | "search_local_emails";
+  tool: "read_manual" | "read_memory" | "search_local_emails" | "read_pipeline_prompts";
   detail: string;
 }
 
@@ -32,6 +53,20 @@ export interface ToolProposal {
   payload: Record<string, unknown>;
   undoData?: Record<string, unknown>;
   resultNote?: string;
+  kind?: "prompt_update" | "data_repair";
+  rationale?: string;
+  updates?: PromptStageUpdatePreview[];
+  suggestedFollowUp?: PromptSuggestedFollowUp;
+  targetEmailId?: string | null;
+  mode?: DataRepairProposalMode;
+  range?: DataRepairProposalRange;
+  accountId?: string | null;
+  explicitEmailIds?: string[];
+  candidateCount?: number;
+  excludedIgnoredCount?: number;
+  excludedLockedCount?: number;
+  createCheckpointNote?: string;
+  accountMinDates?: Record<string, string>;
 }
 
 export interface ChatTurnError {
@@ -70,7 +105,10 @@ export interface ChatSnapshot {
 export const CHAT_STORAGE_KEY = "ci.chatSessions";
 const PROPOSAL_TOOLS: readonly StateChangingTool[] = [
   "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory", "propose_purge", "propose_local_cleanup",
+  "propose_prompt_update", "propose_data_repair",
 ];
+const PROMPT_STAGE_IDS: readonly PromptStageId[] = ["stage1_screening", "stage2_extraction", "stage3_briefing"];
+const PROMPT_UPDATE_MODES: readonly PromptStageUpdateMode[] = ["replace_section", "replace_all", "append", "reset_default"];
 let counter = 0;
 
 export function nextId(prefix: string): string {
@@ -98,8 +136,45 @@ function recordOf(value: unknown): Record<string, unknown> {
 function normalizeTrace(value: unknown): ReadToolTrace | null {
   if (!isRecord(value)) return null;
   const tool = value["tool"];
-  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails") return null;
+  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails" && tool !== "read_pipeline_prompts") return null;
   return { tool, detail: asString(value["detail"]) };
+}
+function normalizeDiffLine(value: unknown): { type: "same" | "add" | "remove"; text: string } | null {
+  if (!isRecord(value)) return null;
+  const type = value["type"];
+  if (type !== "same" && type !== "add" && type !== "remove") return null;
+  return { type, text: asString(value["text"]) };
+}
+function normalizeStagePreview(value: unknown): PromptStageUpdatePreview | null {
+  if (!isRecord(value)) return null;
+  const stage = value["stage"];
+  const mode = value["mode"];
+  if (!PROMPT_STAGE_IDS.includes(stage as PromptStageId)) return null;
+  if (!PROMPT_UPDATE_MODES.includes(mode as PromptStageUpdateMode)) return null;
+  const diffLines = Array.isArray(value["diffLines"])
+    ? value["diffLines"].map(normalizeDiffLine).filter((line): line is { type: "same" | "add" | "remove"; text: string } => line !== null)
+    : [];
+  return {
+    stage: stage as PromptStageId,
+    mode: mode as PromptStageUpdateMode,
+    currentVersion: typeof value["currentVersion"] === "number" ? value["currentVersion"] : 0,
+    beforeDirective: asString(value["beforeDirective"]),
+    afterDirective: asString(value["afterDirective"]),
+    addedLines: typeof value["addedLines"] === "number" ? value["addedLines"] : 0,
+    removedLines: typeof value["removedLines"] === "number" ? value["removedLines"] : 0,
+    diffLines,
+  };
+}
+function stringRecord(value: unknown): Record<string, string> {
+  const output: Record<string, string> = {};
+  if (!isRecord(value)) return output;
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string") output[key] = entry;
+  }
+  return output;
+}
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 function normalizeProposal(value: unknown): ToolProposal | null {
   if (!isRecord(value)) return null;
@@ -118,6 +193,35 @@ function normalizeProposal(value: unknown): ToolProposal | null {
   };
   if (isRecord(value["undoData"])) proposal.undoData = { ...value["undoData"] };
   if (typeof value["resultNote"] === "string") proposal.resultNote = value["resultNote"];
+  const kind = value["kind"];
+  if (kind === "prompt_update" || kind === "data_repair") proposal.kind = kind;
+  if (typeof value["rationale"] === "string") proposal.rationale = value["rationale"];
+  if (Array.isArray(value["updates"])) {
+    const updates = value["updates"].map(normalizeStagePreview).filter((entry): entry is PromptStageUpdatePreview => entry !== null);
+    if (updates.length > 0) proposal.updates = updates;
+  }
+  const followUp = value["suggestedFollowUp"];
+  if (followUp === "rerun_selected_email" || followUp === "open_data_repair" || followUp === "none") {
+    proposal.suggestedFollowUp = followUp;
+  }
+  if (typeof value["targetEmailId"] === "string" || value["targetEmailId"] === null) {
+    proposal.targetEmailId = value["targetEmailId"] as string | null;
+  }
+  const mode = value["mode"];
+  if (mode === "smart_layered_audit" || mode === "full_reclean") proposal.mode = mode;
+  const range = value["range"];
+  if (range === "7d" || range === "30d" || range === "90d" || range === "all" || range === "selected") {
+    proposal.range = range;
+  }
+  if (typeof value["accountId"] === "string" || value["accountId"] === null) {
+    proposal.accountId = value["accountId"] as string | null;
+  }
+  if (Array.isArray(value["explicitEmailIds"])) proposal.explicitEmailIds = stringArray(value["explicitEmailIds"]);
+  if (typeof value["candidateCount"] === "number") proposal.candidateCount = value["candidateCount"];
+  if (typeof value["excludedIgnoredCount"] === "number") proposal.excludedIgnoredCount = value["excludedIgnoredCount"];
+  if (typeof value["excludedLockedCount"] === "number") proposal.excludedLockedCount = value["excludedLockedCount"];
+  if (typeof value["createCheckpointNote"] === "string") proposal.createCheckpointNote = value["createCheckpointNote"];
+  if (isRecord(value["accountMinDates"])) proposal.accountMinDates = stringRecord(value["accountMinDates"]);
   return proposal;
 }
 function normalizeTurn(value: unknown): ChatTurn | null {

@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { uiT } from "../../index";
-import type { LocaleCode, UiKey } from "../../index";
+import type { LocaleCode, PromptStageId, UiKey } from "../../index";
 import { stopActiveJob, useJobState } from "../services/runtime";
 import type { StateChangingTool, ToolProposal } from "../state/chatStore";
-import { applyToolProposal, dismissToolProposal, undoToolProposal } from "./copilotApply";
+import { getUiSnapshot, uiActions } from "../state/uiStore";
+import {
+  applyProposal, dismissToolProposal, rerunSelectedEmailAfterPromptUpdate, undoToolProposal,
+} from "./copilotApply";
 import { RulePatchScopeSection } from "./RulePatchScopeSection";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
 
@@ -23,6 +26,8 @@ const TITLE_KEYS: Record<StateChangingTool, UiKey> = {
   write_memory: "tool.writeMemoryTitle",
   propose_purge: "tool.purgeTitle",
   propose_local_cleanup: "tool.purgeTitle",
+  propose_prompt_update: "tool.promptUpdateTitle",
+  propose_data_repair: "tool.dataRepairTitle",
 };
 const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   pending: "tool.badgePending",
@@ -39,6 +44,23 @@ const STATUS_CLASS: Record<ToolProposal["status"], string> = {
 const BUTTON = "ci-btn ci-btn-xs";
 const PRIMARY = "ci-btn ci-btn-primary ci-btn-sm";
 const DANGER = "ci-btn ci-btn-danger ci-btn-sm";
+const STAGE_LABEL_KEYS: Record<PromptStageId, UiKey> = {
+  stage1_screening: "tool.promptStage1Label",
+  stage2_extraction: "tool.promptStage2Label",
+  stage3_briefing: "tool.promptStage3Label",
+};
+const RANGE_KEYS: Record<NonNullable<ToolProposal["range"]>, UiKey> = {
+  "7d": "tool.range7d",
+  "30d": "tool.range30d",
+  "90d": "tool.range90d",
+  all: "tool.rangeAll",
+  selected: "tool.rangeSelected",
+};
+
+interface RenderDiffLine {
+  type: "same" | "add" | "remove" | "gap";
+  text: string;
+}
 
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
@@ -65,19 +87,58 @@ function initialSelection(proposal: ToolProposal, diffs: readonly { index: numbe
   if (raw.length > 0) return raw.filter((entry): entry is number => typeof entry === "number");
   return diffs.map((diff) => diff.index);
 }
+function collapseDiff(lines: readonly { type: "same" | "add" | "remove"; text: string }[]): RenderDiffLine[] {
+  const context = 2;
+  const output: RenderDiffLine[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (line === undefined) break;
+    if (line.type !== "same") {
+      output.push(line);
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (end < lines.length && lines[end]?.type === "same") end += 1;
+    const runLength = end - index;
+    if (runLength <= context * 2 + 1) {
+      for (let cursor = index; cursor < end; cursor += 1) {
+        const entry = lines[cursor];
+        if (entry !== undefined) output.push(entry);
+      }
+    } else {
+      for (let cursor = index; cursor < index + context; cursor += 1) {
+        const entry = lines[cursor];
+        if (entry !== undefined) output.push(entry);
+      }
+      output.push({ type: "gap", text: "..." });
+      for (let cursor = end - context; cursor < end; cursor += 1) {
+        const entry = lines[cursor];
+        if (entry !== undefined) output.push(entry);
+      }
+    }
+    index = end;
+  }
+  return output;
+}
 export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm, onUndo, onDismiss }: ToolConfirmCardProps) {
   const diffs = diffEntries(proposal);
   const [selected, setSelected] = useState<number[]>(() => initialSelection(proposal, diffs));
   const [rerun, setRerun] = useState<RulePatchRerunSelection | null>(null);
   const [isApplying, setIsApplying] = useState(false);
+  const [rerunStatus, setRerunStatus] = useState<"idle" | "running" | "done" | "error" | "missing">("idle");
   const jobState = useJobState();
   const pending = proposal.status === "pending";
   const isCleanup = proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge";
+  const isPromptUpdate = proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update";
+  const isDataRepair = proposal.kind === "data_repair" || proposal.tool === "propose_data_repair";
   const payload = proposal.payload;
   const emailCount = numberOf(payload["emailCount"]);
   const stageCounts = recordOf(payload["stageCounts"]);
   const samples = listOf(payload["sampleSubjects"]).map(recordOf);
   const blockReimport = textOf(payload["mode"], "hard_clear") === "tombstone_clear";
+  const updates = proposal.updates ?? [];
 
   function toggle(index: number): void {
     setSelected((current) => current.includes(index) ? current.filter((entry) => entry !== index) : [...current, index]);
@@ -86,10 +147,14 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     if (isApplying) return;
     if (onConfirm !== undefined) { onConfirm(selected, rerun ?? undefined); return; }
     if (sessionId === undefined || turnId === undefined) return;
-    if (!isCleanup) { void applyToolProposal(sessionId, turnId, proposal.id, selected, rerun ?? undefined, locale); return; }
     setIsApplying(true);
     try {
-      await applyToolProposal(sessionId, turnId, proposal.id, selected, rerun ?? undefined, locale);
+      await applyProposal(proposal, locale, {
+        sessionId,
+        turnId,
+        selectedOpIndices: selected,
+        ...(rerun !== null ? { rerun } : {}),
+      });
     } finally {
       setIsApplying(false);
     }
@@ -101,6 +166,81 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   function dismiss(): void {
     if (onDismiss !== undefined) { onDismiss(); return; }
     if (sessionId !== undefined && turnId !== undefined) dismissToolProposal(sessionId, turnId, proposal.id);
+  }
+  async function rerunWithNewPrompt(): Promise<void> {
+    const emailId = getUiSnapshot().viewportContext.selected_email_id ?? proposal.targetEmailId ?? null;
+    if (emailId === null || emailId.length === 0) { setRerunStatus("missing"); return; }
+    setRerunStatus("running");
+    try {
+      const result = await rerunSelectedEmailAfterPromptUpdate({ emailId, locale, sessionId, turnId });
+      setRerunStatus(result.ok ? "done" : "error");
+    } catch {
+      setRerunStatus("error");
+    }
+  }
+  function openDataRepair(): void {
+    uiActions.setActivePage("data");
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ci:focus-data-repair"));
+  }
+  function renderPromptBody(): JSX.Element {
+    return (
+      <div className="mt-2 flex flex-col gap-2 text-[11px] leading-4">
+        {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
+          <p className="text-[var(--ci-text-secondary)]">{proposal.rationale}</p>
+        ) : null}
+        {updates.length === 0 ? <p className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.promptNoSelected")}</p> : null}
+        {updates.map((update) => {
+          const rendered = collapseDiff(update.diffLines);
+          return (
+            <div key={update.stage} className="border border-[var(--ci-border-default)] p-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="font-medium">{uiT(locale, STAGE_LABEL_KEYS[update.stage])}</span>
+                <span className="tabular-nums text-[10px] text-[var(--ci-text-muted)]">
+                  {uiT(locale, "tool.promptDiffSummary", { added: update.addedLines, removed: update.removedLines })}
+                </span>
+              </div>
+              <div className="mt-1 max-h-48 overflow-y-auto ci-scroll rounded border border-[var(--ci-border-default)] font-mono text-[11px]">
+                {rendered.map((line, index) => {
+                  const key = `${update.stage}_${index}`;
+                  if (line.type === "gap") {
+                    return <div key={key} className="ci-text-muted px-1">...</div>;
+                  }
+                  if (line.type === "add") {
+                    return <div key={key} className="bg-[var(--ci-success-bg)] px-1 text-[var(--ci-success-text)]">+ {line.text}</div>;
+                  }
+                  if (line.type === "remove") {
+                    return <div key={key} className="px-1 text-[var(--ci-danger-text)] line-through opacity-90">- {line.text}</div>;
+                  }
+                  return <div key={key} className="ci-text-muted px-1">  {line.text}</div>;
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+  function renderDataRepairBody(): JSX.Element {
+    const modeLabel = proposal.mode === "full_reclean" ? uiT(locale, "tool.dataRepairModeFull") : uiT(locale, "tool.dataRepairModeAudit");
+    const range = proposal.range ?? "30d";
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
+          <p className="text-[var(--ci-text-secondary)]">{proposal.rationale}</p>
+        ) : null}
+        <span className="font-medium">{modeLabel}</span>
+        <span>{uiT(locale, "tool.dataRepairScope", { scope: uiT(locale, RANGE_KEYS[range]) })}</span>
+        <span>{uiT(locale, "tool.dataRepairCandidates", {
+          count: proposal.candidateCount ?? 0,
+          ignored: proposal.excludedIgnoredCount ?? 0,
+          locked: proposal.excludedLockedCount ?? 0,
+        })}</span>
+        {proposal.createCheckpointNote !== undefined ? (
+          <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairCheckpointNote", { note: proposal.createCheckpointNote })}</span>
+        ) : null}
+        <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairSafety")}</span>
+      </div>
+    );
   }
   function renderCleanupBody(): JSX.Element {
     return (
@@ -135,6 +275,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     );
   }
   function renderBody(): JSX.Element {
+    if (isPromptUpdate) return renderPromptBody();
+    if (isDataRepair) return renderDataRepairBody();
     if (proposal.tool === "propose_rule_patch") {
       return (
         <>
@@ -161,7 +303,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       return (
         <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
           <span className="font-medium">{textOf(payload["projectName"])}</span>
-          <span>{uiT(locale, "projects.columnsLabel")}: {columns.join(" · ")}</span>
+          <span>{uiT(locale, "projects.columnsLabel")}: {columns.join(" / ")}</span>
           <span>{uiT(locale, "projects.linkedMailsLabel", { count: listOf(payload["rows"]).length })}</span>
         </div>
       );
@@ -185,13 +327,25 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
           <span className="text-[var(--ci-text-muted)]">
             {uiT(locale, "tool.reportEstimate", {
               entries: numberOf(payload["estimatedEntries"]),
-              tokens: `${numberOf(payload["estimatedTokensMin"])}–${numberOf(payload["estimatedTokensMax"])}`,
+              tokens: `${numberOf(payload["estimatedTokensMin"])}-${numberOf(payload["estimatedTokensMax"])}`,
             })}
           </span>
         ) : null}
       </div>
     );
   }
+  function rerunStatusText(): string | null {
+    if (rerunStatus === "running") return uiT(locale, "tool.promptRerunRunning");
+    if (rerunStatus === "done") return uiT(locale, "tool.promptRerunDone");
+    if (rerunStatus === "error") return uiT(locale, "tool.promptRerunFailed");
+    if (rerunStatus === "missing") return uiT(locale, "tool.promptNoSelected");
+    return null;
+  }
+  const statusText = rerunStatusText();
+  const confirmDisabled = isApplying
+    || (proposal.tool === "propose_rule_patch" && selected.length === 0)
+    || (isCleanup && emailCount === 0)
+    || (isPromptUpdate && updates.length === 0);
   return (
     <div className="mt-2 border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
@@ -203,11 +357,12 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         {proposal.resultNote !== undefined && proposal.resultNote.length > 0 ? (
           <p className="mt-1 text-[10px] text-[var(--ci-text-muted)]">{proposal.resultNote}</p>
         ) : null}
+        {statusText !== null ? <p className="mt-1 text-[10px] text-[var(--ci-text-secondary)]">{statusText}</p> : null}
       </div>
       {pending ? (
         <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
           <button type="button" className={isCleanup ? DANGER : PRIMARY}
-            disabled={(proposal.tool === "propose_rule_patch" && selected.length === 0) || (isCleanup && emailCount === 0) || isApplying}
+            disabled={confirmDisabled}
             onClick={() => void confirm()}>
             {isCleanup && isApplying ? uiT(locale, "tool.cleanupInFlight") : isCleanup ? uiT(locale, "tool.cleanupConfirm") : uiT(locale, "tool.confirmApply")}
           </button>
@@ -217,7 +372,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         </div>
       ) : null}
       {proposal.status === "applied" && !isCleanup ? (
-        <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
+        <div className="flex flex-wrap items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
           {jobState.running ? (
             <button type="button" className={DANGER} onClick={stopActiveJob}>
               {uiT(locale, "rerun.stop")}
@@ -226,6 +381,16 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
           <button type="button" className={BUTTON} onClick={undo}>
             {uiT(locale, "tool.undo")}
           </button>
+          {isPromptUpdate ? (
+            <>
+              <button type="button" className={BUTTON} disabled={rerunStatus === "running"} onClick={() => void rerunWithNewPrompt()}>
+                {uiT(locale, "tool.promptRerunSelected")}
+              </button>
+              <button type="button" className={BUTTON} onClick={openDataRepair}>
+                {uiT(locale, "tool.promptOpenDataRepair")}
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>

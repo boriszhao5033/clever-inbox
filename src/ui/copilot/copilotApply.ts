@@ -1,5 +1,5 @@
 import { uiT } from "../../index";
-import type { GenerateReportParams, LocaleCode, ReportFilters, RulePriority } from "../../index";
+import type { GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority } from "../../index";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, store } from "../services/runtime";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
@@ -7,6 +7,8 @@ import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import { memoryActions, type MemoryNote, type MemoryScope } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type ProjectColumn, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
+import type { RecordChatTurnDeltaInput } from "../services/chatDeltaService";
+import type { ReprocessResult } from "../services/reprocessService";
 import { deleteProposalSnapshot, getProposalSnapshot } from "./copilotToolRunner";
 
 const inFlightProposalIds = new Set<string>();
@@ -179,6 +181,213 @@ async function applyCleanup(proposal: ToolProposal, locale: LocaleCode): Promise
     resultNote,
   };
 }
+export interface ApplyProposalOptions {
+  sessionId?: string;
+  turnId?: string;
+  selectedOpIndices?: readonly number[];
+  rerun?: RulePatchRerunSelection;
+  recordDelta?: boolean;
+}
+
+async function recordProposalDelta(input: RecordChatTurnDeltaInput): Promise<void> {
+  const { recordChatTurnDelta } = await import("../services/chatDeltaService");
+  await recordChatTurnDelta(input);
+}
+
+async function applyPromptUpdate(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const updates = proposal.updates ?? [];
+  if (updates.length === 0) return { resultNote: uiT(locale, "tool.promptRerunFailed") };
+  const { listPromptPolicies, savePromptPolicy, resetPromptPolicy } = await import("../services/promptPolicyStore");
+  const policies = await listPromptPolicies();
+  const previousPolicies: Partial<Record<PromptStageId, PromptPolicyRecord>> = {};
+  for (const update of updates) previousPolicies[update.stage] = policies[update.stage];
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply pipeline prompt update",
+      capturePrompts: updates.map((update) => update.stage),
+    });
+  }
+  for (const update of updates) {
+    if (update.mode === "reset_default") await resetPromptPolicy(update.stage, "copilot");
+    else await savePromptPolicy(update.stage, update.afterDirective, "copilot");
+  }
+  return {
+    status: "applied",
+    undoData: { previousPolicies },
+    resultNote: uiT(locale, "tool.promptUpdateApplied", { count: updates.length }),
+  };
+}
+
+async function applyDataRepair(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const mode = proposal.mode ?? "smart_layered_audit";
+  const range = proposal.range ?? "30d";
+  const { planDataRepairCandidates, runDataRepairJob } = await import("../services/dataRepairEngine");
+  const scopeRange = range === "selected" ? "all" : range;
+  const plan = await planDataRepairCandidates({
+    range: scopeRange,
+    ...(proposal.accountId !== undefined && proposal.accountId !== null ? { accountId: proposal.accountId } : {}),
+    ...(proposal.explicitEmailIds !== undefined ? { explicitEmailIds: proposal.explicitEmailIds } : {}),
+  });
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply data repair",
+      ...(proposal.accountMinDates !== undefined ? { captureAccountDates: true } : {}),
+      ...(plan.candidates.length <= 80 ? { affectedEmailIds: plan.candidates.map((email) => email.id) } : {}),
+    });
+  }
+  if (proposal.createCheckpointNote !== undefined && proposal.createCheckpointNote.trim().length > 0) {
+    const { createGlobalCheckpoint } = await import("../services/checkpointService");
+    await createGlobalCheckpoint(proposal.createCheckpointNote);
+  }
+  if (proposal.accountMinDates !== undefined) {
+    const { setAccountAiMinDate } = await import("../services/runtimeSupport");
+    for (const [accountId, isoDate] of Object.entries(proposal.accountMinDates)) {
+      setAccountAiMinDate(accountId, isoDate);
+    }
+  }
+  const progress = await runDataRepairJob({
+    mode,
+    scope: {
+      range: scopeRange,
+      accountId: proposal.accountId ?? null,
+      ...(proposal.explicitEmailIds !== undefined ? { explicitEmailIds: proposal.explicitEmailIds } : {}),
+    },
+    locale,
+  });
+  const resultNote = progress.running
+    ? uiT(locale, "tool.dataRepairStarted")
+    : uiT(locale, "tool.dataRepairApplied", {
+      repaired: progress.repairedCount,
+      skipped: progress.skippedCount,
+      failed: progress.failedCount,
+    });
+  return { status: "applied", resultNote };
+}
+
+export async function rerunSelectedEmailAfterPromptUpdate(params: {
+  emailId: string;
+  locale: LocaleCode;
+  sessionId?: string;
+  turnId?: string;
+}): Promise<ReprocessResult> {
+  if (params.sessionId !== undefined && params.turnId !== undefined) {
+    await recordProposalDelta({
+      sessionId: params.sessionId,
+      turnId: params.turnId,
+      label: "Rerun selected email with updated prompt",
+      affectedEmailIds: [params.emailId],
+    });
+  }
+  const { forceReprocessEmail } = await import("../services/runtime");
+  return forceReprocessEmail(params.emailId, params.locale);
+}
+
+export async function applyProposal(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions = {},
+): Promise<void> {
+  if (proposal.status !== "pending") return;
+  if (inFlightProposalIds.has(proposal.id)) return;
+  inFlightProposalIds.add(proposal.id);
+  const { sessionId, turnId } = options;
+  const patch = (next: Partial<ToolProposal>): void => {
+    if (sessionId !== undefined && turnId !== undefined) chatActions.updateProposal(sessionId, turnId, proposal.id, next);
+  };
+  const canRecord = options.recordDelta !== false && sessionId !== undefined && turnId !== undefined;
+  try {
+    if (proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update") {
+      patch(await applyPromptUpdate(proposal, locale, options));
+    } else if (proposal.kind === "data_repair" || proposal.tool === "propose_data_repair") {
+      patch(await applyDataRepair(proposal, locale, options));
+    } else if (proposal.tool === "propose_rule_patch") {
+      const selectedIndices = options.selectedOpIndices !== undefined && options.selectedOpIndices.length > 0
+        ? [...options.selectedOpIndices]
+        : numberArray(proposal.payload["selectedOpIndices"]);
+      const rerunIds = options.rerun === undefined ? [] : unlockedIds(options.rerun.emailIds);
+      if (canRecord) {
+        await recordProposalDelta({
+          sessionId: sessionId as string,
+          turnId: turnId as string,
+          label: "Apply rule patch",
+          captureRulesConfig: true,
+          ...(rerunIds.length > 0 ? { affectedEmailIds: rerunIds } : {}),
+        });
+      }
+      const applied = await applyRulePatch(proposal, selectedIndices, options.rerun);
+      patch(applied.proposalPatch);
+      if (applied.rerunIds.length > 0) {
+        const started = await runRerunJob([...applied.rerunIds]);
+        const suffix = started
+          ? uiT(locale, "tool.rulePatchRerunResult", { count: applied.rerunIds.length })
+          : uiT(locale, "tool.rulePatchRerunSkipped");
+        patch({ resultNote: `${applied.appliedCount} / ${suffix}` });
+      }
+    } else if (proposal.tool === "generate_custom_report") {
+      const result = await applyReport(proposal);
+      if (canRecord) {
+        const reportId = result.undoData?.["reportId"];
+        if (typeof reportId === "string" && reportId.length > 0) {
+          await recordProposalDelta({
+            sessionId: sessionId as string,
+            turnId: turnId as string,
+            label: "Generate custom briefing",
+            createdReportId: reportId,
+          });
+        }
+      }
+      patch(result);
+    } else if (proposal.tool === "organize_project_table") {
+      if (canRecord) {
+        await recordProposalDelta({
+          sessionId: sessionId as string,
+          turnId: turnId as string,
+          label: "Update project table",
+          captureProjects: true,
+        });
+      }
+      patch(applyProjectTable(proposal));
+    } else if (proposal.tool === "write_memory") {
+      if (canRecord) {
+        await recordProposalDelta({
+          sessionId: sessionId as string,
+          turnId: turnId as string,
+          label: "Save memory note",
+          captureMemories: true,
+        });
+      }
+      patch(applyMemory(proposal));
+    } else if (proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge") {
+      if (canRecord) {
+        await recordProposalDelta({
+          sessionId: sessionId as string,
+          turnId: turnId as string,
+          label: "Clear local cache",
+          captureRulesConfig: true,
+        });
+      }
+      patch(await applyCleanup(proposal, locale));
+    }
+  } catch (error) {
+    const { formatCoreError } = await import("../services/runtime");
+    patch({ resultNote: formatCoreError(error, locale) });
+  } finally {
+    inFlightProposalIds.delete(proposal.id);
+  }
+}
+
 export async function applyToolProposal(
   sessionId: string,
   turnId: string,
@@ -188,36 +397,26 @@ export async function applyToolProposal(
   locale: LocaleCode = "en-US",
 ): Promise<void> {
   const proposal = findProposal(sessionId, turnId, proposalId);
-  if (proposal === null || proposal.status !== "pending") return;
-  if (inFlightProposalIds.has(proposalId)) return;
-  inFlightProposalIds.add(proposalId);
-  try {
-    if (proposal.tool === "propose_rule_patch") {
-      const applied = await applyRulePatch(proposal, selectedOpIndices, rerun);
-      patchProposal(sessionId, turnId, proposalId, applied.proposalPatch);
-      if (applied.rerunIds.length > 0) {
-        const started = await runRerunJob([...applied.rerunIds]);
-        const suffix = started
-          ? uiT(locale, "tool.rulePatchRerunResult", { count: applied.rerunIds.length })
-          : uiT(locale, "tool.rulePatchRerunSkipped");
-        patchProposal(sessionId, turnId, proposalId, { resultNote: `${applied.appliedCount} 路 ${suffix}` });
-      }
-    } else if (proposal.tool === "generate_custom_report") patchProposal(sessionId, turnId, proposalId, await applyReport(proposal));
-    else if (proposal.tool === "organize_project_table") patchProposal(sessionId, turnId, proposalId, applyProjectTable(proposal));
-    else if (proposal.tool === "write_memory") patchProposal(sessionId, turnId, proposalId, applyMemory(proposal));
-    else if (proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge") patchProposal(sessionId, turnId, proposalId, await applyCleanup(proposal, locale));
-  } catch (error) {
-    const { formatCoreError } = await import("../services/runtime");
-    patchProposal(sessionId, turnId, proposalId, { resultNote: formatCoreError(error, locale) });
-  } finally {
-    inFlightProposalIds.delete(proposalId);
-  }
+  if (proposal === null) return;
+  await applyProposal(proposal, locale, {
+    sessionId,
+    turnId,
+    selectedOpIndices,
+    ...(rerun !== undefined ? { rerun } : {}),
+    recordDelta: false,
+  });
 }
+
 export async function undoToolProposal(sessionId: string, turnId: string, proposalId: string): Promise<void> {
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "applied") return;
   try {
-    if (proposal.tool === "propose_rule_patch") {
+    if (proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update") {
+      const previous = proposal.undoData?.["previousPolicies"];
+      if (isRecord(previous)) {
+        await store.restorePromptPoliciesSnapshot(previous as Partial<Record<PromptStageId, PromptPolicyRecord>>);
+      }
+    } else if (proposal.tool === "propose_rule_patch") {
       const snapshotId = asNumber(proposal.undoData?.["snapshotId"]);
       if (snapshotId !== null) await store.rollbackToSnapshot(snapshotId);
     } else if (proposal.tool === "write_memory") {
