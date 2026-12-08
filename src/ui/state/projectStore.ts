@@ -180,6 +180,14 @@ function setProjectIgnored(projectId: string, ignored: boolean): TrackedProject 
 function deleteProject(projectId: string): void {
   commit(projects.filter((project) => project.id !== projectId));
 }
+function replaceAllProjects(nextProjects: readonly unknown[]): void {
+  const normalized: TrackedProject[] = [];
+  for (const entry of nextProjects) {
+    const project = normalizeProject(entry);
+    if (project !== null) normalized.push(project);
+  }
+  commit(normalized);
+}
 function restoreProjectSnapshot(snapshot: TrackedProject | null): void {
   if (snapshot === null) return;
   const exists = projects.some((project) => project.id === snapshot.id);
@@ -266,7 +274,7 @@ function applyAiTable(projectId: string, payload: { columns: ProjectColumn[]; ro
 }
 export function getProjectsSnapshot(): readonly TrackedProject[] { return projects; }
 export const projectActions = Object.freeze({
-  createProject, updateProject, deleteProject, restoreProjectSnapshot,
+  createProject, updateProject, deleteProject, restoreProjectSnapshot, replaceAllProjects,
   includeEmail, excludeEmail, updateCell, addColumn, toggleColumnHidden,
   moveColumn, addRow, setSort, applyAiTable, setProjectSet, setProjectIgnored,
 });

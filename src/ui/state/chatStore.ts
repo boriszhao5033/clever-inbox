@@ -314,8 +314,37 @@ export function getChatSnapshot(): ChatSnapshot {
 export function findSession(sessionId: string): ChatSession | null {
   return state.sessions.find((session) => session.id === sessionId) ?? null;
 }
+export function resolveRollbackCutIndex(turns: readonly ChatTurn[], targetTurnId: string): number {
+  const idx = turns.findIndex((turn) => turn.id === targetTurnId);
+  if (idx < 0) return -1;
+  const target = turns[idx];
+  const previous = idx > 0 ? turns[idx - 1] : undefined;
+  if (target?.role === "assistant" && previous?.role === "user") return idx - 1;
+  return idx;
+}
+function previewTruncateFromTurn(sessionId: string, targetTurnId: string): { cutIndex: number; removedTurnIds: string[] } {
+  const session = findSession(sessionId);
+  if (session === null) return { cutIndex: -1, removedTurnIds: [] };
+  const cutIndex = resolveRollbackCutIndex(session.turns, targetTurnId);
+  if (cutIndex < 0) return { cutIndex: -1, removedTurnIds: [] };
+  return { cutIndex, removedTurnIds: session.turns.slice(cutIndex).map((turn) => turn.id) };
+}
+function truncateFromTurn(sessionId: string, targetTurnId: string): string[] {
+  const session = findSession(sessionId);
+  if (session === null) return [];
+  const cutIndex = resolveRollbackCutIndex(session.turns, targetTurnId);
+  if (cutIndex < 0) return [];
+  const removedTurnIds = session.turns.slice(cutIndex).map((turn) => turn.id);
+  updateSession(sessionId, (current) => ({
+    ...current,
+    turns: current.turns.slice(0, cutIndex),
+    compressedSummary: cutIndex === 0 ? "" : current.compressedSummary,
+  }));
+  return removedTurnIds;
+}
 export const chatActions = Object.freeze({
   createSession, switchSession, deleteSession, appendTurn, updateProposal, applyCompression,
+  previewTruncateFromTurn, truncateFromTurn,
   setSending, setCompacting, resetTransientState, hydrate: hydrateChatStore,
 });
 export function useChatState(): ChatSnapshot {

@@ -37,7 +37,7 @@ export { forceReprocessEmail, forceReprocessEmails } from "./reprocessService";
 export {
   ACCOUNT_AI_MIN_DATE_KEY, LAST_REPORT_CHECKPOINT_KEY, clearSavedReportCheckpointTs,
   getAccountAiMinDates, getAccountAiMinTimestamps, getLlmAttemptCount, getLlmSuccessCount,
-  getSavedReportCheckpointTs, monitoredFetch, saveReportCheckpointTs, setAccountAiMinDate, useAccountAiMinDates,
+  getSavedReportCheckpointTs, monitoredFetch, replaceAccountAiMinDates, saveReportCheckpointTs, setAccountAiMinDate, useAccountAiMinDates,
 } from "./runtimeSupport";
 
 export const isMailClientEnv = detectMailClient();

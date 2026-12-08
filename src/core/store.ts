@@ -17,6 +17,7 @@ import {
   resolveSlotConfigImpl, saveNamedKeyImpl, saveSlotBindingImpl, type SaveNamedKeyInput,
 } from "./namedKeys";
 export const MAX_CONFIG_SNAPSHOTS = 10;
+export const MAX_GLOBAL_CHECKPOINTS = 50;
 export interface ActiveConfigRow {
   key: "active";
   config: RulesConfig;
@@ -449,5 +450,54 @@ export class CleverInboxStore extends Dexie {
       }
       return { deletedEmails, deletedItems };
     });
+  }
+  async putCheckpoint(record: GlobalCheckpointRecord): Promise<GlobalCheckpointRecord> {
+    await this.checkpoints.put(record);
+    const keys = await this.checkpoints.orderBy("createdAt").primaryKeys();
+    if (keys.length > MAX_GLOBAL_CHECKPOINTS) {
+      await this.checkpoints.bulkDelete(keys.slice(0, keys.length - MAX_GLOBAL_CHECKPOINTS));
+    }
+    return record;
+  }
+  async getCheckpoint(id: string): Promise<GlobalCheckpointRecord | undefined> {
+    return this.checkpoints.get(id);
+  }
+  async listCheckpoints(): Promise<GlobalCheckpointRecord[]> {
+    const rows = await this.checkpoints.toArray();
+    return rows.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  }
+  async deleteCheckpoint(id: string): Promise<void> {
+    await this.checkpoints.delete(id);
+  }
+  async restorePromptPoliciesSnapshot(prompts: Partial<Record<PromptStageId, PromptPolicyRecord>>): Promise<void> {
+    await this.transaction("rw", this.prompt_policies, async () => {
+      for (const stage of PROMPT_STAGE_IDS) {
+        const record = prompts[stage];
+        if (record === undefined) continue;
+        const existing = await this.prompt_policies.get(stage);
+        await this.prompt_policies.put({
+          stage,
+          directive: record.directive,
+          version: Math.max(record.version, (existing?.version ?? 1) + 1),
+          updatedAt: Date.now(),
+          source: record.source === "default" ? "default" : "rollback",
+        });
+      }
+    });
+  }
+  async addChatDelta(record: ChatDeltaRecord): Promise<ChatDeltaRecord> {
+    await this.chat_deltas.put(record);
+    return record;
+  }
+  async listSessionChatDeltas(sessionId: string): Promise<ChatDeltaRecord[]> {
+    const rows = await this.chat_deltas.where("sessionId").equals(sessionId).toArray();
+    return rows.sort((a, b) => a.seq - b.seq);
+  }
+  async deleteChatDeltas(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.chat_deltas.bulkDelete([...ids]);
+  }
+  async clearSessionChatDeltas(sessionId: string): Promise<void> {
+    await this.chat_deltas.where("sessionId").equals(sessionId).delete();
   }
 }

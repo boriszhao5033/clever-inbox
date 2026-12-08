@@ -1,0 +1,229 @@
+import {
+  PROMPT_STAGE_IDS,
+  RulesConfigSchema,
+  type CleverInboxStore,
+  type GlobalCheckpointRecord,
+  type GlobalConfig,
+  type PromptStageId,
+  type RulesConfig,
+} from "../../index";
+import { getMemorySnapshot, memoryActions } from "../state/memoryStore";
+import { getProjectsSnapshot, projectActions } from "../state/projectStore";
+import { getUiSnapshot, uiActions } from "../state/uiStore";
+import {
+  computeDirectiveDiff,
+  markBootstrapGuidanceCustomized,
+  type DirectiveDiffLine,
+} from "./promptPolicyStore";
+import { store as runtimeStore, stopAndDrainActiveJob } from "./runtime";
+import { getAccountAiMinDates, replaceAccountAiMinDates } from "./runtimeSupport";
+
+export interface PromptStageDiffSummary {
+  stage: PromptStageId;
+  changed: boolean;
+  checkpointVersion: number;
+  currentVersion: number;
+  addedLines: number;
+  removedLines: number;
+  diffLines: DirectiveDiffLine[];
+}
+
+export interface CheckpointDiffPreview {
+  checkpointId: string;
+  checkpointNote: string;
+  createdAt: number;
+  hasAnyChange: boolean;
+  prompts: Record<PromptStageId, PromptStageDiffSummary>;
+  bootstrapPromptChanged: boolean;
+  rulesAdded: string[];
+  rulesRemoved: string[];
+  rulesModified: string[];
+  globalPrefsChangedKeys: string[];
+  memoriesCountBefore: number;
+  memoriesCountTarget: number;
+  memoriesChanged: boolean;
+  projectsCountBefore: number;
+  projectsCountTarget: number;
+  projectsChanged: boolean;
+  accountDatesChanged: boolean;
+}
+
+function resolveStore(targetStore?: CleverInboxStore): CleverInboxStore {
+  return targetStore ?? runtimeStore;
+}
+
+function randomHex(bytes: number): string {
+  const buffer = new Uint8Array(bytes);
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi !== undefined && typeof cryptoApi.getRandomValues === "function") {
+    cryptoApi.getRandomValues(buffer);
+  } else {
+    for (let i = 0; i < buffer.length; i += 1) buffer[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(buffer, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function parseJsonArray(text: string | null | undefined): unknown[] {
+  if (typeof text !== "string" || text.trim().length === 0) return [];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function sameStringRecord(left: Readonly<Record<string, string>>, right: Readonly<Record<string, string>>): boolean {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    if (left[key] !== right[key]) return false;
+  }
+  return true;
+}
+
+function diffRules(current: RulesConfig, target: RulesConfig): { added: string[]; removed: string[]; modified: string[] } {
+  const currentById = new Map(current.rules.map((rule) => [rule.id, rule] as const));
+  const targetById = new Map(target.rules.map((rule) => [rule.id, rule] as const));
+  const added: string[] = [];
+  const removed: string[] = [];
+  const modified: string[] = [];
+  for (const [id, rule] of targetById) {
+    const existing = currentById.get(id);
+    if (existing === undefined) added.push(rule.name);
+    else if (JSON.stringify(existing) !== JSON.stringify(rule)) modified.push(rule.name);
+  }
+  for (const [id, rule] of currentById) {
+    if (!targetById.has(id)) removed.push(rule.name);
+  }
+  return { added, removed, modified };
+}
+
+function diffGlobalPrefs(current: RulesConfig, target: RulesConfig): string[] {
+  const keys = new Set<keyof GlobalConfig>();
+  for (const key of Object.keys(current.global) as (keyof GlobalConfig)[]) keys.add(key);
+  for (const key of Object.keys(target.global) as (keyof GlobalConfig)[]) keys.add(key);
+  const changed: string[] = [];
+  for (const key of keys) {
+    if (JSON.stringify(current.global[key]) !== JSON.stringify(target.global[key])) changed.push(String(key));
+  }
+  return changed.sort();
+}
+
+export async function createGlobalCheckpoint(note: string, targetStore?: CleverInboxStore): Promise<GlobalCheckpointRecord> {
+  const store = resolveStore(targetStore);
+  const prompts = await store.listPromptPolicies();
+  const bootstrapPrompt = getUiSnapshot().bootstrapPrompt;
+  const rulesConfig = await store.getConfig();
+  const memoriesJson = JSON.stringify(getMemorySnapshot());
+  const projectsJson = JSON.stringify(getProjectsSnapshot());
+  const accountAiMinDates = getAccountAiMinDates();
+  const trimmedNote = note.trim();
+  const record: GlobalCheckpointRecord = {
+    id: `ckpt_${Date.now()}_${randomHex(4)}`,
+    createdAt: Date.now(),
+    note: trimmedNote.length > 0 ? trimmedNote : new Date().toISOString(),
+    prompts,
+    bootstrapPrompt,
+    rulesConfig,
+    memoriesJson,
+    projectsJson,
+    accountAiMinDates,
+  };
+  return store.putCheckpoint(record);
+}
+
+export async function listGlobalCheckpoints(targetStore?: CleverInboxStore): Promise<GlobalCheckpointRecord[]> {
+  return resolveStore(targetStore).listCheckpoints();
+}
+
+export async function previewCheckpointDiff(checkpointId: string, targetStore?: CleverInboxStore): Promise<CheckpointDiffPreview> {
+  const store = resolveStore(targetStore);
+  const ckpt = await store.getCheckpoint(checkpointId);
+  if (ckpt === undefined) throw new Error(`Checkpoint ${checkpointId} not found`);
+  const livePrompts = await store.listPromptPolicies();
+  const liveConfig = await store.getConfig();
+  const checkpointConfig = RulesConfigSchema.parse(ckpt.rulesConfig);
+
+  const prompts = {} as Record<PromptStageId, PromptStageDiffSummary>;
+  let hasAnyChange = false;
+  for (const stage of PROMPT_STAGE_IDS) {
+    const current = livePrompts[stage];
+    const target = ckpt.prompts[stage];
+    const diffLines = computeDirectiveDiff(current.directive, target.directive);
+    const addedLines = diffLines.filter((line) => line.type === "add").length;
+    const removedLines = diffLines.filter((line) => line.type === "remove").length;
+    const changed = current.directive !== target.directive;
+    prompts[stage] = {
+      stage,
+      changed,
+      checkpointVersion: target.version,
+      currentVersion: current.version,
+      addedLines,
+      removedLines,
+      diffLines,
+    };
+    if (changed) hasAnyChange = true;
+  }
+
+  const bootstrapPromptChanged = getUiSnapshot().bootstrapPrompt !== ckpt.bootstrapPrompt;
+  if (bootstrapPromptChanged) hasAnyChange = true;
+
+  const ruleDiff = diffRules(liveConfig, checkpointConfig);
+  if (ruleDiff.added.length > 0 || ruleDiff.removed.length > 0 || ruleDiff.modified.length > 0) hasAnyChange = true;
+
+  const globalPrefsChangedKeys = diffGlobalPrefs(liveConfig, checkpointConfig);
+  if (globalPrefsChangedKeys.length > 0) hasAnyChange = true;
+
+  const currentNotes = getMemorySnapshot();
+  const checkpointNotes = parseJsonArray(ckpt.memoriesJson);
+  const memoriesChanged = JSON.stringify(currentNotes) !== JSON.stringify(checkpointNotes);
+  if (memoriesChanged) hasAnyChange = true;
+
+  const currentProjects = getProjectsSnapshot();
+  const checkpointProjects = parseJsonArray(ckpt.projectsJson);
+  const projectsChanged = JSON.stringify(currentProjects) !== JSON.stringify(checkpointProjects);
+  if (projectsChanged) hasAnyChange = true;
+
+  const accountDatesChanged = !sameStringRecord(getAccountAiMinDates(), ckpt.accountAiMinDates);
+  if (accountDatesChanged) hasAnyChange = true;
+
+  return {
+    checkpointId: ckpt.id,
+    checkpointNote: ckpt.note,
+    createdAt: ckpt.createdAt,
+    hasAnyChange,
+    prompts,
+    bootstrapPromptChanged,
+    rulesAdded: ruleDiff.added,
+    rulesRemoved: ruleDiff.removed,
+    rulesModified: ruleDiff.modified,
+    globalPrefsChangedKeys,
+    memoriesCountBefore: currentNotes.length,
+    memoriesCountTarget: checkpointNotes.length,
+    memoriesChanged,
+    projectsCountBefore: currentProjects.length,
+    projectsCountTarget: checkpointProjects.length,
+    projectsChanged,
+    accountDatesChanged,
+  };
+}
+
+export async function restoreGlobalCheckpoint(checkpointId: string, targetStore?: CleverInboxStore): Promise<GlobalCheckpointRecord> {
+  if (targetStore === undefined) await stopAndDrainActiveJob();
+  const store = resolveStore(targetStore);
+  const ckpt = await store.getCheckpoint(checkpointId);
+  if (ckpt === undefined) throw new Error(`Checkpoint ${checkpointId} not found`);
+  const restoredConfig = RulesConfigSchema.parse(ckpt.rulesConfig);
+  await store.restorePromptPoliciesSnapshot(ckpt.prompts);
+  uiActions.setBootstrapPrompt(ckpt.bootstrapPrompt);
+  markBootstrapGuidanceCustomized(ckpt.bootstrapPrompt);
+  await store.saveConfigWithSnapshot(restoredConfig, `Restore checkpoint: ${ckpt.note}`);
+  memoryActions.replaceAllNotes(parseJsonArray(ckpt.memoriesJson));
+  projectActions.replaceAllProjects(parseJsonArray(ckpt.projectsJson));
+  replaceAccountAiMinDates(ckpt.accountAiMinDates);
+  return ckpt;
+}
+
+export async function deleteGlobalCheckpoint(checkpointId: string, targetStore?: CleverInboxStore): Promise<void> {
+  await resolveStore(targetStore).deleteCheckpoint(checkpointId);
+}

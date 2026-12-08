@@ -116,6 +116,15 @@ function restoreNoteSnapshot(noteId: string, previous: MemoryNote | null): void 
   const exists = notes.some((note) => note.id === noteId);
   commit(exists ? notes.map((note) => (note.id === noteId ? previous : note)) : [...notes, previous]);
 }
+function replaceAllNotes(nextNotes: readonly unknown[]): void {
+  const normalized: MemoryNote[] = [];
+  for (const entry of nextNotes) {
+    const note = normalizeNote(entry);
+    if (note !== null) normalized.push(note);
+  }
+  activeToast = null;
+  commit(normalized);
+}
 function dismissToast(): void { if (activeToast === null) return; activeToast = null; emit(); }
 function undoToast(): void {
   const toast = activeToast;
@@ -165,7 +174,7 @@ export function buildScopedBackgroundMemory(opts?: { ruleId?: string; projectId?
 }
 export function getMemorySnapshot(): readonly MemoryNote[] { return notes; }
 export function getMemoryToastSnapshot(): MemoryWriteToastState | null { return activeToast; }
-export const memoryActions = Object.freeze({ upsertNote, deleteNote, togglePin, restoreNoteSnapshot, dismissToast, undoToast });
+export const memoryActions = Object.freeze({ upsertNote, deleteNote, togglePin, restoreNoteSnapshot, replaceAllNotes, dismissToast, undoToast });
 export function useMemoryState(): readonly MemoryNote[] { return useSyncExternalStore(subscribe, getMemorySnapshot, getMemorySnapshot); }
 export function useMemoryToast(): MemoryWriteToastState | null {
   return useSyncExternalStore(subscribe, getMemoryToastSnapshot, getMemoryToastSnapshot);

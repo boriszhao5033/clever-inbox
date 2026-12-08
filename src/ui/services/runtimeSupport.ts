@@ -259,6 +259,16 @@ export function setAccountAiMinDate(accountId: string, isoDate: string | null): 
   for (const listener of accountDateListeners) listener();
   return { ...next };
 }
+export function replaceAccountAiMinDates(nextDates: Readonly<Record<string, string>>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [accountId, value] of Object.entries(nextDates)) {
+    if (typeof value === "string" && ISO_DATE.test(value)) next[accountId] = value;
+  }
+  hookSnapshot = next;
+  writeStorage(ACCOUNT_AI_MIN_DATE_KEY, JSON.stringify(next));
+  for (const listener of accountDateListeners) listener();
+  return { ...next };
+}
 export function getAccountAiMinTimestamps(): Record<string, number> {
   const result: Record<string, number> = {};
   for (const [accountId, isoDate] of Object.entries(readAccountDates())) {
