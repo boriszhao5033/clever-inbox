@@ -318,10 +318,17 @@ async function runRollback(
   const deltas = await store.listSessionChatDeltas(sessionId);
   const matching = selectRollbackDeltas(deltas, preview.removedTurnIds).sort((a, b) => b.seq - a.seq);
   let restoredEmails = 0;
-  for (const delta of matching) restoredEmails += await applyDelta(store, delta);
+  let policyRestored = false;
+  for (const delta of matching) {
+    if (delta.prevPrompts !== undefined || delta.prevBootstrapPrompt !== undefined) policyRestored = true;
+    restoredEmails += await applyDelta(store, delta);
+  }
   await store.deleteChatDeltas(matching.map((delta) => delta.id));
   invalidateEmailIndex(store);
   chatActions.truncateFromTurn(sessionId, targetTurnId);
+  if (policyRestored && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("ci:prompt-policy-updated"));
+  }
   return { removedTurns: preview.removedTurnIds.length, revertedDeltas: matching.length, restoredEmails };
 }
 

@@ -329,6 +329,7 @@ Behavior:
 - Returns the active editable directive for each requested stage, with `version`, `source`, `updatedAt`, and whether it differs from the factory default.
 - When a stage is customized and `includeDefaultDiff` is true, reports the added and removed line counts against the factory default.
 - With `includeWorkspaceSettings` (default true), appends the active initial guidance, rules catalog, global preferences, global tag overview, projects, recent checkpoints, and per-account earliest AI dates.
+- Also lists known mail account ids with names, message counts, and the current earliest AI date, per-task slot readiness (`configured` / `reusing primary` / `unconfigured`) without any key or endpoint values, and the daily usage guard (`todayUsed`, `dailySoftCap`, `isSoftCapReached`).
 - States that the protocol envelope is locked: Vision transcription, untrusted-email fences, preprocessing guards, `LINK_n` preservation, and parser output contracts are not editable.
 - Never exposes API keys or secret slot configuration.
 
@@ -347,6 +348,7 @@ Input:
     newDirective?: string;       // required for replace_all
     appendText?: string;         // required for append
   }>;
+  bootstrapPrompt?: string;      // optional update to the initial organization guidance
   suggestedFollowUp?: "rerun_selected_email" | "open_data_repair" | "none";
 }
 ```
@@ -360,6 +362,8 @@ Behavior:
 - On confirmation the editable directive is persisted with source `copilot`; the previous directives are kept for undo.
 - When the change was confirmed in a chat turn, an incremental delta is recorded so rolling back that chat node restores the previous directives.
 - The applied card offers one-click rerun of the selected message with the new instructions and a shortcut to the data repair area. The rerun also records an email extraction delta.
+- `bootstrapPrompt` is sanitized and previewed as a before/after initial-guidance diff. When present, confirmation applies it as the active initial guidance, records a delta that captures the previous guidance, and Undo restores the previous text.
+- Applying a prompt update or undoing it dispatches a live refresh event so an open instruction editor reflects the change immediately.
 
 ### 2.11 `propose_data_repair` — propose-then-confirm
 
@@ -368,7 +372,7 @@ Input:
 ```ts
 {
   rationale?: string;
-  mode: "smart_layered_audit" | "full_reclean";
+  mode: "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only";
   range?: "7d" | "30d" | "90d" | "all" | "selected"; // default: "30d"
   accountId?: string;
   createCheckpointNote?: string;
@@ -382,6 +386,8 @@ Behavior:
 - `smart_layered_audit` audits existing screening and extraction results and repairs only what fails against the current instructions; `full_reclean` reruns the full local pipeline for the chosen scope.
 - A repair never changes generated briefings and never touches original mail in the client.
 - On confirmation it optionally records a safety checkpoint, updates per-account earliest AI dates, and runs the repair job. The confirmation turn records an incremental delta for rollback when the candidate set is small enough.
+- `clean_tags_only` previews dirty tag groups, removable tags, and orphan preferences, then on confirmation sanitizes cached tags and prunes orphan preferences with zero AI calls and no briefing changes.
+- `config_checkpoint_only` requires a checkpoint note and/or valid per-account earliest dates. It previews those targets and on confirmation records an account-date delta, saves the checkpoint, and/or updates the earliest dates without running a repair job.
 
 ---
 ## 3. Core Data Entities the AI May Read or Change / AI 可读取或参与变更的核心数据实体

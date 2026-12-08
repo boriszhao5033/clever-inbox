@@ -1,4 +1,4 @@
-import { PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
+import { DEFAULT_STAGE_DIRECTIVES, PROMPT_STAGE_IDS, RulesConfigSchema, sanitizeEditableDirective } from "../../index";
 import { getOverridesSnapshot, replaceAllOverrides, type ManualOverrideMap } from "../state/manualOverrideStore";
 import { engine, queries, store } from "./runtime";
 
@@ -103,12 +103,19 @@ export async function importWorkspaceProfileJson(rawText: string): Promise<void>
       if (typeof directive !== "string") continue;
       const source = record["source"];
       const safeSource = source === "copilot" || source === "rollback" || source === "manual" ? source : "manual";
-      await store.savePromptPolicy(stage, directive, safeSource);
+      const matchesFactoryDefault = sanitizeEditableDirective(directive).trim()
+        === sanitizeEditableDirective(DEFAULT_STAGE_DIRECTIVES[stage]).trim();
+      if (source === "default" && matchesFactoryDefault) {
+        await store.resetPromptPolicy(stage, "default");
+      } else {
+        await store.savePromptPolicy(stage, directive, safeSource);
+      }
     }
   }
   writeArray(MEMORIES_KEY, parsed["memories"]);
   writeArray(PROJECTS_KEY, parsed["projects"]);
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
     window.dispatchEvent(new Event(IMPORT_EVENT));
+    window.dispatchEvent(new Event("ci:prompt-policy-updated"));
   }
 }

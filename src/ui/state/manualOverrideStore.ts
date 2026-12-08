@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { sanitizeEmailTags, type ExtractedItem, type RulePriority, type StoredEmail, type VerifyStatus } from "../../index";
+import { sanitizeEmailTags, sanitizeExtractedItemsForEmail, type ExtractedItem, type RulePriority, type StoredEmail, type VerifyStatus } from "../../index";
 
 export interface EmailManualOverride {
   emailId: string;
@@ -151,55 +151,63 @@ export function mergeEmailItemsWithOverride(
   override: EmailManualOverride | undefined,
 ): ExtractedItem[] {
   const candidate = override as unknown;
-  if (candidate === null || typeof candidate !== "object") return [...items];
+  if (candidate === null || typeof candidate !== "object") return sanitizeExtractedItemsForEmail(items);
   const safe = candidate as EmailManualOverride;
-  const reserved = typeof safe.ruleId === "string" && safe.ruleId.trim().length > 0 ? [safe.ruleId] : [];
-  const extra = sanitizeEmailTags(safe.extraTags ?? [], { reservedKeys: reserved });
-  const lockedExt = { user_locked: true, extra_tags: extra };
   const overrideFields = safe.fields ?? {};
-  if (items.length === 0) {
-    const fields = { ...overrideFields };
-    const verifyMap: Record<string, VerifyStatus> = {};
-    for (const [key, value] of Object.entries(fields)) {
-      if (hasText(value)) verifyMap[key] = "verified";
+  const merged = ((): ExtractedItem[] => {
+    if (items.length === 0) {
+      const fields = { ...overrideFields };
+      const verifyMap: Record<string, VerifyStatus> = {};
+      for (const [key, value] of Object.entries(fields)) {
+        if (hasText(value)) verifyMap[key] = "verified";
+      }
+      return [
+        {
+          id: `${email.id}::manual`,
+          emailId: email.id,
+          ruleId: safe.ruleId ?? null,
+          syncBatchId: email.syncBatchId,
+          receivedAt: email.receivedAt,
+          title: safe.title ?? email.subject,
+          summary: safe.summary ?? "",
+          reason: "",
+          importanceScore: safe.importanceScore ?? 5,
+          deadline: null,
+          actionUrl: null,
+          fields,
+          verifyMap,
+          isIgnored: email.isIgnored,
+          ext: { user_locked: true },
+        },
+      ];
     }
-    return [
-      {
-        id: `${email.id}::manual`,
-        emailId: email.id,
-        ruleId: safe.ruleId ?? null,
-        syncBatchId: email.syncBatchId,
-        receivedAt: email.receivedAt,
-        title: safe.title ?? email.subject,
-        summary: safe.summary ?? "",
-        reason: "",
-        importanceScore: safe.importanceScore ?? 5,
-        deadline: null,
-        actionUrl: null,
+    return items.map((item, index) => {
+      const ext = { ...item.ext, user_locked: true };
+      if (index !== 0) return { ...item, ext };
+      const fields = { ...item.fields, ...overrideFields };
+      const verifyMap = { ...item.verifyMap };
+      for (const [key, value] of Object.entries(overrideFields)) {
+        if (hasText(value)) verifyMap[key] = "verified";
+      }
+      return {
+        ...item,
+        ruleId: safe.ruleId === undefined ? item.ruleId : safe.ruleId,
+        importanceScore: safe.importanceScore ?? item.importanceScore,
+        title: safe.title ?? item.title,
+        summary: safe.summary ?? item.summary,
         fields,
         verifyMap,
-        isIgnored: email.isIgnored,
-        ext: { ...lockedExt },
-      },
-    ];
+        ext,
+      };
+    });
+  })();
+  const effectiveRuleIds = new Set<string>();
+  for (const item of merged) {
+    if (typeof item.ruleId === "string" && item.ruleId.trim().length > 0) effectiveRuleIds.add(item.ruleId);
   }
-  return items.map((item, index) => {
-    const ext = { ...item.ext, ...lockedExt };
-    if (index !== 0) return { ...item, ext };
-    const fields = { ...item.fields, ...overrideFields };
-    const verifyMap = { ...item.verifyMap };
-    for (const [key, value] of Object.entries(overrideFields)) {
-      if (hasText(value)) verifyMap[key] = "verified";
-    }
-    return {
-      ...item,
-      ruleId: safe.ruleId === undefined ? item.ruleId : safe.ruleId,
-      importanceScore: safe.importanceScore ?? item.importanceScore,
-      title: safe.title ?? item.title,
-      summary: safe.summary ?? item.summary,
-      fields,
-      verifyMap,
-      ext,
-    };
-  });
+  if (typeof safe.ruleId === "string" && safe.ruleId.trim().length > 0) effectiveRuleIds.add(safe.ruleId);
+  const reserved = [...effectiveRuleIds];
+  const extra = sanitizeEmailTags(safe.extraTags ?? [], { reservedKeys: reserved });
+  const withTags = merged.map((item) => ({ ...item, ext: { ...item.ext, extra_tags: extra } }));
+  return sanitizeExtractedItemsForEmail(withTags, reserved);
 }

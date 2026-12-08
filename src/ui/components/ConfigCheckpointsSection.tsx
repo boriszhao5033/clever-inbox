@@ -115,7 +115,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
     }
     const changedStages = PROMPT_STAGE_IDS.filter((stage) => data.prompts[stage].changed);
     return (
-      <div data-testid="checkpoint-diff-lines" className="mt-2 space-y-1 border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] p-2 text-[11px] leading-5">
+      <div data-testid="checkpoint-diff-lines" className="mt-2 space-y-1 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] p-2 text-[11px] leading-5">
         <p className="font-semibold">{uiT(locale, "checkpoint.diffTitle")}</p>
         {changedStages.map((stage) => {
           const summary = data.prompts[stage];
@@ -181,12 +181,12 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
       {error === null ? null : <p className="mt-2 text-[11px] text-[var(--ci-danger-text)]">{error}</p>}
 
       {checkpoints !== null && checkpoints.length === 0 ? (
-        <p className="mt-3 border border-[var(--ci-border-default)] px-3 py-2 text-[11px] ci-text-muted">{uiT(locale, "checkpoint.empty")}</p>
+        <p className="mt-3 rounded border border-[var(--ci-border-default)] px-3 py-2 text-[11px] ci-text-muted">{uiT(locale, "checkpoint.empty")}</p>
       ) : null}
 
       <ul className="mt-2 space-y-2">
         {(checkpoints ?? []).map((checkpoint) => (
-          <li key={checkpoint.id} className="border border-[var(--ci-border-default)] p-2">
+          <li key={checkpoint.id} className="rounded border border-[var(--ci-border-default)] p-2">
             <div className="flex flex-wrap items-baseline justify-between gap-1">
               <span className="text-xs font-semibold">{checkpoint.note}</span>
               <span className="text-[10px] ci-text-muted">{formatTime(checkpoint.createdAt, locale)}</span>
@@ -197,7 +197,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
               <button type="button" data-testid="checkpoint-delete-btn" disabled={busy} onClick={() => { void handleDelete(checkpoint.id); }} className="ci-btn ci-btn-danger ci-btn-sm">{uiT(locale, "checkpoint.delete")}</button>
             </div>
             {confirmId === checkpoint.id ? (
-              <div className="mt-2 border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1.5">
+              <div className="mt-2 rounded border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1.5">
                 <p className="text-[11px] leading-5 ci-text-secondary">{uiT(locale, "checkpoint.confirmRestoreHint")}</p>
                 <div className="mt-1 flex flex-wrap gap-1">
                   <button type="button" data-testid="checkpoint-restore-confirm-btn" disabled={busy} onClick={() => { void handleRestore(checkpoint.id); }} className="ci-btn ci-btn-danger ci-btn-sm">{uiT(locale, "checkpoint.confirmRestore")}</button>

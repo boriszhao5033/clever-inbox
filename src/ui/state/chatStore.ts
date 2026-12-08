@@ -3,7 +3,7 @@ import type { PromptStageId } from "../../index";
 
 export type PromptStageUpdateMode = "replace_section" | "replace_all" | "append" | "reset_default";
 export type PromptSuggestedFollowUp = "rerun_selected_email" | "open_data_repair" | "none";
-export type DataRepairProposalMode = "smart_layered_audit" | "full_reclean";
+export type DataRepairProposalMode = "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only";
 export type DataRepairProposalRange = "7d" | "30d" | "90d" | "all" | "selected";
 
 export interface PromptStageUpdatePreview {
@@ -56,6 +56,7 @@ export interface ToolProposal {
   kind?: "prompt_update" | "data_repair";
   rationale?: string;
   updates?: PromptStageUpdatePreview[];
+  bootstrapUpdate?: { beforeText: string; afterText: string };
   suggestedFollowUp?: PromptSuggestedFollowUp;
   targetEmailId?: string | null;
   mode?: DataRepairProposalMode;
@@ -200,6 +201,14 @@ function normalizeProposal(value: unknown): ToolProposal | null {
     const updates = value["updates"].map(normalizeStagePreview).filter((entry): entry is PromptStageUpdatePreview => entry !== null);
     if (updates.length > 0) proposal.updates = updates;
   }
+  const rawBootstrapUpdate = value["bootstrapUpdate"];
+  if (isRecord(rawBootstrapUpdate)) {
+    const beforeText = rawBootstrapUpdate["beforeText"];
+    const afterText = rawBootstrapUpdate["afterText"];
+    if (typeof beforeText === "string" && typeof afterText === "string") {
+      proposal.bootstrapUpdate = { beforeText, afterText };
+    }
+  }
   const followUp = value["suggestedFollowUp"];
   if (followUp === "rerun_selected_email" || followUp === "open_data_repair" || followUp === "none") {
     proposal.suggestedFollowUp = followUp;
@@ -208,7 +217,9 @@ function normalizeProposal(value: unknown): ToolProposal | null {
     proposal.targetEmailId = value["targetEmailId"] as string | null;
   }
   const mode = value["mode"];
-  if (mode === "smart_layered_audit" || mode === "full_reclean") proposal.mode = mode;
+  if (mode === "smart_layered_audit" || mode === "full_reclean" || mode === "clean_tags_only" || mode === "config_checkpoint_only") {
+    proposal.mode = mode;
+  }
   const range = value["range"];
   if (range === "7d" || range === "30d" || range === "90d" || range === "all" || range === "selected") {
     proposal.range = range;

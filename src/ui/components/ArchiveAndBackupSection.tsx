@@ -1,5 +1,6 @@
 import { useMemo, useState, type ChangeEvent } from "react";
 import {
+  sanitizeSingleTag,
   uiT,
   type ExtractedItem,
   type LocaleCode,
@@ -82,6 +83,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
 
+  const overrides = useManualOverrides();
   const accounts = useMemo(() => {
     const map = new Map<string, string>();
     for (const email of emails) {
@@ -99,14 +101,21 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
       options.push({ value: rule.id, label: rule.name });
     }
     const extraTags = new Set<string>();
+    const addTag = (raw: unknown): void => {
+      const tag = sanitizeSingleTag(raw);
+      if (tag !== null) extraTags.add(tag);
+    };
+    const liveEmailIds = new Set(emails.map((email) => email.id));
     for (const item of items) {
+      if (!liveEmailIds.has(item.emailId)) continue;
       const raw = item.ext["extra_tags"];
       if (!Array.isArray(raw)) continue;
-      for (const entry of raw) {
-        if (typeof entry !== "string") continue;
-        const trimmed = entry.trim();
-        if (trimmed.length > 0) extraTags.add(trimmed);
-      }
+      for (const entry of raw) addTag(entry);
+    }
+    for (const email of emails) {
+      const tags = overrides[email.id]?.extraTags;
+      if (!Array.isArray(tags)) continue;
+      for (const entry of tags) addTag(entry);
     }
     for (const tag of [...extraTags].sort()) {
       const normalized = tag.toLowerCase();
@@ -115,9 +124,8 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
       options.push({ value: tag, label: tag });
     }
     return options;
-  }, [rules, items]);
+  }, [rules, items, emails, overrides]);
   const libraryCounts = useMemo(() => countEmailsByStage(emails), [emails]);
-  const overrides = useManualOverrides();
   const filter = useMemo<LocalCleanupFilter>(() => {
     let fromTs: number | undefined;
     let beforeTs: number | undefined;

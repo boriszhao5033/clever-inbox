@@ -273,6 +273,7 @@ export const uiSettingsEn = {
   "promptPolicy.lockedFilter": "Automatic filtering of low-value and duplicate content before analysis.",
   "promptPolicy.lockedLinks": "Preservation of original link placeholders so every link still points to the real destination.",
   "promptPolicy.lockedFormat": "Structured output rules that keep results reliable and machine-readable.",
+  "promptPolicy.loading": "Loading instructions…",
   "promptPolicy.loadError": "Could not load instructions. Please try again.",
 
   "checkpoint.title": "Global Configuration Checkpoints",

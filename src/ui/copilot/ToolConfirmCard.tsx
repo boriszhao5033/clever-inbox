@@ -56,6 +56,12 @@ const RANGE_KEYS: Record<NonNullable<ToolProposal["range"]>, UiKey> = {
   all: "tool.rangeAll",
   selected: "tool.rangeSelected",
 };
+const MODE_KEYS: Record<NonNullable<ToolProposal["mode"]>, UiKey> = {
+  smart_layered_audit: "tool.dataRepairModeAudit",
+  full_reclean: "tool.dataRepairModeFull",
+  clean_tags_only: "tool.dataRepairModeTags",
+  config_checkpoint_only: "tool.dataRepairModeConfig",
+};
 
 interface RenderDiffLine {
   type: "same" | "add" | "remove" | "gap";
@@ -188,11 +194,11 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
           <p className="text-[var(--ci-text-secondary)]">{proposal.rationale}</p>
         ) : null}
-        {updates.length === 0 ? <p className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.promptNoSelected")}</p> : null}
+        {updates.length === 0 && proposal.bootstrapUpdate === undefined ? <p className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.promptNoSelected")}</p> : null}
         {updates.map((update) => {
           const rendered = collapseDiff(update.diffLines);
           return (
-            <div key={update.stage} className="border border-[var(--ci-border-default)] p-1.5">
+            <div key={update.stage} className="rounded border border-[var(--ci-border-default)] p-1.5">
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <span className="font-medium">{uiT(locale, STAGE_LABEL_KEYS[update.stage])}</span>
                 <span className="tabular-nums text-[10px] text-[var(--ci-text-muted)]">
@@ -217,25 +223,55 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             </div>
           );
         })}
+        {proposal.bootstrapUpdate !== undefined ? (
+          <div className="rounded border border-[var(--ci-border-default)] p-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-medium">{uiT(locale, "tool.promptBootstrapUpdate")}</span>
+            </div>
+            <div className="mt-1 max-h-32 overflow-y-auto ci-scroll whitespace-pre-wrap break-words font-mono text-[11px]">
+              <div className="px-1 text-[var(--ci-danger-text)] line-through opacity-90">- {proposal.bootstrapUpdate.beforeText || "-"}</div>
+              <div className="px-1 text-[var(--ci-success-text)]">+ {proposal.bootstrapUpdate.afterText || "-"}</div>
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   }
   function renderDataRepairBody(): JSX.Element {
-    const modeLabel = proposal.mode === "full_reclean" ? uiT(locale, "tool.dataRepairModeFull") : uiT(locale, "tool.dataRepairModeAudit");
+    const mode = proposal.mode ?? "smart_layered_audit";
     const range = proposal.range ?? "30d";
     return (
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
           <p className="text-[var(--ci-text-secondary)]">{proposal.rationale}</p>
         ) : null}
-        <span className="font-medium">{modeLabel}</span>
+        <span className="font-medium">{uiT(locale, MODE_KEYS[mode])}</span>
         <span>{uiT(locale, "tool.dataRepairScope", { scope: uiT(locale, RANGE_KEYS[range]) })}</span>
-        <span>{uiT(locale, "tool.dataRepairCandidates", {
-          count: proposal.candidateCount ?? 0,
-          ignored: proposal.excludedIgnoredCount ?? 0,
-          locked: proposal.excludedLockedCount ?? 0,
-        })}</span>
-        {proposal.createCheckpointNote !== undefined ? (
+        {mode === "clean_tags_only" ? (
+          <span>{uiT(locale, "tool.dataRepairTagSummary", {
+            items: numberOf(payload["dirtyItems"]),
+            tags: numberOf(payload["removedTags"]),
+            orphans: numberOf(payload["orphanOverrides"]),
+          })}</span>
+        ) : mode === "config_checkpoint_only" ? (
+          <>
+            {proposal.createCheckpointNote !== undefined ? (
+              <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairCheckpointNote", { note: proposal.createCheckpointNote })}</span>
+            ) : null}
+            {proposal.accountMinDates !== undefined && Object.keys(proposal.accountMinDates).length > 0 ? (
+              <span className="text-[var(--ci-text-muted)]">
+                {Object.entries(proposal.accountMinDates).map(([accountId, isoDate]) => `${accountId}: ${isoDate}`).join(", ")}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <span>{uiT(locale, "tool.dataRepairCandidates", {
+            count: proposal.candidateCount ?? 0,
+            ignored: proposal.excludedIgnoredCount ?? 0,
+            locked: proposal.excludedLockedCount ?? 0,
+          })}</span>
+        )}
+        {mode !== "config_checkpoint_only" && proposal.createCheckpointNote !== undefined ? (
           <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairCheckpointNote", { note: proposal.createCheckpointNote })}</span>
         ) : null}
         <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairSafety")}</span>
@@ -342,12 +378,14 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     return null;
   }
   const statusText = rerunStatusText();
+  const selectedEmailId = getUiSnapshot().viewportContext.selected_email_id;
+  const noSelectedEmail = selectedEmailId === null || selectedEmailId.length === 0;
   const confirmDisabled = isApplying
     || (proposal.tool === "propose_rule_patch" && selected.length === 0)
     || (isCleanup && emailCount === 0)
-    || (isPromptUpdate && updates.length === 0);
+    || (isPromptUpdate && updates.length === 0 && proposal.bootstrapUpdate === undefined);
   return (
-    <div className="mt-2 border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
+    <div className="mt-2 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
         <span className="truncate text-[11px] font-semibold">{uiT(locale, TITLE_KEYS[proposal.tool])}</span>
         <span className={`shrink-0 border px-1.5 py-0.5 text-[10px] ${STATUS_CLASS[proposal.status]}`}>{uiT(locale, STATUS_KEYS[proposal.status])}</span>
@@ -390,6 +428,9 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
                 {uiT(locale, "tool.promptOpenDataRepair")}
               </button>
             </>
+          ) : null}
+          {isPromptUpdate && noSelectedEmail ? (
+            <span className="w-full text-[10px] text-[var(--ci-text-muted)]">{uiT(locale, "tool.promptSelectMailHint")}</span>
           ) : null}
         </div>
       ) : null}

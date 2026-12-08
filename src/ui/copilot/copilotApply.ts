@@ -1,9 +1,11 @@
-import { uiT } from "../../index";
+import { inspectAndCleanStoreTags, sanitizeEditableDirective, uiT } from "../../index";
 import type { GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority } from "../../index";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, store } from "../services/runtime";
+import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
-import { getOverridesSnapshot } from "../state/manualOverrideStore";
+import { getOverridesSnapshot, pruneOrphanOverrides } from "../state/manualOverrideStore";
+import { uiActions } from "../state/uiStore";
 import { memoryActions, type MemoryNote, type MemoryScope } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type ProjectColumn, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
@@ -12,6 +14,7 @@ import type { ReprocessResult } from "../services/reprocessService";
 import { deleteProposalSnapshot, getProposalSnapshot } from "./copilotToolRunner";
 
 const inFlightProposalIds = new Set<string>();
+const MAX_REPAIR_DELTA_EMAILS = 1000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -190,8 +193,12 @@ export interface ApplyProposalOptions {
 }
 
 async function recordProposalDelta(input: RecordChatTurnDeltaInput): Promise<void> {
-  const { recordChatTurnDelta } = await import("../services/chatDeltaService");
-  await recordChatTurnDelta(input);
+  try {
+    const { recordChatTurnDelta } = await import("../services/chatDeltaService");
+    await recordChatTurnDelta(input);
+  } catch {
+    return;
+  }
 }
 
 async function applyPromptUpdate(
@@ -200,7 +207,10 @@ async function applyPromptUpdate(
   options: ApplyProposalOptions,
 ): Promise<Partial<ToolProposal>> {
   const updates = proposal.updates ?? [];
-  if (updates.length === 0) return { resultNote: uiT(locale, "tool.promptRerunFailed") };
+  const bootstrapUpdate = proposal.bootstrapUpdate;
+  if (updates.length === 0 && bootstrapUpdate === undefined) {
+    return { resultNote: uiT(locale, "tool.promptRerunFailed") };
+  }
   const { listPromptPolicies, savePromptPolicy, resetPromptPolicy } = await import("../services/promptPolicyStore");
   const policies = await listPromptPolicies();
   const previousPolicies: Partial<Record<PromptStageId, PromptPolicyRecord>> = {};
@@ -210,17 +220,26 @@ async function applyPromptUpdate(
       sessionId: options.sessionId,
       turnId: options.turnId,
       label: "Apply pipeline prompt update",
-      capturePrompts: updates.map((update) => update.stage),
+      ...(updates.length > 0 ? { capturePrompts: updates.map((update) => update.stage) } : {}),
+      ...(bootstrapUpdate !== undefined ? { captureBootstrap: true } : {}),
     });
   }
   for (const update of updates) {
     if (update.mode === "reset_default") await resetPromptPolicy(update.stage, "copilot");
     else await savePromptPolicy(update.stage, update.afterDirective, "copilot");
   }
+  const undoData: Record<string, unknown> = { previousPolicies };
+  if (bootstrapUpdate !== undefined) {
+    const afterText = sanitizeEditableDirective(bootstrapUpdate.afterText);
+    uiActions.setBootstrapPrompt(afterText);
+    markBootstrapGuidanceCustomized(afterText);
+    undoData["previousBootstrapPrompt"] = bootstrapUpdate.beforeText;
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("ci:prompt-policy-updated"));
   return {
     status: "applied",
-    undoData: { previousPolicies },
-    resultNote: uiT(locale, "tool.promptUpdateApplied", { count: updates.length }),
+    undoData,
+    resultNote: uiT(locale, "tool.promptUpdateApplied", { count: updates.length > 0 ? updates.length : 1 }),
   };
 }
 
@@ -233,6 +252,48 @@ async function applyDataRepair(
   const range = proposal.range ?? "30d";
   const { planDataRepairCandidates, runDataRepairJob } = await import("../services/dataRepairEngine");
   const scopeRange = range === "selected" ? "all" : range;
+
+  if (mode === "clean_tags_only") {
+    const config = await store.getConfig();
+    const audit = await inspectAndCleanStoreTags(store, {
+      dryRun: false,
+      overridesMap: getOverridesSnapshot(),
+      activeRuleNames: config.rules.filter((rule) => rule.enabled).map((rule) => rule.name),
+    });
+    const validIds = new Set((await store.emails.toCollection().primaryKeys()).map(String));
+    const pruned = pruneOrphanOverrides(validIds);
+    return {
+      status: "applied",
+      undoData: { removedTags: audit.removedTagCount },
+      resultNote: uiT(locale, "tool.dataRepairTagsApplied", {
+        tags: audit.removedTagCount,
+        orphans: audit.orphanOverrideEmailIds.length + pruned.length,
+      }),
+    };
+  }
+
+  if (mode === "config_checkpoint_only") {
+    if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+      await recordProposalDelta({
+        sessionId: options.sessionId,
+        turnId: options.turnId,
+        label: "Save checkpoint or account date",
+        captureAccountDates: true,
+      });
+    }
+    if (proposal.createCheckpointNote !== undefined && proposal.createCheckpointNote.trim().length > 0) {
+      const { createGlobalCheckpoint } = await import("../services/checkpointService");
+      await createGlobalCheckpoint(proposal.createCheckpointNote);
+    }
+    if (proposal.accountMinDates !== undefined) {
+      const { setAccountAiMinDate } = await import("../services/runtimeSupport");
+      for (const [accountId, isoDate] of Object.entries(proposal.accountMinDates)) {
+        setAccountAiMinDate(accountId, isoDate);
+      }
+    }
+    return { status: "applied", resultNote: uiT(locale, "tool.dataRepairCheckpointApplied") };
+  }
+
   const plan = await planDataRepairCandidates({
     range: scopeRange,
     ...(proposal.accountId !== undefined && proposal.accountId !== null ? { accountId: proposal.accountId } : {}),
@@ -244,7 +305,7 @@ async function applyDataRepair(
       turnId: options.turnId,
       label: "Apply data repair",
       ...(proposal.accountMinDates !== undefined ? { captureAccountDates: true } : {}),
-      ...(plan.candidates.length <= 80 ? { affectedEmailIds: plan.candidates.map((email) => email.id) } : {}),
+      ...(plan.candidates.length <= MAX_REPAIR_DELTA_EMAILS ? { affectedEmailIds: plan.candidates.map((email) => email.id) } : {}),
     });
   }
   if (proposal.createCheckpointNote !== undefined && proposal.createCheckpointNote.trim().length > 0) {
@@ -403,7 +464,6 @@ export async function applyToolProposal(
     turnId,
     selectedOpIndices,
     ...(rerun !== undefined ? { rerun } : {}),
-    recordDelta: false,
   });
 }
 
@@ -416,6 +476,12 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       if (isRecord(previous)) {
         await store.restorePromptPoliciesSnapshot(previous as Partial<Record<PromptStageId, PromptPolicyRecord>>);
       }
+      const previousBootstrap = proposal.undoData?.["previousBootstrapPrompt"];
+      if (typeof previousBootstrap === "string") {
+        uiActions.setBootstrapPrompt(previousBootstrap);
+        markBootstrapGuidanceCustomized(previousBootstrap);
+      }
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("ci:prompt-policy-updated"));
     } else if (proposal.tool === "propose_rule_patch") {
       const snapshotId = asNumber(proposal.undoData?.["snapshotId"]);
       if (snapshotId !== null) await store.rollbackToSnapshot(snapshotId);

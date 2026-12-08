@@ -176,7 +176,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
         <p className="text-[11px] leading-5 ci-text-secondary">{uiT(locale, "promptPolicy.fixedVisionNote")}</p>
       </header>
 
-      <details className="mt-2 border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] px-3 py-2">
+      <details className="mt-2 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] px-3 py-2">
         <summary className="cursor-pointer text-[11px] font-semibold">{uiT(locale, "promptPolicy.bootstrapTitle")}</summary>
         <p className="mt-1 text-[11px] leading-5 ci-text-muted">{uiT(locale, "promptPolicy.bootstrapDesc")}</p>
         <textarea
@@ -217,10 +217,10 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
       </div>
 
       {currentPolicy === null ? (
-        <p className="mt-3 text-[11px] ci-text-muted">{uiT(locale, "promptPolicy.loadError")}</p>
+        <p className="mt-3 text-[11px] ci-text-muted">{uiT(locale, error === null ? "promptPolicy.loading" : "promptPolicy.loadError")}</p>
       ) : (
         <>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-3 py-2">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-3 py-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="ci-badge-neutral px-1.5 py-0.5 text-[10px]">{uiT(locale, "promptPolicy.versionBadge", { version: currentPolicy.version })}</span>
               <span className="ci-badge-neutral px-1.5 py-0.5 text-[10px]">{uiT(locale, SOURCE_KEYS[currentPolicy.source])}</span>
@@ -269,7 +269,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
           {error === null ? null : <p className="mt-2 text-[11px] text-[var(--ci-danger-text)]">{error}</p>}
 
           {diffOpen ? (
-            <div data-testid="prompt-diff-panel" className="mt-2 border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] p-2">
+            <div data-testid="prompt-diff-panel" className="mt-2 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] p-2">
               <p className="mb-1 text-[11px] font-semibold">{uiT(locale, "promptPolicy.diffTitle")}</p>
               <div className="max-h-56 overflow-y-auto ci-scroll font-mono text-[11px] leading-5">
                 {diffLines.map((line, index) => {
@@ -289,7 +289,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
             </div>
           ) : null}
 
-          <details className="mt-3 border border-[var(--ci-border-default)] px-3 py-2">
+          <details className="mt-3 rounded border border-[var(--ci-border-default)] px-3 py-2">
             <summary className="cursor-pointer text-[11px] font-semibold">{uiT(locale, "promptPolicy.injectedTitle")}</summary>
             <p className="mt-1 text-[11px] leading-5 ci-text-muted">{uiT(locale, "promptPolicy.injectedDesc")}</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-5 ci-text-secondary">
@@ -297,7 +297,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
             </ul>
           </details>
 
-          <details className="mt-2 border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-3 py-2">
+          <details className="mt-2 rounded border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-3 py-2">
             <summary className="cursor-pointer text-[11px] font-semibold">{uiT(locale, "promptPolicy.lockedTitle")}</summary>
             <p className="mt-1 text-[11px] leading-5 ci-text-secondary">{uiT(locale, "promptPolicy.lockedDesc")}</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-5 ci-text-secondary">

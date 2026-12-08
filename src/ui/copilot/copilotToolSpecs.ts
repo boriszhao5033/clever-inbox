@@ -77,15 +77,15 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
   {
     name: "propose_prompt_update",
     permission: "propose-then-confirm",
-    args: "{\"rationale\":\"string\",\"updates\":[{\"stage\":\"stage1_screening\"|\"stage2_extraction\"|\"stage3_briefing\",\"mode\":\"replace_section\"|\"replace_all\"|\"append\"|\"reset_default\",\"targetSnippet?\":\"string\",\"replacementSnippet?\":\"string\",\"newDirective?\":\"string\",\"appendText?\":\"string\"}],\"suggestedFollowUp?\":\"rerun_selected_email\"|\"open_data_repair\"|\"none\"}",
-    summary: "Propose targeted or full updates (or factory reset) to one or more pipeline stage prompts with visual diff confirmation",
-    returns: "Visual diff confirmation card; writes to promptPolicyStore only after user clicks Confirm, with one-click rerun or data repair shortcuts",
+    args: "{\"rationale\":\"string\",\"updates\":[{\"stage\":\"stage1_screening\"|\"stage2_extraction\"|\"stage3_briefing\",\"mode\":\"replace_section\"|\"replace_all\"|\"append\"|\"reset_default\",\"targetSnippet?\":\"string\",\"replacementSnippet?\":\"string\",\"newDirective?\":\"string\",\"appendText?\":\"string\"}],\"bootstrapPrompt?\":\"string\",\"suggestedFollowUp?\":\"rerun_selected_email\"|\"open_data_repair\"|\"none\"}",
+    summary: "Propose targeted or full updates (or factory reset) to one or more pipeline stage prompts, and optionally update the initial organization guidance, with visual diff confirmation",
+    returns: "Visual diff confirmation card for stage directives and initial guidance; writes only after user clicks Confirm, with one-click rerun or data repair shortcuts",
   },
   {
     name: "propose_data_repair",
     permission: "propose-then-confirm",
-    args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",
-    summary: "Propose a layered AI audit & repair or full re-clean of local email extractions and tags (never modifies existing briefings or original mail)",
+    args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\"|\"clean_tags_only\"|\"config_checkpoint_only\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",
+    summary: "Propose a layered AI audit & repair, full re-clean, tag-health cleanup, or checkpoint/earliest-date save for local mail extractions and tags (never modifies existing briefings or original mail)",
     returns: "Data repair confirmation card with matched candidate count and safety summary; executes only after user confirmation",
   },
 ];

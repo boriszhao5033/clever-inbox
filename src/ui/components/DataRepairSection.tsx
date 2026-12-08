@@ -281,7 +281,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--ci-border-default)] px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ci-border-default)] px-3 py-2">
           <div className="space-y-0.5 text-[11px] ci-text-secondary">
             <p className="font-semibold">{uiT(locale, "data.repairTagsTitle")}</p>
             <p>{uiT(locale, "data.repairTagsActive", { count: activeTagCount })}</p>
@@ -297,7 +297,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
           </button>
         </div>
 
-        <div className="border border-[var(--ci-border-default)] px-3 py-2">
+        <div className="rounded border border-[var(--ci-border-default)] px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {running ? (

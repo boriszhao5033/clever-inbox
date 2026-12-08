@@ -211,6 +211,14 @@ export function stopActiveJob(): void {
   if (hadActive) setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
   void cleanupAbortedEmails(store);
 }
+export function trackActiveJobPromise<T>(task: Promise<T>): Promise<T> {
+  activeJobPromise = task;
+  void task.then(
+    () => { if (activeJobPromise === task) activeJobPromise = null; },
+    () => { if (activeJobPromise === task) activeJobPromise = null; },
+  );
+  return task;
+}
 export async function stopAndDrainActiveJob(): Promise<void> {
   stopActiveJob();
   const pending = activeJobPromise;

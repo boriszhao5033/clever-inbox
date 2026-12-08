@@ -273,6 +273,7 @@ export const uiSettingsZh = {
   "promptPolicy.lockedFilter": "分析前自动过滤低价值与重复内容。",
   "promptPolicy.lockedLinks": "保留原始链接占位符，确保每个链接仍指向真实地址。",
   "promptPolicy.lockedFormat": "结构化输出规则，确保结果稳定可靠、便于程序读取。",
+  "promptPolicy.loading": "正在读取指令…",
   "promptPolicy.loadError": "指令加载失败，请重试。",
 
   "checkpoint.title": "全局配置存档",

@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { DEFAULT_STAGE_DIRECTIVES, PROMPT_STAGE_IDS, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT } from "../../index";
-import type { LocaleCode, PromptStageId, RulesConfig } from "../../index";
+import { DEFAULT_STAGE_DIRECTIVES, PROMPT_STAGE_IDS, SlotNameSchema, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT } from "../../index";
+import type { LocaleCode, MailAccountInfo, PromptStageId, RulesConfig, SlotName } from "../../index";
 import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
-import { queries, store } from "../services/runtime";
-import { getAccountAiMinDates } from "../services/runtimeSupport";
+import { adapter, queries, store } from "../services/runtime";
+import { collectAvailableAccounts, getAccountAiMinDates } from "../services/runtimeSupport";
 import { listGlobalCheckpoints } from "../services/checkpointService";
 import { planDataRepairCandidates } from "../services/dataRepairEngine";
 import { computeDirectiveDiff, getEffectiveBootstrapGuidance, hasDirectiveChangedFromDefault, listPromptPolicies } from "../services/promptPolicyStore";
@@ -13,11 +13,12 @@ import type {
   CleanupMode, CleanupStageCounts, LocalCleanupFilter, LocalCleanupSampleSubject,
 } from "../services/localCleanupEngine";
 import { getOverridesSnapshot } from "../state/manualOverrideStore";
-import type { PromptStageUpdatePreview, ReadToolTrace, ToolProposal } from "../state/chatStore";
+import type { DataRepairProposalMode, PromptStageUpdatePreview, ReadToolTrace, ToolProposal } from "../state/chatStore";
 import { nextId } from "../state/chatStore";
 import { getMemorySnapshot } from "../state/memoryStore";
 import type { MemoryNote } from "../state/memoryStore";
 import { getProjectsSnapshot } from "../state/projectStore";
+import { getTokenSnapshot } from "../state/tokenStore";
 import { getUiSnapshot } from "../state/uiStore";
 import type { PlannedToolCall } from "./copilotTools";
 
@@ -221,6 +222,7 @@ function estimateReportScope(
 }
 
 const PROMPT_STAGE_SET = new Set<string>(PROMPT_STAGE_IDS);
+const ALL_SLOTS: readonly SlotName[] = SlotNameSchema.options;
 
 function parsePromptStages(raw: unknown): PromptStageId[] | null {
   if (raw === undefined) return [...PROMPT_STAGE_IDS];
@@ -278,6 +280,14 @@ async function buildPipelinePromptsReport(args: Record<string, unknown>, locale:
     const projects = getProjectsSnapshot();
     const checkpoints = await listGlobalCheckpoints();
     const accountDates = getAccountAiMinDates();
+    const [maskedSlots, storedEmails] = await Promise.all([store.listMaskedSlots(), store.emails.toArray()]);
+    let adapterAccounts: MailAccountInfo[] = [];
+    try {
+      adapterAccounts = adapter.listAccounts === undefined ? [] : await adapter.listAccounts();
+    } catch {
+      adapterAccounts = [];
+    }
+    const knownAccounts = collectAvailableAccounts(adapterAccounts, storedEmails);
     lines.push("");
     lines.push("Initial user guidance:");
     lines.push(bootstrapGuidance.trim().length > 0 ? bootstrapGuidance : "(stock guidance, not customized)");
@@ -304,6 +314,29 @@ async function buildPipelinePromptsReport(args: Record<string, unknown>, locale:
     const accountEntries = Object.entries(accountDates);
     if (accountEntries.length === 0) lines.push("(none)");
     for (const [accountId, isoDate] of accountEntries) lines.push(`- ${accountId}: ${isoDate}`);
+    lines.push("");
+    lines.push(`Known mail accounts (${knownAccounts.length}):`);
+    if (knownAccounts.length === 0) lines.push("(none)");
+    for (const account of knownAccounts) {
+      const messageCount = storedEmails.filter((email) => email.accountId === account.id).length;
+      lines.push(`- id=${account.id} name=${account.name} messages=${messageCount} earliestAiDate=${accountDates[account.id] ?? "none"}`);
+    }
+    lines.push("");
+    lines.push("Task slot readiness (secrets masked):");
+    const slotRows = new Map(maskedSlots.map((row) => [row.slot, row] as const));
+    for (const slot of ALL_SLOTS) {
+      const row = slotRows.get(slot);
+      const readiness = row === undefined || !row.hasApiKey
+        ? "unconfigured"
+        : slot !== "tier1" && row.usePrimarySlot
+          ? "reusing primary"
+          : "configured";
+      lines.push(`- ${slot}: ${readiness}`);
+    }
+    lines.push("");
+    const usage = getTokenSnapshot();
+    lines.push("Daily usage guard:");
+    lines.push(`- todayUsed=${usage.todayUsed} dailySoftCap=${usage.dailySoftCap} isSoftCapReached=${usage.isSoftCapReached}`);
     lines.push("");
     lines.push(`Recent checkpoints (${Math.min(checkpoints.length, 10)} of ${checkpoints.length}):`);
     if (checkpoints.length === 0) lines.push("(none)");
@@ -376,13 +409,23 @@ function replaceSectionText(before: string, target: string, replacement: string)
 
 async function buildPromptUpdateProposal(args: Record<string, unknown>): Promise<ToolRunResult> {
   const rationale = asString(args["rationale"]).trim();
-  const parsed = parsePromptUpdates(args["updates"]);
-  if (parsed.error !== null) return { content: `Prompt update rejected: ${parsed.error}` };
+  const rawUpdates = args["updates"];
+  const parsed = rawUpdates === undefined ? { updates: [] as ParsedPromptUpdate[], error: null as string | null } : parsePromptUpdates(rawUpdates);
+  const emptyUpdates = Array.isArray(rawUpdates) && rawUpdates.length === 0;
+  if (parsed.error !== null && !emptyUpdates) return { content: `Prompt update rejected: ${parsed.error}` };
+  const updates = parsed.error === null ? parsed.updates : [];
+  const bootstrapRaw = args["bootstrapPrompt"];
+  let bootstrapUpdate: { beforeText: string; afterText: string } | undefined;
+  if (typeof bootstrapRaw === "string") {
+    const beforeText = sanitizeEditableDirective(getUiSnapshot().bootstrapPrompt);
+    const afterText = sanitizeEditableDirective(bootstrapRaw);
+    if (afterText !== beforeText) bootstrapUpdate = { beforeText, afterText };
+  }
   const followUpRaw = asString(args["suggestedFollowUp"], "none");
   const suggestedFollowUp = followUpRaw === "rerun_selected_email" || followUpRaw === "open_data_repair" ? followUpRaw : "none";
   const policies = await listPromptPolicies();
   const previews: PromptStageUpdatePreview[] = [];
-  for (const update of parsed.updates) {
+  for (const update of updates) {
     const record = policies[update.stage];
     const beforeDirective = record.directive;
     let rawAfter: string;
@@ -425,8 +468,8 @@ async function buildPromptUpdateProposal(args: Record<string, unknown>): Promise
       diffLines,
     });
   }
-  if (previews.length === 0) {
-    return { content: "Prompt update rejected: no requested stage actually changed the current directive text." };
+  if (previews.length === 0 && bootstrapUpdate === undefined) {
+    return { content: "Prompt update rejected: no requested stage or initial guidance actually changed." };
   }
   const selectedId = getUiSnapshot().viewportContext.selected_email_id;
   const proposal: ToolProposal = {
@@ -434,10 +477,11 @@ async function buildPromptUpdateProposal(args: Record<string, unknown>): Promise
     tool: "propose_prompt_update",
     status: "pending",
     summary: rationale.length > 0 ? rationale.slice(0, 200) : "Pipeline prompt update",
-    payload: { stages: previews.map((preview) => preview.stage) },
+    payload: { stages: previews.map((preview) => preview.stage), bootstrapChanged: bootstrapUpdate !== undefined },
     kind: "prompt_update",
     rationale,
-    updates: previews,
+    ...(previews.length > 0 ? { updates: previews } : {}),
+    ...(bootstrapUpdate !== undefined ? { bootstrapUpdate } : {}),
     suggestedFollowUp,
     targetEmailId: selectedId,
   };
@@ -459,9 +503,12 @@ function parseAccountMinDates(raw: unknown): { dates: Record<string, string>; er
 }
 
 async function buildDataRepairProposal(args: Record<string, unknown>): Promise<ToolRunResult> {
-  const mode = args["mode"];
-  if (mode !== "smart_layered_audit" && mode !== "full_reclean") {
-    return { content: "Data repair rejected: mode must be smart_layered_audit or full_reclean." };
+  const rawMode = args["mode"];
+  let mode: DataRepairProposalMode;
+  if (rawMode === "smart_layered_audit" || rawMode === "full_reclean" || rawMode === "clean_tags_only" || rawMode === "config_checkpoint_only") {
+    mode = rawMode;
+  } else {
+    return { content: "Data repair rejected: mode must be smart_layered_audit, full_reclean, clean_tags_only, or config_checkpoint_only." };
   }
   const rawRange = args["range"];
   const range = rawRange === "7d" || rawRange === "30d" || rawRange === "90d" || rawRange === "all" || rawRange === "selected" ? rawRange : "30d";
@@ -471,6 +518,61 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
   const createCheckpointNote = typeof checkpointRaw === "string" && checkpointRaw.trim().length > 0 ? checkpointRaw.trim() : undefined;
   const parsedDates = parseAccountMinDates(args["accountMinDates"]);
   if (parsedDates.error !== null) return { content: `Data repair rejected: ${parsedDates.error}` };
+  const rationale = asString(args["rationale"]).trim();
+
+  if (mode === "config_checkpoint_only") {
+    if (createCheckpointNote === undefined && Object.keys(parsedDates.dates).length === 0) {
+      return { content: "Data repair rejected: config_checkpoint_only requires createCheckpointNote and/or accountMinDates." };
+    }
+    const proposal: ToolProposal = {
+      id: nextId("proposal"),
+      tool: "propose_data_repair",
+      status: "pending",
+      summary: rationale.length > 0 ? rationale.slice(0, 200) : "Save checkpoint or earliest date",
+      payload: { checkpointNote: createCheckpointNote ?? "", accountDates: parsedDates.dates },
+      kind: "data_repair",
+      rationale,
+      mode,
+      range,
+      accountId,
+      candidateCount: 0,
+      excludedIgnoredCount: 0,
+      excludedLockedCount: 0,
+      ...(createCheckpointNote !== undefined ? { createCheckpointNote } : {}),
+      ...(Object.keys(parsedDates.dates).length > 0 ? { accountMinDates: parsedDates.dates } : {}),
+    };
+    return { content: "Prepared a pending checkpoint or earliest-date save for confirmation. Nothing has been written yet.", proposal };
+  }
+
+  if (mode === "clean_tags_only") {
+    const config = await queries.getConfig();
+    const audit = await inspectAndCleanStoreTags(store, {
+      dryRun: true,
+      overridesMap: getOverridesSnapshot(),
+      activeRuleNames: config.rules.filter((rule) => rule.enabled).map((rule) => rule.name),
+    });
+    const proposal: ToolProposal = {
+      id: nextId("proposal"),
+      tool: "propose_data_repair",
+      status: "pending",
+      summary: rationale.length > 0 ? rationale.slice(0, 200) : "Clean tags only",
+      payload: {
+        dirtyItems: audit.modifiedItems,
+        removedTags: audit.removedTagCount,
+        orphanOverrides: audit.orphanOverrideEmailIds.length,
+      },
+      kind: "data_repair",
+      rationale,
+      mode,
+      range,
+      accountId,
+      candidateCount: audit.modifiedItems + audit.orphanOverrideEmailIds.length,
+      excludedIgnoredCount: 0,
+      excludedLockedCount: 0,
+    };
+    return { content: `Prepared a pending tag cleanup proposal (${audit.modifiedItems} dirty groups, ${audit.removedTagCount} removable tags). Nothing has been written yet.`, proposal };
+  }
+
   let explicitEmailIds: string[] | undefined;
   if (range === "selected") {
     const selectedId = getUiSnapshot().viewportContext.selected_email_id;
@@ -481,7 +583,6 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
     ...(accountId !== null ? { accountId } : {}),
     ...(explicitEmailIds !== undefined ? { explicitEmailIds } : {}),
   });
-  const rationale = asString(args["rationale"]).trim();
   const proposal: ToolProposal = {
     id: nextId("proposal"),
     tool: "propose_data_repair",

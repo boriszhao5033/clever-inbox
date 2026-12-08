@@ -135,9 +135,22 @@ function randomToken(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+const UNTRUSTED_FENCE_MARKER = /<<<\s*(?:END_)?UNTRUSTED_EMAIL_/gi;
+
+function neutralizeFenceMarkers(text: string): string {
+  let result = text;
+  for (let guard = 0; guard < 64; guard += 1) {
+    const next = result.replace(UNTRUSTED_FENCE_MARKER, (match) => `< < <${match.slice(3)}`);
+    if (next === result) break;
+    result = next;
+  }
+  return result;
+}
+
 function makeUntrustedBlock(content: string): UntrustedBlock {
   const token = randomToken();
-  const block = `<<<UNTRUSTED_EMAIL_${token}>>>\n${content}\n<<<END_UNTRUSTED_EMAIL_${token}>>>`;
+  const safeContent = neutralizeFenceMarkers(content);
+  const block = `<<<UNTRUSTED_EMAIL_${token}>>>\n${safeContent}\n<<<END_UNTRUSTED_EMAIL_${token}>>>`;
   return { token, block };
 }
 

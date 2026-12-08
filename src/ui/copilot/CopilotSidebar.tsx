@@ -23,6 +23,7 @@ const QUICK_ACTIONS: readonly QuickAction[] = [
   { key: "copilot.quickReport", prompt: "Generate a custom briefing report for this week." },
   { key: "copilot.quickMemory", prompt: "Remember my preference: I prefer concise summaries." },
   { key: "copilot.quickPurge", prompt: "Suggest a cleanup of low priority old emails." },
+  { key: "copilot.quickPrompt", prompt: "Inspect my current cleaning and briefing instructions and suggest improvements." },
 ];
 const TAB = "ci-seg-btn";
 const BUTTON = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
@@ -145,7 +146,7 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
   if (session === undefined) return null;
   const contextPercent = computeSessionContextPercent(session, 800 + input.length);
   const high = contextPercent > 75;
-  const watermarkClass = high ? "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]";
+  const watermarkClass = high ? "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] text-[var(--ci-warn-text)]" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]";
   return (
     <>
       <aside className="flex h-full min-h-0 flex-col bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
