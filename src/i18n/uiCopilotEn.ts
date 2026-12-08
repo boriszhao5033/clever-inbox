@@ -152,4 +152,12 @@ export const uiCopilotEn = {
   "tool.range90d": "Last 90 days",
   "tool.rangeAll": "All messages",
   "tool.rangeSelected": "Current selected message",
-  "tool.readPipelinesTrace": "Read active pipeline instructions and workspace settings",} as const;
+  "tool.readPipelinesTrace": "Read active pipeline instructions and workspace settings",
+  "copilot.rollbackBeforeTurn": "Roll back before this turn",
+  "copilot.rollbackConfirmTitle": "Roll back this conversation?",
+  "copilot.rollbackConfirmSummary": "This removes {turns} messages from the conversation and reverts {deltas} recorded changes across {emails} messages.",
+  "copilot.rollbackConfirm": "Confirm Rollback",
+  "copilot.rollbackCancel": "Cancel",
+  "copilot.rollbackDone": "Rolled back before this turn.",
+  "copilot.rollbackFailed": "Could not roll back. Please try again."
+} as const;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpen, CircleStop, PanelRightClose, Plus, Send } from "lucide-react";
 import { uiT } from "../../index";
 import type { LocaleCode, UiKey } from "../../index";
+import { deleteChatSessionWithDeltas } from "../services/chatDeltaService";
 import { COPILOT_WATCHDOG_MS, summarizeCopilotError, withCopilotWatchdog } from "../services/copilotRuntime";
 import { chatActions, computeSessionContextPercent, createTurn, findSession, useChatState } from "../state/chatStore";
 import { useUiState } from "../state/uiStore";
@@ -161,7 +162,7 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
               return (
                 <span key={entry.id} className={`flex shrink-0 items-center rounded border ${active ? "border-[var(--accent-border)] bg-[var(--accent-subtle-bg)] text-[var(--accent-text)]" : "border-[var(--ci-border-default)]"}`}>
                   <button type="button" onClick={() => chatActions.switchSession(entry.id)} title={label} className="max-w-28 truncate px-1.5 py-0.5 text-[11px]">{label}</button>
-                  <button type="button" onClick={() => chatActions.deleteSession(entry.id)} aria-label={uiT(locale, "copilot.deleteSession")} title={uiT(locale, "copilot.deleteSession")} className="px-1 text-[11px] hover:text-[var(--ci-danger-text)]">×</button>
+                  <button type="button" onClick={() => { void deleteChatSessionWithDeltas(entry.id); }} aria-label={uiT(locale, "copilot.deleteSession")} title={uiT(locale, "copilot.deleteSession")} className="px-1 text-[11px] hover:text-[var(--ci-danger-text)]">×</button>
                 </span>
               );
             })}

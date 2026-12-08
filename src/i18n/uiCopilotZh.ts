@@ -152,4 +152,12 @@ export const uiCopilotZh = {
   "tool.range90d": "近 90 天",
   "tool.rangeAll": "全部邮件",
   "tool.rangeSelected": "当前选中邮件",
-  "tool.readPipelinesTrace": "已读取当前流水线指令与工作区设置",} as const;
+  "tool.readPipelinesTrace": "已读取当前流水线指令与工作区设置",
+  "copilot.rollbackBeforeTurn": "回滚到此对话前",
+  "copilot.rollbackConfirmTitle": "回滚到此对话前？",
+  "copilot.rollbackConfirmSummary": "这将从此对话中移除 {turns} 条消息，并回退 {deltas} 项已记录的改动，涉及 {emails} 封邮件。",
+  "copilot.rollbackConfirm": "确认回滚",
+  "copilot.rollbackCancel": "取消",
+  "copilot.rollbackDone": "已回滚到此对话前。",
+  "copilot.rollbackFailed": "回滚失败，请重试。"
+} as const;

@@ -4,6 +4,7 @@ export type ActivePage = "home" | "rules" | "projects" | "data" | "settings";
 export type SettingsTabId =
   | "keys"
   | "models"
+  | "prompts"
   | "general"
   | "accounts"
   | "advanced"

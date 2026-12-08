@@ -413,12 +413,12 @@ describe("Phase 5.4 briefing resizing and home page scrolling", () => {
 });
 
 describe("Phase 5.4 bilingual settings search and appearance controls", () => {
-  it("renders six categories, switches content, toggles themes, and filters bilingually", async () => {
+  it("renders seven categories, switches content, toggles themes, and filters bilingually", async () => {
     stubSystemDark(false);
     const view = await render(<SettingsPage locale="en-US" />);
     const categoryButtons = () => Array.from(view.container.querySelectorAll<HTMLButtonElement>("[data-settings-category]"));
     expect(categoryButtons().map((button) => button.getAttribute("data-settings-category")).sort()).toEqual([
-      "accounts", "advanced", "general", "keys", "maintenance", "models",
+      "accounts", "advanced", "general", "keys", "maintenance", "models", "prompts",
     ]);
 
     act(() => {
@@ -475,7 +475,7 @@ describe("Phase 5.4 bilingual settings search and appearance controls", () => {
     expect(view.container.textContent).toContain(uiT("en-US", "settings.search.empty"));
 
     await typeQuery("");
-    expect(categoryButtons()).toHaveLength(6);
+    expect(categoryButtons()).toHaveLength(7);
   });
 });
 

@@ -11,6 +11,7 @@ import {
 import { ArchiveAndBackupSection } from "../components/ArchiveAndBackupSection";
 import { BriefingHistorySection } from "../components/BriefingHistorySection";
 import { DataCenterBackfillSection } from "../components/DataCenterBackfillSection";
+import { DataRepairSection } from "../components/DataRepairSection";
 import { engine, formatCoreError, queries } from "../services/runtime";
 import { estimateBodyStoreBytes } from "../services/emailBodyStore";
 import { downloadTextFile } from "../services/workspaceBackup";
@@ -207,9 +208,12 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
         </div>
       </section>
 
+      <div data-ci-repair-anchor className="scroll-mt-4">
+        <DataRepairSection locale={locale} emails={emails} items={items} rules={rules} />
+      </div>
       <DataCenterBackfillSection locale={locale} emails={emails} />
       <BriefingHistorySection locale={locale} reports={reports} />
-      <div data-ci-repair-anchor className="scroll-mt-4"><ArchiveAndBackupSection locale={locale} emails={emails} items={items} rules={rules} /></div>
+      <ArchiveAndBackupSection locale={locale} emails={emails} items={items} rules={rules} />
     </main>
   );
 }

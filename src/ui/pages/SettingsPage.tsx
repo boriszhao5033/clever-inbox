@@ -7,14 +7,17 @@ import {
   Mailbox,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { uiT, type LocaleCode, type UiKey } from "../../index";
 import { AccountAiDateSection } from "../components/AccountAiDateSection";
+import { ConfigCheckpointsSection } from "../components/ConfigCheckpointsSection";
 import { GeneralPrefsSection } from "../components/GeneralPrefsSection";
 import { KeyFileDropzone } from "../components/KeyFileDropzone";
 import { NamedKeysSection } from "../components/NamedKeysSection";
+import { PromptPolicySection } from "../components/PromptPolicySection";
 import { SlotConfigSection } from "../components/SlotConfigSection";
 import { UsageAndRerunSection } from "../components/UsageAndRerunSection";
 import { uiActions, useUiState, type SettingsTabId } from "../state/uiStore";
@@ -49,6 +52,13 @@ const CATEGORIES: readonly SettingsCategory[] = [
     keywords: "models model task slot assign primary screen extract briefing vision table assistant 模型 任务 分配 槽位 初筛 筛选 提取 简报 视觉 图片 表格 规则 助手 主模型 复用",
   },
   {
+    id: "prompts",
+    labelKey: "settings.tab.prompts",
+    descKey: "settings.nav.prompts.desc",
+    icon: Sparkles,
+    keywords: "提示词 指令 初筛 深度提取 简报指令 配置存档 存档 prompt instructions directive screening extraction checkpoint",
+  },
+  {
     id: "general",
     labelKey: "settings.tab.general",
     descKey: "settings.nav.general.desc",
@@ -81,6 +91,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
 const DESC_BY_TAB: Record<CategoryId, UiKey> = {
   keys: "settings.desc.keys",
   models: "settings.desc.models",
+  prompts: "settings.desc.prompts",
   general: "settings.desc.general",
   accounts: "settings.desc.accounts",
   advanced: "settings.desc.advanced",
@@ -169,6 +180,14 @@ export function SettingsPage({ locale }: SettingsPageProps) {
       );
     }
     if (visibleTab === "models") return <SlotConfigSection locale={locale} />;
+    if (visibleTab === "prompts") {
+      return (
+        <div className="space-y-4">
+          <PromptPolicySection locale={locale} />
+          <ConfigCheckpointsSection locale={locale} />
+        </div>
+      );
+    }
     if (visibleTab === "general") return <GeneralPrefsSection locale={locale} />;
     if (visibleTab === "accounts") return <AccountAiDateSection locale={locale} />;
     if (visibleTab === "advanced") return <UsageAndRerunSection locale={locale} mode="usage" />;
