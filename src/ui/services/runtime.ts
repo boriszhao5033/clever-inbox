@@ -78,7 +78,7 @@ export const engine: CoreEngineAPI = createPipelineEngine({
   rawEngine, store, adapter: windowedAdapter, locale: DETECTED_BROWSER_LOCALE,
 });
 
-export type JobKind = "sync" | "report" | "rerun" | "backfill";
+export type JobKind = "sync" | "report" | "rerun" | "backfill" | "repair";
 export interface JobState {
   running: boolean; jobKind: JobKind | null; phaseKey: UiKey; completed: number; total: number;
   cancelled: boolean; errorMessage: string | null;
@@ -127,6 +127,9 @@ function refreshJobTimeout(controller: AbortController): void {
     controller.abort();
     setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
   }, 75_000);
+}
+export function refreshActiveJobWatchdog(): void {
+  if (activeController !== null) refreshJobTimeout(activeController);
 }
 export function handleProgress(event: SyncProgressEvent): void {
   if (!jobState.running) return;

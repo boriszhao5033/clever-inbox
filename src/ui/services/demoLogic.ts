@@ -1,3 +1,5 @@
+import { MAX_TAGS_PER_EMAIL } from "../../index";
+
 type DemoCategory = "course" | "rental" | "internship" | "bills" | "poster" | "exam" | "other";
 
 interface CatalogRule {
@@ -183,6 +185,98 @@ function extraction(category: DemoCategory, zh: boolean): DemoExtraction {
   }
 }
 
+interface DataRepairDigest {
+  emailId: string;
+  items: readonly unknown[];
+  matchedRule: { custom_fields: readonly unknown[] } | null;
+}
+
+function parseDataRepairDigests(user: string): DataRepairDigest[] {
+  const start = user.indexOf("{");
+  const end = user.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed: unknown = JSON.parse(user.slice(start, end + 1));
+      if (isRecord(parsed) && Array.isArray(parsed["emails"])) {
+        const digests: DataRepairDigest[] = [];
+        for (const entry of parsed["emails"]) {
+          if (!isRecord(entry) || typeof entry["emailId"] !== "string") continue;
+          const items = Array.isArray(entry["items"]) ? entry["items"] : [];
+          const rawRule = entry["matchedRule"];
+          const rule = isRecord(rawRule)
+            ? { custom_fields: Array.isArray(rawRule["custom_fields"]) ? rawRule["custom_fields"] : [] }
+            : null;
+          digests.push({ emailId: entry["emailId"], items, matchedRule: rule });
+        }
+        return digests;
+      }
+    } catch {
+      return parseDigestIdsByScan(user);
+    }
+  }
+  return parseDigestIdsByScan(user);
+}
+
+function parseDigestIdsByScan(user: string): DataRepairDigest[] {
+  const ids = new Set<string>();
+  for (const match of user.matchAll(/"(?:emailId|email_id)"\s*:\s*"([^"]+)"/g)) {
+    const id = match[1];
+    if (id !== undefined) ids.add(id);
+  }
+  return [...ids].map((id) => ({ emailId: id, items: [], matchedRule: null }));
+}
+
+function summaryOf(value: unknown): string {
+  if (!isRecord(value)) return "";
+  return typeof value["summary"] === "string" ? value["summary"] : "";
+}
+
+function passesLayer1(digest: DataRepairDigest): boolean {
+  const summaries = digest.items.map(summaryOf).filter((summary) => summary.trim().length > 0);
+  return !summaries.some((summary) =>
+    summary.trim().startsWith("\u8FD9\u662F\u4E00\u5C01") || /^this email is about/i.test(summary.trim()));
+}
+
+function isBlankValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return value.trim().length === 0;
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
+}
+
+function passesLayer2(digest: DataRepairDigest): boolean {
+  const requiredKeys: string[] = [];
+  for (const field of digest.matchedRule?.custom_fields ?? []) {
+    if (!isRecord(field) || field["required"] !== true || typeof field["key"] !== "string") continue;
+    if (field["key"].trim().length > 0) requiredKeys.push(field["key"]);
+  }
+  let tagCount = 0;
+  for (const item of digest.items) {
+    if (!isRecord(item)) continue;
+    if (Array.isArray(item["tags"])) tagCount += item["tags"].length;
+    const fields = isRecord(item["fields"]) ? item["fields"] : {};
+    for (const key of requiredKeys) {
+      if (isBlankValue(fields[key])) return false;
+    }
+  }
+  return tagCount <= MAX_TAGS_PER_EMAIL;
+}
+
+function buildDataRepairCompletion(system: string, user: string): string | null {
+  const layer1 = system.includes("[DATA_REPAIR_LAYER1_AUDIT]");
+  const layer2 = system.includes("[DATA_REPAIR_LAYER2_AUDIT]");
+  if (!layer1 && !layer2) return null;
+  const digests = parseDataRepairDigests(user);
+  if (layer1) {
+    return JSON.stringify({
+      verdicts: digests.map((digest) => ({ email_id: digest.emailId, pass_stage1: passesLayer1(digest) })),
+    });
+  }
+  return JSON.stringify({
+    verdicts: digests.map((digest) => ({ email_id: digest.emailId, pass_stage2: passesLayer2(digest) })),
+  });
+}
+
 function wantsChinese(system: string): boolean {
   return /Output language:\s*zh|report in\s+zh/i.test(system);
 }
@@ -216,6 +310,8 @@ function tier3(system: string): string {
 
 export function buildDemoCompletion(system: string, user: string): string {
   if (/^Reply with OK\.?$/i.test(user.trim())) return "OK";
+  const dataRepair = buildDataRepairCompletion(system, user);
+  if (dataRepair !== null) return dataRepair;
   if (/vision transcription assistant/i.test(system) || /Transcribe ALL visible text/i.test(user)) {
     return "2026 智创黑客松 / Hackathon Poster\nDate: 2026-03-20\nVenue: UNSW Roundhouse\nRegister: https://hackathon.unsw.club/register";
   }

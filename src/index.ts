@@ -44,6 +44,8 @@ export {
   buildTier2Messages,
   buildTier3Messages,
   buildVisionMessages,
+  Tier2OutputSchema,
+  wrapUntrustedEmail,
 } from "./core/prompts";
 export type { PromptBuildOptions, Tier3Options, Tier1AtomicEvent, Tier2Output } from "./core/prompts";
 export {
