@@ -1,6 +1,6 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.5. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.6. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
 ## 1. Quick Start and the Four-Step First-Run Guide
 
@@ -77,7 +77,7 @@ Common shortcuts:
 
 ### 2.4 Kilo-Style Two-Column Settings
 
-The Settings page has a secondary navigation column on the left with live search in Chinese and English. Settings are grouped into six modules:
+The Settings page has a secondary navigation column on the left with live search in Chinese and English. Settings are grouped into seven modules:
 
 1. Key Management
 2. Model Assignment
@@ -85,6 +85,9 @@ The Settings page has a secondary navigation column on the left with live search
 4. Accounts & AI Access Scope
 5. Usage Guard & Cache
 6. Local Rerun & Maintenance
+7. Cleaning & Briefing Instructions
+
+Under Model Assignment, a flexible Data Audit & Repair task slot is also available; when it is left unconfigured, a nearby task's working key is reused automatically.
 
 ## 3. Full-Format Reading and the Privacy Sandbox
 
@@ -231,6 +234,20 @@ Download a backup before cleaning when needed. Cleanup offers two modes:
 - Import restores rules, memory, projects, and related content.
 - The workspace configuration never contains keys.
 
+### 10.7 Data Repair
+
+In the Data Center you can choose the repair scope by time range, by a specific mailbox account, or by the current filtered set. Repair offers two ways to work:
+
+- Smart layered audit and repair: checks from quick screening upward through deep extraction and tags. Messages that already comply with your current instructions are skipped without extra usage, so only the parts that truly need work are repaired.
+- Full re-clean: reprocesses the chosen scope completely under your current instructions.
+
+You can stop at any time and every completed repair is kept. **Data Repair only updates message extraction results and tags. It never alters any briefing that has already been generated, and it never touches original mail in the mail client.**
+
+### 10.8 Tag Cleanup
+
+- Tags are deduplicated, cleaned, and normalized automatically for every message.
+- Each message keeps at most 100 tags; anything beyond the cap is safely trimmed.
+- A one-click cleanup removes orphaned, abnormal, or stale tags while keeping valid tags and your manual edits.
 ## 11. Built-In AI Assistant (Copilot)
 
 - Switch between multiple sessions for different topics.
@@ -247,7 +264,39 @@ Download a backup before cleaning when needed. Cleanup offers two modes:
   - show a confirmation card before changing rules, organizing a comparison table, generating a custom briefing, or planning local cache cleanup.
 - Every data-changing action requires your explicit confirmation; rule and memory changes support one-click undo.
 
-## 12. Troubleshooting
+### 11.1 Instruction Diagnosis and Tuning
+
+- When a selected message's summary, extracted facts, tags, or briefing style feels off, tell the assistant directly what is wrong in the right-hand chat.
+- The assistant reads your current instructions and that message's processing state, explains the likely cause, and shows a visual difference confirmation card for the proposed change.
+- After you confirm, you can click Re-analyze Selected Mail Now, or jump to Data Repair to handle a larger range under the new instructions.
+
+### 11.2 Configuration Checkpoints and Conversation Rollback
+
+- Create named configuration checkpoints, preview the differences between the current setup and any checkpoint, and restore any checkpoint in one click.
+- Checkpoints are lightweight: they record settings, instructions, rules, memory, and projects only, and never duplicate original mail.
+- Delete checkpoints you no longer need.
+- Every assistant reply in the right-hand chat offers Roll back before this turn. Using it removes that turn and also reverts any instruction, rule, memory, project, or message extraction update made from that point onward.
+
+
+## 12. Cleaning and Briefing Instructions
+
+Under Settings → Cleaning & Briefing Instructions you can tune three instruction stages to match your preferences:
+
+1. Screening & Summary Instructions: decide which mail is worth tracking and how summaries and entries should read.
+2. Deep Extraction & Tagging Instructions: decide which facts matter, how they are verified, and how tags are chosen.
+3. Briefing Generation Instructions: decide the tone, structure, focus, and level of detail in briefings.
+
+For each stage you can:
+
+- view the current content;
+- edit it freely;
+- compare it with the factory default;
+- restore the factory default in one click.
+
+The organization preference you enter during initial setup is folded into the screening stage automatically, while image text recognition always stays automatic and needs no separate setup.
+
+**System safety protections stay locked automatically.** Untrusted mail is always isolated as pure data, preprocessing notices are filtered, original links are preserved, and the output format is protected. Even if you write very little, or leave one stage empty for now, minimal safety rules still apply, so custom instructions can never weaken safety.
+## 13. Troubleshooting
 
 - **A key is missing**: add the key for that task under Settings → Key Management. Other settings still save normally.
 - **Connection test fails**: check the service address, key validity, and model name, then confirm the network can reach the service.
@@ -257,7 +306,7 @@ Download a backup before cleaning when needed. Cleanup offers two modes:
 - **The interface language is wrong**: choose it again under Settings → General & Appearance or in the first-run guide.
 - **Remote images do not appear**: remote images are blocked by default for privacy; choose to show them for the current message.
 
-## 13. Quick Start Checklist
+## 14. Quick Start Checklist
 
 - First launch: choose the interface language, then connect a working AI service.
 - Import keys: prefer a named key with a connectivity test, or drop in a key file.

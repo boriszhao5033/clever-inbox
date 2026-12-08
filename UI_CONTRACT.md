@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.5 verified / 核心已冻结，v0.1.5 已验证** · Target: **v0.1.5 workspace and Copilot / v0.1.5 工作区与 Copilot**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.6 verified / 核心已冻结，v0.1.6 已验证** · Target: **v0.1.6 workspace and Copilot / v0.1.6 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -539,24 +539,24 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 - [ ] `checkpointEligible: false` 的报告绝不作为 `since_last_report` 游标。
 - [ ] 核心签名、Schema 与 `tsconfig.json` 保持不变。
 ﻿
-## 7. v0.1.5 Addendum / v0.1.5 补充契约
+## 7. v0.1.5 Addendum (Historical) / v0.1.5 补充契约（历史）
 
-**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible.
+**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.6 additions are recorded in §8.
 
-**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。
+**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.6 的新增内容记录在第 8 节。
 
 ### 7.1 Documentation Index / 文档索引
 
 - Authoritative AI contract: [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md).
-- The AI contract covers tool permissions, all eight tool inputs, data entities, the ignore gate, the two local databases, pipeline prompts, and export bundles.
+- The AI contract covers tool permissions, all eleven tool inputs, data entities, the ignore gate, the two local databases, pipeline prompts, and export bundles.
 - Built-in manuals: `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md`.
 - The UI may read docs through `src/docs/index.ts` (`getManualMarkdown`, `getAiInterfaceSpecMarkdown`); UI code must not deep-import core modules for documentation.
 
 ### 7.2 Copilot Tool Registry / Copilot 工具注册表
 
-**EN:** `src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the eight registered tools. `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt list, and `copilotTools.ts` derives `TOOL_NAMES` from the registry. The UI must not hardcode a separate tool list.
+**EN:** `src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the registered tools (eight at v0.1.5, eleven at v0.1.6). `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt list, and `copilotTools.ts` derives `TOOL_NAMES` from the registry. The UI must not hardcode a separate tool list.
 
-**ZH：** `src/ui/copilot/copilotToolSpecs.ts` 导出 `COPILOT_TOOL_SPECS`，是八个已注册工具的单一事实源。`copilotContext.ts` 的 `buildToolProtocolSection()` 生成系统提示词工具列表，`copilotTools.ts` 从注册表派生 `TOOL_NAMES`。UI 不得再维护另一份硬编码工具列表。
+**ZH：** `src/ui/copilot/copilotToolSpecs.ts` 导出 `COPILOT_TOOL_SPECS`，是已注册工具的单一事实源（v0.1.5 为八个，v0.1.6 为十一个）。`copilotContext.ts` 的 `buildToolProtocolSection()` 生成系统提示词工具列表，`copilotTools.ts` 从注册表派生 `TOOL_NAMES`。UI 不得再维护另一份硬编码工具列表。
 
 | Tool | Permission | Contract notes |
 | --- | --- | --- |
@@ -608,3 +608,46 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 **EN:** v0.1.5 adds eight accent presets and a custom color picker. Derived primary, text, and border colors meet fixed contrast thresholds in both light and dark themes, and the on-primary ink always clears 4.5:1. The frozen core contract in §2 is unchanged.
 
 **ZH：** v0.1.5 新增八款预设主题色与自定义取色卡。派生出的主色、文字色与边框色在浅色和深色主题下都满足固定对比度阈值，主色上的文字始终保持 4.5:1 以上。第 2 节冻结的核心契约不变。
+## 8. v0.1.6 Addendum / v0.1.6 补充契约
+
+**EN:** This addendum records the Phase 5.5 surface. The frozen six-command core facade, `MailAdapter`, i18n key set, and existing database tables remain compatible. New tables are additive.
+
+**ZH：** 本补充记录阶段 5.5 的接口面。冻结的六命令核心门面、`MailAdapter`、i18n 键集合与既有数据表保持兼容；新增数据表均为增量添加。
+
+### 8.1 Dynamic Prompt Policy / 动态指令策略
+
+**EN:** `PromptPolicyRecord` lives in `prompt_policies` (`&stage`), with `stage`, `directive`, `version`, `updatedAt`, and `source: "default" | "manual" | "copilot" | "rollback"`. The editable directive is orchestrated by `promptPolicyStore.ts`; the locked protocol envelope (role headers, untrusted fence, preprocessing guards, `LINK_n` preservation, output contracts) stays in `src/core/prompts.ts` and is never editable. Blank custom directives fall back to `MINIMAL_FALLBACK_DIRECTIVES`. `ci.bootstrapPrompt` is folded into the pipeline as initial guidance; Vision transcription is fixed. Settings edits these stages; `read_pipeline_prompts` and `propose_prompt_update` expose them to Copilot.
+
+**ZH：** `PromptPolicyRecord` 存放在 `prompt_policies`（`&stage`），包含 `stage`、`directive`、`version`、`updatedAt` 与 `source: "default" | "manual" | "copilot" | "rollback"`。可编辑指令由 `promptPolicyStore.ts` 编排；锁定协议层（角色头、不可信围栏、预处理防护、`LINK_n` 保留、输出契约）保留在 `src/core/prompts.ts`，永不可编辑。空白自定义指令会回退到 `MINIMAL_FALLBACK_DIRECTIVES`。`ci.bootstrapPrompt` 作为初始指引融入流水线；视觉识别保持固定。设置页编辑这些阶段，Copilot 通过 `read_pipeline_prompts` 与 `propose_prompt_update` 访问。
+
+### 8.2 Checkpoints and Chat Rollback / 存档与对话回滚
+
+**EN:** `checkpoints` stores named `GlobalCheckpointRecord` rows (prompts, initial guidance, rules config, memories, projects, account dates), capped at `MAX_GLOBAL_CHECKPOINTS = 50`. Preview computes per-stage line diffs, rule/global changes, memory/project counts, and account-date changes; restore is local configuration only. `chat_deltas` stores per-turn pre-change snapshots (including `affectedEmails` extraction snapshots and `createdReportId`). `rollbackChatToBeforeTurn` truncates the conversation and applies matching deltas newest-first in a serialized queue. Rollback never touches original mail.
+
+**ZH：** `checkpoints` 保存带名称的 `GlobalCheckpointRecord`（指令、初始指引、规则配置、记忆、专项、账户日期），上限为 `MAX_GLOBAL_CHECKPOINTS = 50`。预览会计算各阶段行级差异、规则/全局变更、记忆与专项数量变化以及账户日期变化；恢复仅涉及本地配置。`chat_deltas` 保存每轮变更前的快照（含 `affectedEmails` 提取快照与 `createdReportId`）。`rollbackChatToBeforeTurn` 会截断对话，并在串行队列中按新到旧应用匹配的增量。回滚绝不触碰原始邮件。
+
+### 8.3 Tag Guardrail / 标签护栏
+
+**EN:** `MAX_TAGS_PER_EMAIL = 100` and `MAX_TAG_LENGTH = 64`. `sanitizeSingleTag`, `sanitizeEmailTags`, and `sanitizeExtractedItemsForEmail` deduplicate case-insensitively, reserve rule-id slots, and enforce the shared per-message budget. `inspectAndCleanStoreTags` removes orphan items, reports orphan override ids, rewrites dirty tags, and returns active tags; `dryRun` reports only. Data Center cleanup uses it; it is local-only.
+
+**ZH：** `MAX_TAGS_PER_EMAIL = 100`，`MAX_TAG_LENGTH = 64`。`sanitizeSingleTag`、`sanitizeEmailTags` 与 `sanitizeExtractedItemsForEmail` 会做大小写不敏感去重、为规则编号预留槽位，并执行共享的单封标签预算。`inspectAndCleanStoreTags` 会移除孤立条目、报告孤立的修正记录、重写脏标签并返回活跃标签；`dryRun` 仅报告。数据中心清理使用该检查器，且只作用于本地。
+
+### 8.4 Data Repair / 数据修复
+
+**EN:** `dataRepairEngine.ts` adds the flexible `data_repair` slot (falling back to `tier2`, then `tier1`). `full_reclean` reruns the full pipeline with row/item rollback on failure. `smart_layered_audit` processes batches of 6, deterministically repairs broken screening and missing fields/dirty tags, and uses the active stage-1/stage-2 directives to audit only uncertain mail, skipping compliant mail. Stopping keeps completed work. **Invariant:** repair updates extraction results and tags only; `store.reports` is never modified and original mail is never touched.
+
+**ZH：** `dataRepairEngine.ts` 新增灵活的 `data_repair` 槽位（回退到 `tier2`、再回退到 `tier1`）。`full_reclean` 完整重跑流水线，失败时回滚行与条目。`smart_layered_audit` 每批处理 6 封，确定性修复损坏的初筛结果与缺失字段/脏标签，并使用当前初筛/提取指令只审计不确定的邮件，合规邮件直接跳过。停止会保留已完成工作。**不变量：** 修复只更新提取结果与标签；`store.reports` 永不修改，原始邮件永不触碰。
+
+### 8.5 Checklist Additions / 检查清单补充
+
+- [ ] Prompt edits never replace the locked safety envelope; blank directives fall back to minimal safety.
+- [ ] Selected-message diagnostics are labelled as untrusted data, never instructions.
+- [ ] Checkpoints and chat rollback only restore local configuration, memory, projects, and extraction snapshots.
+- [ ] Every tag list obeys the 100-tag cap and the tag sanitizer.
+- [ ] Data Repair never modifies `store.reports` or original mail.
+
+- [ ] 指令编辑绝不替换锁定的安全保护；空白指令回退到最小安全规则。
+- [ ] 选中邮件诊断被标记为不可信数据，绝不作为指令。
+- [ ] 存档与对话回滚只恢复本地配置、记忆、专项与提取快照。
+- [ ] 每份标签列表都遵守 100 标签上限与标签清洗规则。
+- [ ] 数据修复绝不修改 `store.reports` 或原始邮件。

@@ -8,7 +8,7 @@ import { bootstrapBackground, type BackgroundMessenger } from "../src/background
 import { detectMailClient } from "../src/ui/services/runtime";
 
 const ROOT = process.cwd();
-const VERSION = "0.1.5";
+const VERSION = "0.1.6";
 const XPI_NAME = `clever-inbox-v${VERSION}.xpi`;
 const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js"];
 
@@ -126,7 +126,7 @@ describe("Phase 5 xpi packaging", () => {
     entries = readCentralDirectory(archive);
   }, 180_000);
 
-  it("writes clever-inbox-v0.1.5.xpi to the project root", () => {
+  it("writes clever-inbox-v0.1.6.xpi to the project root", () => {
     expect(existsSync(join(ROOT, XPI_NAME))).toBe(true);
     expect(archive.length).toBeGreaterThan(10_000);
     expect(archive.readUInt32LE(0)).toBe(0x04034b50);

@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.5.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.6.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -186,9 +186,9 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 ﻿
 ---
 
-## 8. v0.1.5 Implementation Update / v0.1.5 实现更新
+## 8. v0.1.6 Implementation Update / v0.1.6 实现更新
 
-**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 is the shipped implementation and adds these confirmed behaviors. Where the earlier phase text differs, the current code and this section win.
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 adds the Phase 5.5 surfaces in §8.6. Where the earlier phase text differs, the current code and this section win.
 
 ### 8.1 Carbon Theme and Layout / Carbon 主题与布局
 
@@ -205,7 +205,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - Layout: collapsible left navigation rail, top status/sync bar, central workspace, collapsible right Copilot, resizable panes.
 - Home: adjustable Today Briefing with collapse, fit-content, and drag-to-resize; whole-page smooth scrolling; the mail list and detail are never squeezed.
 - Mail detail: left/right resizing and top/bottom resizing on the right panel; Related Mail collapses or expands; double-click a divider to restore the default ratio.
-- Settings: Kilo-style two-column layout with live Chinese/English search across six modules.
+- Settings: Kilo-style two-column layout with live Chinese/English search across seven modules, including Cleaning & Briefing Instructions.
 - Accent: eight built-in color presets plus a custom picker with hue, brightness and saturation, a color value field, five shade steps, and side-by-side light/dark previews. Derived primary, text, and border colors stay contrast-safe in both themes.
 
 ### 8.2 Reading and Item UX / 阅读与条目体验
@@ -224,7 +224,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 
 ### 8.4 Copilot Tool Registry / Copilot 工具注册表
 
-`src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the eight tools. `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt tool list from it. `copilotTools.ts` derives `TOOL_NAMES` from the same registry.
+`src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the eleven tools. `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt tool list from it. `copilotTools.ts` derives `TOOL_NAMES` from the same registry.
 
 - `read_manual`: optional `source: "manual" | "ai_spec"`; default user manual. Ordinary prompts such as “Read the manual” stay on the manual.
 - `read_memory`: exact id or fuzzy title/scope/content match, at most 6 notes.
@@ -234,9 +234,19 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - `organize_project_table`: optional `setName`, manual-cell protection, snapshot undo.
 - `generate_custom_report`: custom briefing, ignore gate, `checkpointEligible: false`.
 - `propose_local_cleanup`: staged local cleanup preview, frozen ids, dual local databases only.
+- `read_pipeline_prompts`: active editable directives, factory-default diffs, workspace settings, tag overview, projects, checkpoints, and account dates.
+- `propose_prompt_update`: visual per-stage diff, section/replace/append/reset modes, locked protocol envelope, instant rerun or Data Repair follow-up.
+- `propose_data_repair`: smart layered audit or full re-clean, ignore and lock exclusions, no briefing changes, no original-mail changes.
 
 ### 8.5 Documentation Index / 文档索引
 
 - [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
-- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract and v0.1.5 addendum.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 and v0.1.6 addenda.
 - `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.
+### 8.6 v0.1.6 Phase 5.5 Surfaces / v0.1.6 阶段 5.5 接口面
+
+- **Prompt instructions.** Settings adds a seventh module, Cleaning & Briefing Instructions. It edits three stages (screening, extraction, briefing), shows factory-default differences, restores defaults, folds the initial setup preference into screening, and keeps image transcription fixed. The editable directive is stored in `prompt_policies`; the runtime safety envelope stays locked.
+- **Copilot diagnosis.** `read_pipeline_prompts` and `propose_prompt_update` let the assistant explain why a selected message looks wrong, preview a visual difference, and offer Rerun Selected Mail or Data Repair after confirmation. `buildCopilotContext` adds selected-message diagnostics and a workspace snapshot.
+- **Checkpoints and rollback.** Settings can create, preview, restore, and delete named global checkpoints (max 50). The chat header can roll back before any turn; `chat_deltas` restores prompts, rules, memory, projects, account dates, generated reports, and per-message extraction snapshots newest-first.
+- **Tag guardrail.** Every message is capped at 100 tags with case-insensitive deduplication and sanitization. `inspectAndCleanStoreTags` powers one-click orphan and dirty-tag cleanup.
+- **Data Repair.** The Data Center offers smart layered audit/repair and full re-clean over a time range, account, or current selection. Compliant mail is skipped, stopping keeps completed work, tags are cleaned after the run, and generated briefings are never modified.
