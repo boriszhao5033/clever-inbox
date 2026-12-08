@@ -1,5 +1,5 @@
-import { inspectAndCleanStoreTags, sanitizeEditableDirective, uiT } from "../../index";
-import type { GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority } from "../../index";
+import { inspectAndCleanStoreTags, normalizeTopicKey, sanitizeEditableDirective, uiT } from "../../index";
+import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority } from "../../index";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, store } from "../services/runtime";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
@@ -242,6 +242,191 @@ async function applyPromptUpdate(
   };
 }
 
+function parseEventChainOperations(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is Record<string, unknown> => isRecord(entry))
+    .map((entry) => ({ ...entry }))
+    .filter((entry) => typeof entry["action"] === "string" && entry["action"].trim().length > 0);
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());
+}
+
+function optionalProjectId(operation: Record<string, unknown>, key: string): string | null | undefined {
+  const value = operation[key];
+  if (value === null) return null;
+  if (typeof value === "string" && value.trim().length > 0) return value.trim();
+  return undefined;
+}
+
+async function resolveChainId(operation: Record<string, unknown>): Promise<string | null> {
+  const rawChainId = asString(operation["chainId"]).trim();
+  if (rawChainId.length > 0 && await store.event_chains.get(rawChainId) !== undefined) return rawChainId;
+  const rawTopic = asString(operation["topicKey"]).trim();
+  if (rawTopic.length === 0) return null;
+  const normalized = normalizeTopicKey(rawTopic);
+  const projectFilter = optionalProjectId(operation, "projectId");
+  const chains = await store.listEventChains({ includeArchived: true });
+  const match = chains.find((chain) => chain.topicKey === normalized && (projectFilter === undefined || chain.projectId === projectFilter));
+  return match?.id ?? null;
+}
+
+async function applyEventChainUpdate(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const operations = parseEventChainOperations(proposal.payload["operations"]);
+  const previousChains: EventChainRecord[] = await store.event_chains.toArray();
+  const previousNodes: EventNodeRecord[] = await store.event_nodes.toArray();
+  const previousProjects = getProjectsSnapshot();
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply event chain update",
+      captureProjects: true,
+      captureEventChains: true,
+    });
+  }
+  const service = await import("../services/eventChainService");
+  const config = await store.getConfig();
+  const language = config.global.output_language;
+  let applied = 0;
+  for (const operation of operations) {
+    const action = asString(operation["action"]);
+    if (action === "add_standalone_event") {
+      const title = asString(operation["title"]).trim();
+      if (title.length === 0) continue;
+      const chainId = await resolveChainId(operation);
+      const stage = service.isEventChainStage(operation["canonicalStage"]) ? operation["canonicalStage"] as CanonicalEventStage : undefined;
+      const occurredAtRaw = operation["occurredAt"];
+      const occurredAt = typeof occurredAtRaw === "number" || typeof occurredAtRaw === "string" ? occurredAtRaw : undefined;
+      const projectId = optionalProjectId(operation, "projectId");
+      await service.addStandaloneEventNode(store, {
+        ...(chainId !== null ? { chainId } : {}),
+        ...(asString(operation["topicKey"]).trim().length > 0 ? { topicKey: asString(operation["topicKey"]).trim() } : {}),
+        ...(asString(operation["chainTitle"]).trim().length > 0 ? { chainTitle: asString(operation["chainTitle"]).trim() } : {}),
+        ...(projectId !== undefined ? { projectId } : {}),
+        title,
+        ...(asString(operation["note"]).trim().length > 0 ? { note: asString(operation["note"]).trim() } : {}),
+        ...(occurredAt !== undefined ? { occurredAt } : {}),
+        source: "copilot",
+        ...(stage !== undefined ? { stageAfter: stage } : {}),
+        ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabelAfter: asString(operation["statusLabel"]).trim() } : {}),
+        ...(asString(operation["residualNote"]).trim().length > 0 ? { residualNoteAfter: asString(operation["residualNote"]).trim() } : {}),
+        outputLanguage: language,
+      });
+      applied += 1;
+      continue;
+    }
+    if (action === "update_chain_status") {
+      const chainId = await resolveChainId(operation);
+      if (chainId === null) continue;
+      if (!service.isEventChainStage(operation["canonicalStage"])) continue;
+      await service.updateChainStatus(store, chainId, {
+        stage: operation["canonicalStage"] as CanonicalEventStage,
+        ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabel: asString(operation["statusLabel"]).trim() } : {}),
+        ...(typeof operation["residualNote"] === "string" ? { residualNote: operation["residualNote"] } : {}),
+        outputLanguage: language,
+      });
+      applied += 1;
+      continue;
+    }
+    if (action === "update_project_status") {
+      const projectId = asString(operation["projectId"]).trim();
+      if (projectId.length === 0) continue;
+      const rawStage = operation["canonicalStage"];
+      const stage: CanonicalEventStage | "auto" | null = rawStage === "auto" ? "auto" : (service.isEventChainStage(rawStage) ? rawStage : null);
+      if (stage === null) continue;
+      await service.updateProjectStatus(projectId, stage, asString(operation["statusLabel"]).trim() || undefined);
+      applied += 1;
+      continue;
+    }
+    if (action === "create_chain") {
+      const title = asString(operation["title"]).trim();
+      if (title.length === 0) continue;
+      const stage = service.isEventChainStage(operation["canonicalStage"]) ? operation["canonicalStage"] as CanonicalEventStage : undefined;
+      const projectId = optionalProjectId(operation, "projectId");
+      await service.createEventChain(store, {
+        title,
+        ...(asString(operation["topicKey"]).trim().length > 0 ? { topicKey: asString(operation["topicKey"]).trim() } : {}),
+        ...(projectId !== undefined ? { projectId } : {}),
+        ...(stage !== undefined ? { canonicalStage: stage } : {}),
+        ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabel: asString(operation["statusLabel"]).trim() } : {}),
+        ...(asString(operation["residualNote"]).trim().length > 0 ? { residualNote: asString(operation["residualNote"]).trim() } : {}),
+        ...(asString(operation["initialNote"]).trim().length > 0 ? { initialNote: asString(operation["initialNote"]).trim() } : {}),
+        outputLanguage: language,
+        source: "copilot",
+      });
+      applied += 1;
+      continue;
+    }
+    if (action === "rename_chain") {
+      const chainId = await resolveChainId(operation);
+      const title = asString(operation["title"]).trim();
+      if (chainId === null || title.length === 0) continue;
+      await service.renameEventChain(store, chainId, title);
+      applied += 1;
+      continue;
+    }
+    if (action === "archive_chain") {
+      const chainId = await resolveChainId(operation);
+      if (chainId === null) continue;
+      await service.archiveEventChain(store, chainId, operation["archived"] !== false);
+      applied += 1;
+      continue;
+    }
+    if (action === "merge_chains") {
+      const sourceId = asString(operation["sourceChainId"]).trim();
+      const targetId = asString(operation["targetChainId"]).trim();
+      if (sourceId.length === 0 || targetId.length === 0) continue;
+      await service.mergeEventChains(store, sourceId, targetId, asString(operation["mergedTitle"]).trim() || undefined);
+      applied += 1;
+      continue;
+    }
+    if (action === "bind_emails") {
+      const chainId = await resolveChainId(operation);
+      const emailIds = stringList(operation["emailIds"]);
+      if (chainId === null || emailIds.length === 0) continue;
+      await service.bindEmailsToChain(store, chainId, emailIds);
+      applied += 1;
+      continue;
+    }
+    if (action === "unbind_emails") {
+      const chainId = await resolveChainId(operation);
+      const emailIds = stringList(operation["emailIds"]);
+      if (chainId === null || emailIds.length === 0) continue;
+      await service.unbindEmailFromChain(store, chainId, emailIds);
+      applied += 1;
+      continue;
+    }
+    if (action === "move_and_reorder") {
+      const chainId = await resolveChainId(operation);
+      if (chainId === null) continue;
+      const directProjectId = optionalProjectId(operation, "projectId");
+      const projectId = directProjectId !== undefined ? directProjectId : optionalProjectId(operation, "targetProjectId");
+      if (projectId !== undefined) await service.moveChainToProject(store, chainId, projectId);
+      const manualRank = asNumber(operation["manualRank"]);
+      if (manualRank !== null) await service.setChainManualRank(store, chainId, manualRank);
+      applied += 1;
+    }
+  }
+  await service.reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: language });
+  return {
+    status: "applied",
+    undoData: {
+      previousEventChainsJson: JSON.stringify(previousChains),
+      previousEventNodesJson: JSON.stringify(previousNodes),
+      previousProjects,
+    },
+    resultNote: uiT(locale, "tool.eventChainOps", { count: applied }),
+  };
+}
+
 async function applyDataRepair(
   proposal: ToolProposal,
   locale: LocaleCode,
@@ -374,6 +559,8 @@ export async function applyProposal(
   try {
     if (proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update") {
       patch(await applyPromptUpdate(proposal, locale, options));
+    } else if (proposal.kind === "event_chain_update" || proposal.tool === "propose_event_chain_update") {
+      patch(await applyEventChainUpdate(proposal, locale, options));
     } else if (proposal.kind === "data_repair" || proposal.tool === "propose_data_repair") {
       patch(await applyDataRepair(proposal, locale, options));
     } else if (proposal.tool === "propose_rule_patch") {
@@ -485,6 +672,16 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
         markBootstrapGuidanceCustomized(previousBootstrap);
       }
       if (typeof window !== "undefined") window.dispatchEvent(new Event("ci:prompt-policy-updated"));
+    } else if (proposal.kind === "event_chain_update" || proposal.tool === "propose_event_chain_update") {
+      const chainsJson = asString(proposal.undoData?.["previousEventChainsJson"]);
+      const nodesJson = asString(proposal.undoData?.["previousEventNodesJson"]);
+      if (chainsJson.length > 0 && nodesJson.length > 0) {
+        const chains = JSON.parse(chainsJson) as EventChainRecord[];
+        const nodes = JSON.parse(nodesJson) as EventNodeRecord[];
+        await store.replaceAllEventChainsAndNodes(chains, nodes);
+      }
+      const previousProjects = proposal.undoData?.["previousProjects"];
+      if (Array.isArray(previousProjects)) projectActions.replaceAllProjects(previousProjects);
     } else if (proposal.tool === "propose_rule_patch") {
       const snapshotId = asNumber(proposal.undoData?.["snapshotId"]);
       if (snapshotId !== null) await store.rollbackToSnapshot(snapshotId);

@@ -29,6 +29,8 @@ export type ToolName =
   | "propose_prompt_update"
   | "propose_data_repair"
   | "read_pipeline_prompts"
+  | "read_event_chains"
+  | "propose_event_chain_update"
   | "search_local_emails";
 
 export type StateChangingTool =
@@ -39,9 +41,10 @@ export type StateChangingTool =
   | "propose_purge"
   | "propose_local_cleanup"
   | "propose_prompt_update"
-  | "propose_data_repair";
+  | "propose_data_repair"
+  | "propose_event_chain_update";
 export interface ReadToolTrace {
-  tool: "read_manual" | "read_memory" | "search_local_emails" | "read_pipeline_prompts";
+  tool: "read_manual" | "read_memory" | "search_local_emails" | "read_pipeline_prompts" | "read_event_chains";
   detail: string;
 }
 
@@ -53,7 +56,7 @@ export interface ToolProposal {
   payload: Record<string, unknown>;
   undoData?: Record<string, unknown>;
   resultNote?: string;
-  kind?: "prompt_update" | "data_repair";
+  kind?: "prompt_update" | "data_repair" | "event_chain_update";
   rationale?: string;
   updates?: PromptStageUpdatePreview[];
   bootstrapUpdate?: { beforeText: string; afterText: string };
@@ -108,7 +111,7 @@ export interface ChatSnapshot {
 export const CHAT_STORAGE_KEY = "ci.chatSessions";
 const PROPOSAL_TOOLS: readonly StateChangingTool[] = [
   "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory", "propose_purge", "propose_local_cleanup",
-  "propose_prompt_update", "propose_data_repair",
+  "propose_prompt_update", "propose_data_repair", "propose_event_chain_update",
 ];
 const PROMPT_STAGE_IDS: readonly PromptStageId[] = ["stage1_screening", "stage2_extraction", "stage3_briefing"];
 const PROMPT_UPDATE_MODES: readonly PromptStageUpdateMode[] = ["replace_section", "replace_all", "append", "reset_default"];
@@ -139,7 +142,7 @@ function recordOf(value: unknown): Record<string, unknown> {
 function normalizeTrace(value: unknown): ReadToolTrace | null {
   if (!isRecord(value)) return null;
   const tool = value["tool"];
-  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails" && tool !== "read_pipeline_prompts") return null;
+  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails" && tool !== "read_pipeline_prompts" && tool !== "read_event_chains") return null;
   return { tool, detail: asString(value["detail"]) };
 }
 function normalizeDiffLine(value: unknown): { type: "same" | "add" | "remove"; text: string } | null {
@@ -197,7 +200,7 @@ function normalizeProposal(value: unknown): ToolProposal | null {
   if (isRecord(value["undoData"])) proposal.undoData = { ...value["undoData"] };
   if (typeof value["resultNote"] === "string") proposal.resultNote = value["resultNote"];
   const kind = value["kind"];
-  if (kind === "prompt_update" || kind === "data_repair") proposal.kind = kind;
+  if (kind === "prompt_update" || kind === "data_repair" || kind === "event_chain_update") proposal.kind = kind;
   if (typeof value["rationale"] === "string") proposal.rationale = value["rationale"];
   if (Array.isArray(value["updates"])) {
     const updates = value["updates"].map(normalizeStagePreview).filter((entry): entry is PromptStageUpdatePreview => entry !== null);

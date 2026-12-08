@@ -548,13 +548,13 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 ### 7.1 Documentation Index / 文档索引
 
 - Authoritative AI contract: [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md).
-- The AI contract covers tool permissions, all eleven tool inputs, data entities, the ignore gate, the two local databases, pipeline prompts, and export bundles.
+- The AI contract covers tool permissions, all thirteen tool inputs, data entities, the ignore gate, the two local databases, pipeline prompts, and export bundles.
 - Built-in manuals: `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md`.
 - The UI may read docs through `src/docs/index.ts` (`getManualMarkdown`, `getAiInterfaceSpecMarkdown`); UI code must not deep-import core modules for documentation.
 
 ### 7.2 Copilot Tool Registry / Copilot 工具注册表
 
-**EN:** `src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the registered tools (eight at v0.1.5, eleven at v0.1.6). `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt list, and `copilotTools.ts` derives `TOOL_NAMES` from the registry. The UI must not hardcode a separate tool list.
+**EN:** `src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the registered tools (eight at v0.1.5, eleven at v0.1.6, thirteen at v0.1.7). `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt list, and `copilotTools.ts` derives `TOOL_NAMES` from the registry. The UI must not hardcode a separate tool list.
 
 **ZH：** `src/ui/copilot/copilotToolSpecs.ts` 导出 `COPILOT_TOOL_SPECS`，是已注册工具的单一事实源（v0.1.5 为八个，v0.1.6 为十一个）。`copilotContext.ts` 的 `buildToolProtocolSection()` 生成系统提示词工具列表，`copilotTools.ts` 从注册表派生 `TOOL_NAMES`。UI 不得再维护另一份硬编码工具列表。
 

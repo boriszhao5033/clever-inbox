@@ -391,6 +391,72 @@ Behavior:
 - `clean_tags_only` previews dirty tag groups, removable tags, and orphan preferences, then on confirmation sanitizes cached tags and prunes orphan preferences with zero AI calls and no briefing changes.
 - `config_checkpoint_only` requires a checkpoint note and/or valid per-account earliest dates. It previews those targets and on confirmation records an account-date delta, saves the checkpoint, and/or updates the earliest dates without running a repair job.
 
+
+### 2.12 `read_event_chains` — read-only
+
+```ts
+{
+  projectId?: string | null;
+  onlyFreeChains?: boolean;
+  stages?: ("urgent" | "active" | "planning" | "mostly_done" | "completed")[];
+  query?: string;
+  onlyInactive14d?: boolean;
+  includeNodes?: boolean;   // default: true
+  includeArchived?: boolean; // default: false
+  limit?: number;           // default: 20, clamped to 1..50
+}
+```
+
+Behavior:
+
+- Reads tracked event chains and their progress nodes, including offline manual and assistant nodes (`emailId: null`).
+- Results are partitioned active zone first, then mostly done, then completed.
+- Includes the project aggregated status when the chain belongs to a tracked project, the 14-day inactive flag, and recent node timelines.
+- Mail-derived text is fenced and framed as untrusted data; it is never treated as instructions.
+
+---
+
+### 2.13 `propose_event_chain_update` — propose-then-confirm
+
+```ts
+{
+  rationale?: string;
+  operations: Array<{
+    action:
+      | "add_standalone_event"
+      | "update_chain_status"
+      | "update_project_status"
+      | "create_chain"
+      | "rename_chain"
+      | "archive_chain"
+      | "merge_chains"
+      | "bind_emails"
+      | "unbind_emails"
+      | "move_and_reorder";
+    // add_standalone_event: chainId? | topicKey? | chainTitle? | projectId? | title | note? | occurredAt? | canonicalStage? | statusLabel? | residualNote?
+    // update_chain_status: chainId? | topicKey? | canonicalStage | statusLabel? | residualNote?
+    // update_project_status: projectId | canonicalStage | "auto" | statusLabel?
+    // create_chain: title | topicKey? | projectId? | canonicalStage? | statusLabel? | residualNote? | initialNote?
+    // rename_chain: chainId | title
+    // archive_chain: chainId | archived?
+    // merge_chains: sourceChainId | targetChainId | mergedTitle?
+    // bind_emails / unbind_emails: chainId | emailIds
+    // move_and_reorder: chainId? | projectId? | targetProjectId? | manualRank?
+    [key: string]: unknown;
+  }>;
+}
+```
+
+A single flat `{ action, ... }` object is normalized into a one-element `operations` array so either shape is accepted.
+
+Behavior:
+
+- Renders a localized operation preview in the confirmation card with Confirm, Dismiss, and post-apply Undo.
+- Adding a standalone event creates or extends a chain with an `emailId: null`, `source: "copilot"` node, updates the chain last activity so the 14-day inactive badge clears, and applies any stage, label, or residual update.
+- Chain and project status changes set the manual override timestamp so newer explicit progress can still advance the stage.
+- On confirmation the apply turn records a chat delta with `captureEventChains: true` and `captureProjects: true` before writing, so both the card Undo and conversation rollback restore chains, standalone nodes, and project statuses faithfully.
+- Archiving and unbinding only change local metadata and local progress nodes. Original mail is never moved or deleted.
+
 ---
 ## 3. Core Data Entities the AI May Read or Change / AI 可读取或参与变更的核心数据实体
 

@@ -11,6 +11,7 @@ import {
   parseTier1Event, pickMessageContent,
 } from "./pipelineSupport";
 import { getProjectsSnapshot } from "../state/projectStore";
+import { reconcileEventChains } from "./eventChainService";
 
 interface ManualReprocessContext {
   previousEmpty: boolean;
@@ -225,6 +226,7 @@ export async function finalizePipelineBatch(
     await store.saveEmailItems(current.id, [microItem]);
   }
   invalidateEmailIndex(store);
+  await reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: config.global.output_language });
 }
 
 export async function applyIgnoreGateToReportParams(

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { ExtractedItem, StoredEmail } from "../../index";
+import { CANONICAL_EVENT_STAGES, type CanonicalEventStage, type ExtractedItem, type StoredEmail } from "../../index";
 export interface ProjectColumn { key: string; label: string; hidden?: boolean; }
 export interface ProjectTableRow {
   id: string;
@@ -21,6 +21,10 @@ export interface TrackedProject {
   columns: ProjectColumn[];
   rows: ProjectTableRow[];
   sortBy: { columnKey: string; direction: "asc" | "desc" } | null;
+  manualRank?: number;
+  manualStage?: CanonicalEventStage | null;
+  manualStatusLabel?: string;
+  color?: string;
   updatedAt: number;
 }
 export interface NewProjectInput {
@@ -32,6 +36,10 @@ export interface NewProjectInput {
   keywordFilters?: string[];
   columns?: ProjectColumn[];
   rows?: ProjectTableRow[];
+  manualRank?: number;
+  manualStage?: CanonicalEventStage | null;
+  manualStatusLabel?: string;
+  color?: string;
 }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null; }
 function asString(value: unknown): string { return typeof value === "string" ? value : ""; }
@@ -64,6 +72,16 @@ function normalizeRow(value: unknown): ProjectTableRow | null {
     manuallyEditedCells: stringArray(value["manuallyEditedCells"]),
   };
 }
+function normalizeHexColor(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toUpperCase() : undefined;
+}
+function normalizeManualStage(value: unknown): CanonicalEventStage | null | undefined {
+  if (value === null) return null;
+  if (typeof value === "string" && (CANONICAL_EVENT_STAGES as readonly string[]).includes(value)) return value as CanonicalEventStage;
+  return undefined;
+}
 function normalizeSort(value: unknown): TrackedProject["sortBy"] {
   if (!isRecord(value)) return null;
   const columnKey = asString(value["columnKey"]);
@@ -86,6 +104,10 @@ function normalizeProject(value: unknown): TrackedProject | null {
     linkedRuleIds: stringArray(value["linkedRuleIds"]), keywordFilters: stringArray(value["keywordFilters"]),
     includedEmailIds: stringArray(value["includedEmailIds"]), excludedEmailIds: stringArray(value["excludedEmailIds"]),
     columns, rows, sortBy: normalizeSort(value["sortBy"]),
+    ...(typeof value["manualRank"] === "number" && Number.isFinite(value["manualRank"]) ? { manualRank: value["manualRank"] } : {}),
+    ...(normalizeManualStage(value["manualStage"]) !== undefined ? { manualStage: normalizeManualStage(value["manualStage"]) } : {}),
+    ...(asString(value["manualStatusLabel"]).trim().length > 0 ? { manualStatusLabel: asString(value["manualStatusLabel"]).trim() } : {}),
+    ...(normalizeHexColor(value["color"]) !== undefined ? { color: normalizeHexColor(value["color"]) } : {}),
     updatedAt: typeof value["updatedAt"] === "number" ? value["updatedAt"] : Date.now(),
   };
 }
@@ -163,6 +185,10 @@ function createProject(input: NewProjectInput | string): TrackedProject {
     columns: [...(source.columns ?? [])],
     rows: [...(source.rows ?? [])],
     sortBy: null,
+    manualRank: source.manualRank ?? 0,
+    manualStage: source.manualStage ?? null,
+    manualStatusLabel: source.manualStatusLabel ?? "",
+    ...(normalizeHexColor(source.color) !== undefined ? { color: normalizeHexColor(source.color) } : {}),
     updatedAt: Date.now(),
   };
   commit([...projects, project]);
@@ -249,6 +275,12 @@ function addRow(projectId: string): void {
     return { ...project, rows: [...project.rows, { id: nextId("row"), cells }] };
   });
 }
+function setProjectStatus(projectId: string, stage: CanonicalEventStage | null, label = ""): TrackedProject | null {
+  return updateProject(projectId, { manualStage: stage, manualStatusLabel: stage === null ? "" : label.trim() });
+}
+function setProjectManualRank(projectId: string, manualRank: number): TrackedProject | null {
+  return updateProject(projectId, { manualRank });
+}
 function setSort(projectId: string, sortBy: TrackedProject["sortBy"]): void {
   mutateProject(projectId, (project) => ({ ...project, sortBy }));
 }
@@ -276,7 +308,7 @@ export function getProjectsSnapshot(): readonly TrackedProject[] { return projec
 export const projectActions = Object.freeze({
   createProject, updateProject, deleteProject, restoreProjectSnapshot, replaceAllProjects,
   includeEmail, excludeEmail, updateCell, addColumn, toggleColumnHidden,
-  moveColumn, addRow, setSort, applyAiTable, setProjectSet, setProjectIgnored,
+  moveColumn, addRow, setSort, applyAiTable, setProjectSet, setProjectIgnored, setProjectStatus, setProjectManualRank,
 });
 export function useProjectState(): readonly TrackedProject[] {
   return useSyncExternalStore(subscribe, getProjectsSnapshot, getProjectsSnapshot);

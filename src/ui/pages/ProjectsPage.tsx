@@ -1,49 +1,82 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { uiT, type ExtractedItem, type LocaleCode, type StoredEmail } from "../../index";
+import {
+  CANONICAL_EVENT_STAGES,
+  computeProjectEffectiveStatus,
+  defaultStageLabel,
+  sortPartitionedChains,
+  uiT,
+  type CanonicalEventStage,
+  type EventChainRecord,
+  type EventChainSortMode,
+  type EventNodeRecord,
+  type ExtractedItem,
+  type LocaleCode,
+  type ProjectEffectiveStatus,
+  type StoredEmail,
+} from "../../index";
+import { EventChainListPanel } from "../components/EventChainListPanel";
+import { EventChainStatusBadge } from "../components/EventChainStatusBadge";
 import { ProjectComparisonTable } from "../components/ProjectComparisonTable";
 import { ProjectManualAdjustDrawer } from "../components/ProjectManualAdjustDrawer";
 import { ProjectSetSidebar } from "../components/ProjectSetSidebar";
 import { ResizablePane } from "../components/ResizablePane";
 import { TagBadgeGroup } from "../components/TagBadgeGroup";
 import { VerifiedFieldPill } from "../components/VerifiedFieldPill";
-import { queries } from "../services/runtime";
+import { addStandaloneEventNode, createEventChain, solidifyChainSort } from "../services/eventChainService";
+import { queries, store } from "../services/runtime";
 import { mergeEmailItemsWithOverride, useManualOverrides } from "../state/manualOverrideStore";
 import { projectActions, resolveProjectEmails, useProjectState } from "../state/projectStore";
 import { uiActions, useUiState } from "../state/uiStore";
 
-type ProjectView = "timeline" | "comparison";
+type ProjectView = "chains" | "timeline" | "comparison";
 export interface ProjectsPageProps { locale: LocaleCode; }
 const BUTTON = "ci-btn ci-btn-xs";
 const FIELD = "border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
 const TAB = "ci-seg-btn";
+const FREE_CHAINS_ID = "__free_chains__";
 
 export function ProjectsPage({ locale }: ProjectsPageProps) {
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
   const items = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
   const config = useLiveQuery(() => queries.getConfig(), []);
+  const chainRows = useLiveQuery(() => store.event_chains.toArray(), []);
+  const nodeRows = useLiveQuery(() => store.event_nodes.toArray(), []);
   const projects = useProjectState();
   const uiState = useUiState();
   const overrides = useManualOverrides();
-  const [view, setView] = useState<ProjectView>("timeline");
+  const [view, setView] = useState<ProjectView>("chains");
   const [activeId, setActiveId] = useState<string | null>(() => uiState.viewportContext.active_project_id);
   const [showAdjust, setShowAdjust] = useState(false);
   const [setDraft, setSetDraft] = useState("");
+  const [sortMode, setSortMode] = useState<EventChainSortMode>("manual");
+  const [creatingChain, setCreatingChain] = useState(false);
+  const [newChainTitle, setNewChainTitle] = useState("");
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickChainId, setQuickChainId] = useState("");
+  const [quickTitle, setQuickTitle] = useState("");
+  const [quickNote, setQuickNote] = useState("");
+  const [, setRevision] = useState(0);
+  const onChanged = (): void => { setRevision((value) => value + 1); };
 
   useEffect(() => {
+    if (activeId === FREE_CHAINS_ID) return;
     if (activeId !== null && projects.some((project) => project.id === activeId)) return;
-    setActiveId(projects[0]?.id ?? null);
+    setActiveId(projects[0]?.id ?? FREE_CHAINS_ID);
   }, [activeId, projects]);
-  useEffect(() => { uiActions.setViewportContext({ active_project_id: activeId }); }, [activeId]);
+  useEffect(() => {
+    uiActions.setViewportContext({ active_project_id: activeId === FREE_CHAINS_ID ? null : activeId });
+  }, [activeId]);
   useEffect(() => {
     const active = projects.find((entry) => entry.id === activeId);
     setSetDraft(active?.setName ?? "");
   }, [activeId, projects]);
 
-  if (emails === undefined || items === undefined || config === undefined) {
+  if (emails === undefined || items === undefined || config === undefined || chainRows === undefined || nodeRows === undefined) {
     return <main className="flex h-full items-center justify-center bg-[var(--ci-bg-canvas)] text-xs text-[var(--ci-text-muted)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</main>;
   }
 
+  const outputLanguage = config.global.output_language;
   const rawByEmail = new Map<string, ExtractedItem[]>();
   for (const item of items) {
     const existing = rawByEmail.get(item.emailId);
@@ -51,10 +84,30 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   }
   const itemsByEmail = new Map<string, ExtractedItem[]>();
   for (const email of emails) itemsByEmail.set(email.id, mergeEmailItemsWithOverride(email, rawByEmail.get(email.id) ?? [], overrides[email.id]));
+  const emailsById = new Map<string, StoredEmail>();
+  for (const email of emails) emailsById.set(email.id, email);
   const rules = config.rules;
   const project = projects.find((entry) => entry.id === activeId) ?? null;
   const linkedEmails: StoredEmail[] = project === null ? [] : resolveProjectEmails(project, emails, itemsByEmail);
   const setNames = [...new Set(projects.map((entry) => entry.setName?.trim() ?? "").filter((value) => value.length > 0))].sort();
+
+  const visibleChains: EventChainRecord[] = chainRows.filter((chain) => chain.isArchived !== true);
+  const nodesByChain = new Map<string, EventNodeRecord[]>();
+  for (const node of nodeRows) {
+    const bucket = nodesByChain.get(node.chainId);
+    if (bucket === undefined) nodesByChain.set(node.chainId, [node]); else bucket.push(node);
+  }
+  const projectStatuses = new Map<string, ProjectEffectiveStatus>();
+  for (const entry of projects) {
+    projectStatuses.set(entry.id, computeProjectEffectiveStatus(
+      entry,
+      visibleChains.filter((chain) => chain.projectId === entry.id),
+      locale,
+    ));
+  }
+  const freeChains = sortPartitionedChains(visibleChains.filter((chain) => chain.projectId === null), sortMode);
+  const projectChains = project === null ? [] : sortPartitionedChains(visibleChains.filter((chain) => chain.projectId === project.id), sortMode);
+  const currentChains = activeId === FREE_CHAINS_ID ? freeChains : projectChains;
 
   function saveSetName(): void {
     if (project === null) return;
@@ -68,27 +121,159 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
     uiActions.setActivePage("home");
     uiActions.setViewportContext({ selected_email_id: emailId });
   }
+  async function createChain(): Promise<void> {
+    const title = newChainTitle.trim();
+    if (title.length === 0) return;
+    await createEventChain(store, {
+      title,
+      projectId: activeId === FREE_CHAINS_ID ? null : activeId,
+      outputLanguage: outputLanguage,
+    });
+    setNewChainTitle("");
+    setCreatingChain(false);
+    onChanged();
+  }
+  async function quickAdd(): Promise<void> {
+    const title = quickTitle.trim();
+    if (title.length === 0) return;
+    if (quickChainId.length > 0) {
+      await addStandaloneEventNode(store, {
+        chainId: quickChainId,
+        title,
+        note: quickNote,
+        source: "manual",
+        outputLanguage: outputLanguage,
+      });
+    } else {
+      await addStandaloneEventNode(store, {
+        title,
+        note: quickNote,
+        chainTitle: title,
+        projectId: activeId === FREE_CHAINS_ID ? null : activeId,
+        source: "manual",
+        outputLanguage: outputLanguage,
+      });
+    }
+    setQuickTitle("");
+    setQuickNote("");
+    setQuickAddOpen(false);
+    onChanged();
+  }
+  async function applySort(): Promise<void> {
+    await solidifyChainSort(store, sortMode);
+    onChanged();
+  }
+
+  function renderSortToolbar(): JSX.Element {
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.sortMode")}</span>
+        <select data-testid="chains-sort-mode-select" value={sortMode} onChange={(event) => setSortMode(event.target.value as EventChainSortMode)} className={FIELD}>
+          <option value="manual">{uiT(locale, "chains.sortManual")}</option>
+          <option value="urgency">{uiT(locale, "chains.sortUrgency")}</option>
+          <option value="recent">{uiT(locale, "chains.sortRecent")}</option>
+        </select>
+        <button type="button" data-testid="chains-apply-sort-btn" className={BUTTON} onClick={() => void applySort()}>{uiT(locale, "chains.applySort")}</button>
+      </div>
+    );
+  }
+  function renderChainForms(): JSX.Element {
+    return (
+      <>
+        {creatingChain ? (
+          <div className="flex flex-wrap items-center gap-1">
+            <input value={newChainTitle} onChange={(event) => setNewChainTitle(event.target.value)} placeholder={uiT(locale, "chains.chainTitlePlaceholder")} className={`${FIELD} min-w-0 flex-1`} />
+            <button type="button" className={BUTTON} onClick={() => void createChain()}>{uiT(locale, "chains.create")}</button>
+            <button type="button" className={BUTTON} onClick={() => setCreatingChain(false)}>{uiT(locale, "chains.cancel")}</button>
+          </div>
+        ) : null}
+        {quickAddOpen ? (
+          <div className="flex flex-col gap-1 border border-[var(--ci-border-default)] p-2">
+            <select value={quickChainId} onChange={(event) => setQuickChainId(event.target.value)} className={FIELD}>
+              <option value="">{uiT(locale, "chains.newChainTitle")}</option>
+              {currentChains.map((chain) => <option key={chain.id} value={chain.id}>{chain.title}</option>)}
+            </select>
+            <input value={quickTitle} onChange={(event) => setQuickTitle(event.target.value)} placeholder={uiT(locale, "chains.standaloneTitlePlaceholder")} className={FIELD} />
+            <input value={quickNote} onChange={(event) => setQuickNote(event.target.value)} placeholder={uiT(locale, "chains.standaloneNotePlaceholder")} className={FIELD} />
+            <div className="flex gap-1">
+              <button type="button" className="ci-btn ci-btn-primary ci-btn-sm" onClick={() => void quickAdd()}>{uiT(locale, "chains.add")}</button>
+              <button type="button" className={BUTTON} onClick={() => setQuickAddOpen(false)}>{uiT(locale, "chains.cancel")}</button>
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <main className="flex h-full min-h-0 bg-[var(--ci-bg-app)] text-[var(--ci-text-primary)]">
       <ResizablePane storageKey="ci.pane.projects" side="left" defaultWidth={240} minWidth={200} maxWidth={360} locale={locale} title={uiT(locale, "projects.listTitle")}>
-        <ProjectSetSidebar projects={projects} activeId={activeId} rules={rules} locale={locale} onSelect={setActiveId} />
+        <ProjectSetSidebar
+          projects={projects}
+          activeId={activeId}
+          rules={rules}
+          locale={locale}
+          onSelect={setActiveId}
+          onSelectFree={() => setActiveId(FREE_CHAINS_ID)}
+          freeChainCount={freeChains.length}
+          projectStatuses={projectStatuses}
+          sortMode={sortMode}
+        />
       </ResizablePane>
       <div className="flex min-w-0 flex-1 flex-col">
-        {project === null ? (
+        {activeId === FREE_CHAINS_ID ? (
+          <>
+            <header className="flex shrink-0 flex-col gap-2 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-4 py-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h1 className="truncate text-sm font-semibold tracking-tight">{uiT(locale, "chains.freeEventChains")}</h1>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button type="button" data-testid="new-event-chain-btn" className={BUTTON} onClick={() => setCreatingChain((value) => !value)}>{uiT(locale, "chains.newChain")}</button>
+                  <button type="button" className={BUTTON} onClick={() => setQuickAddOpen((value) => !value)}>{uiT(locale, "chains.addStandalone")}</button>
+                  {renderSortToolbar()}
+                </div>
+              </div>
+              {renderChainForms()}
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <EventChainListPanel
+                locale={locale}
+                chains={freeChains}
+                nodesByChain={nodesByChain}
+                projects={projects}
+                allChains={visibleChains}
+                emailsById={emailsById}
+                sortMode={sortMode}
+                viewProjectId={null}
+                onChanged={onChanged}
+              />
+            </div>
+          </>
+        ) : project === null ? (
           <div className="p-6 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyProjects")}</div>
         ) : (
           <>
             <header className="flex shrink-0 flex-col gap-2 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-4 py-2">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h1 className="truncate text-sm font-semibold tracking-tight">{project.name}</h1>
+                  <h1 className="flex items-center gap-2 truncate text-sm font-semibold tracking-tight">
+                    <span className="truncate">{project.name}</span>
+                    <EventChainStatusBadge
+                      locale={locale}
+                      stage={project.manualStage ?? projectStatuses.get(project.id)?.stage ?? "planning"}
+                      label={project.manualStage !== null && project.manualStage !== undefined ? project.manualStatusLabel : projectStatuses.get(project.id)?.label}
+                      testId="project-header-status-badge"
+                      title={uiT(locale, "chains.projectBadgeHint")}
+                    />
+                  </h1>
                   <p className="mt-0.5 truncate text-[11px] text-[var(--ci-text-muted)]">{project.description || uiT(locale, "projects.descPlaceholder")}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
                   <div className="ci-seg-group" role="group">
-                  <button type="button" onClick={() => setView("timeline")} className={`${TAB} ${view === "timeline" ? "ci-seg-btn-active" : ""}`}>{uiT(locale, "projects.timeline")}</button>
-                  <button type="button" onClick={() => setView("comparison")} className={`${TAB} ${view === "comparison" ? "ci-seg-btn-active" : ""}`}>{uiT(locale, "projects.comparison")}</button>
+                    <button type="button" onClick={() => setView("chains")} className={`${TAB} ${view === "chains" ? "ci-seg-btn-active" : ""}`}>{uiT(locale, "chains.chainsView")}</button>
+                    <button type="button" onClick={() => setView("timeline")} className={`${TAB} ${view === "timeline" ? "ci-seg-btn-active" : ""}`}>{uiT(locale, "projects.timeline")}</button>
+                    <button type="button" onClick={() => setView("comparison")} className={`${TAB} ${view === "comparison" ? "ci-seg-btn-active" : ""}`}>{uiT(locale, "projects.comparison")}</button>
                   </div>
                   <button type="button" onClick={openCopilotTable} className={BUTTON}>{uiT(locale, "projects.askCopilotTable")}</button>
                   <button type="button" onClick={() => setShowAdjust((value) => !value)} aria-pressed={showAdjust} className={BUTTON}>{uiT(locale, "projects.manualAdjust")}</button>
@@ -102,10 +287,30 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                 <button type="button" onClick={saveSetName} className={BUTTON}>{uiT(locale, "projects.setSave")}</button>
                 <button type="button" onClick={() => projectActions.setProjectIgnored(project.id, project.isIgnored !== true)} className={BUTTON}>{uiT(locale, project.isIgnored === true ? "projects.restoreProject" : "projects.ignoreProject")}</button>
               </div>
+              {view === "chains" ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  <button type="button" data-testid="new-event-chain-btn" className={BUTTON} onClick={() => setCreatingChain((value) => !value)}>{uiT(locale, "chains.newChain")}</button>
+                  <button type="button" className={BUTTON} onClick={() => setQuickAddOpen((value) => !value)}>{uiT(locale, "chains.addStandalone")}</button>
+                  {renderSortToolbar()}
+                </div>
+              ) : null}
+              {view === "chains" ? renderChainForms() : null}
             </header>
             <ProjectManualAdjustDrawer project={project} emails={emails} linkedEmails={linkedEmails} locale={locale} open={showAdjust} />
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              {view === "comparison" ? <ProjectComparisonTable project={project} locale={locale} /> : (
+              {view === "comparison" ? <ProjectComparisonTable project={project} locale={locale} /> : view === "chains" ? (
+                <EventChainListPanel
+                  locale={locale}
+                  chains={projectChains}
+                  nodesByChain={nodesByChain}
+                  projects={projects}
+                  allChains={visibleChains}
+                  emailsById={emailsById}
+                  sortMode={sortMode}
+                  viewProjectId={project.id}
+                  onChanged={onChanged}
+                />
+              ) : (
                 linkedEmails.length === 0 ? (
                   <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyTimeline")}</p>
                 ) : (

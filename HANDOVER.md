@@ -62,7 +62,7 @@ Radius `0–4px`, 1px hairlines, monochrome base, semantic color only for verifi
 
 ### Recent Runtime Surfaces / 近期运行时接口面
 
-- `src/ui/copilot/copilotToolSpecs.ts` — `COPILOT_TOOL_SPECS`, eleven tools at v0.1.6, single source of truth.
+- `src/ui/copilot/copilotToolSpecs.ts` — `COPILOT_TOOL_SPECS`, thirteen tools at v0.1.7, single source of truth.
 - `buildToolProtocolSection()` — generated system-prompt tool list.
 - `read_manual` — optional `source: "manual" | "ai_spec"`.
 - `organize_project_table` — optional `setName`.

@@ -7,7 +7,7 @@ import {
   type SlotName,
 } from "../types/config";
 import type { EmailCursor } from "../types/adapter";
-import type { ExtractedItem, StoredEmail, StoredReport } from "../types/email";
+import type { EventChainRecord, EventNodeRecord, ExtractedItem, StoredEmail, StoredReport } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
 import { sanitizeEditableDirective } from "./prompts";
@@ -75,6 +75,8 @@ export class CleverInboxStore extends Dexie {
   checkpoints!: Table<GlobalCheckpointRecord, string>;
   chat_deltas!: Table<ChatDeltaRecord, string>;
   chat_delta_chunks!: Table<ChatDeltaEmailChunkRecord, string>;
+  event_chains!: Table<EventChainRecord, string>;
+  event_nodes!: Table<EventNodeRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -154,6 +156,25 @@ export class CleverInboxStore extends Dexie {
       checkpoints: "&id, createdAt",
       chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
       chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+    });
+    this.version(7).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+      event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
+      event_nodes: "&id, chainId, emailId, source, occurredAt",
     });
   }
   private async resolveMaxTagsPerEmail(): Promise<number> {
@@ -446,15 +467,17 @@ export class CleverInboxStore extends Dexie {
       return { deletedEmails: 0, deletedItems: 0 };
     }
     const isBefore = (ts: number): boolean => beforeTs === undefined || ts < beforeTs;
-    return this.transaction("rw", this.emails, this.items, this.config, async () => {
+    return this.transaction("rw", this.emails, this.items, this.config, this.event_chains, this.event_nodes, async () => {
       let deletedEmails = 0;
       let deletedItems = 0;
+      const deletedEmailIdSet = new Set<string>();
       if (!hasRules && !hasPriorities) {
         for (const email of await this.emails.toArray()) {
           if (onlyIgnored && !email.isIgnored) continue;
           if (!isBefore(email.receivedAt)) continue;
           deletedItems += await this.items.where("emailId").equals(email.id).delete();
           await this.emails.delete(email.id);
+          deletedEmailIdSet.add(email.id);
           deletedEmails += 1;
         }
         if (onlyIgnored) {
@@ -465,6 +488,7 @@ export class CleverInboxStore extends Dexie {
             }
           }
         }
+        await this.pruneEventChainsForDeletedEmails(deletedEmailIdSet);
         return { deletedEmails, deletedItems };
       }
       const priorityRuleIds = new Set<string>();
@@ -494,9 +518,11 @@ export class CleverInboxStore extends Dexie {
           if (!email || !isBefore(email.receivedAt)) continue;
           if (onlyIgnored && !email.isIgnored) continue;
           await this.emails.delete(emailId);
+          deletedEmailIdSet.add(emailId);
           deletedEmails += 1;
         }
       }
+      await this.pruneEventChainsForDeletedEmails(deletedEmailIdSet);
       return { deletedEmails, deletedItems };
     });
   }
@@ -593,5 +619,80 @@ export class CleverInboxStore extends Dexie {
       await this.chat_delta_chunks.where("sessionId").equals(sessionId).delete();
       await this.chat_deltas.where("sessionId").equals(sessionId).delete();
     });
+  }
+  async listEventChains(opts?: { includeArchived?: boolean; projectId?: string | null }): Promise<EventChainRecord[]> {
+    const rows = await this.event_chains.toArray();
+    const includeArchived = opts?.includeArchived === true;
+    const projectFilter = opts?.projectId;
+    return rows
+      .filter((row) => {
+        if (!includeArchived && row.isArchived === true) return false;
+        if (projectFilter === undefined) return true;
+        return projectFilter === null ? row.projectId === null : row.projectId === projectFilter;
+      })
+      .sort((a, b) => a.manualRank - b.manualRank || b.lastActivityAt - a.lastActivityAt);
+  }
+  async listEventNodes(chainId?: string): Promise<EventNodeRecord[]> {
+    const rows = chainId === undefined
+      ? await this.event_nodes.toArray()
+      : await this.event_nodes.where("chainId").equals(chainId).toArray();
+    return rows.sort((a, b) => a.occurredAt - b.occurredAt || a.createdAt - b.createdAt);
+  }
+  async putEventChain(chain: EventChainRecord): Promise<EventChainRecord> {
+    await this.event_chains.put(chain);
+    return chain;
+  }
+  async putEventNode(node: EventNodeRecord): Promise<EventNodeRecord> {
+    await this.event_nodes.put(node);
+    return node;
+  }
+  async deleteEventNode(nodeId: string): Promise<void> {
+    const node = await this.event_nodes.get(nodeId);
+    if (node === undefined) return;
+    await this.transaction("rw", this.event_nodes, this.event_chains, async () => {
+      await this.event_nodes.delete(nodeId);
+      const chain = await this.event_chains.get(node.chainId);
+      if (chain === undefined) return;
+      const remaining = await this.event_nodes.where("chainId").equals(node.chainId).toArray();
+      const lastActivityAt = remaining.reduce((max, row) => Math.max(max, row.occurredAt), 0);
+      await this.event_chains.put({ ...chain, lastActivityAt: lastActivityAt > 0 ? lastActivityAt : chain.lastActivityAt, updatedAt: Date.now() });
+    });
+  }
+  async replaceAllEventChainsAndNodes(chains: readonly EventChainRecord[], nodes: readonly EventNodeRecord[]): Promise<void> {
+    await this.transaction("rw", this.event_chains, this.event_nodes, async () => {
+      await this.event_chains.clear();
+      await this.event_nodes.clear();
+      if (chains.length > 0) await this.event_chains.bulkPut([...chains]);
+      if (nodes.length > 0) await this.event_nodes.bulkPut([...nodes]);
+    });
+  }
+  private async pruneEventChainsForDeletedEmails(deletedEmailIds: ReadonlySet<string>): Promise<void> {
+    if (deletedEmailIds.size === 0) return;
+    const affectedChainIds = new Set<string>();
+    const nodes = await this.event_nodes.toArray();
+    for (const node of nodes) {
+      if (node.emailId !== null && deletedEmailIds.has(node.emailId)) {
+        affectedChainIds.add(node.chainId);
+        await this.event_nodes.delete(node.id);
+      }
+    }
+    for (const chain of await this.event_chains.toArray()) {
+      if (chain.boundEmailIds.some((id) => deletedEmailIds.has(id)) || chain.unboundEmailIds.some((id) => deletedEmailIds.has(id))) {
+        affectedChainIds.add(chain.id);
+      }
+    }
+    for (const chainId of affectedChainIds) {
+      const chain = await this.event_chains.get(chainId);
+      if (chain === undefined) continue;
+      const remaining = await this.event_nodes.where("chainId").equals(chainId).toArray();
+      if (remaining.length === 0) {
+        await this.event_chains.delete(chainId);
+        continue;
+      }
+      const lastActivityAt = remaining.reduce((max, row) => Math.max(max, row.occurredAt), 0);
+      const boundEmailIds = chain.boundEmailIds.filter((id) => !deletedEmailIds.has(id));
+      const unboundEmailIds = chain.unboundEmailIds.filter((id) => !deletedEmailIds.has(id));
+      await this.event_chains.put({ ...chain, boundEmailIds, unboundEmailIds, lastActivityAt: lastActivityAt > 0 ? lastActivityAt : chain.lastActivityAt, updatedAt: Date.now() });
+    }
   }
 }

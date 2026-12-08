@@ -1,6 +1,6 @@
 import type { MailAdapter } from "../types/adapter";
 import type { ModelSlotConfig, Rule, RulesConfig, SlotName } from "../types/config";
-import type { ExtractedItem, GenerateReportParams, StoredEmail, StoredReport, SyncProgressEvent, VerifyStatus } from "../types/email";
+import type { EventNodeSource, ExtractedItem, GenerateReportParams, StoredEmail, StoredReport, SyncProgressEvent, VerifyStatus } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import type { CleverInboxStore } from "./store";
 import type { LLMClientOptions } from "./llmClient";
@@ -11,6 +11,7 @@ import { CANONICAL_EVENT_STAGES, Tier1OutputSchema, Tier2OutputSchema, buildTier
 import { MAX_AI_TAGS_PER_RUN, MAX_TAGS_PER_EMAIL, sanitizeAiGeneratedTags } from "./tagHygiene";
 import { CoreEngineError, advancesGlobalCheckpoint, selectScopedData } from "./scopeFilter";
 import { markFailure, withVision, type RerunSnapshot } from "./runnerState";
+import { buildActiveEventChainsCatalog, listStandaloneReportNodes, neutralizeFenceMarkers } from "./eventChains";
 import { t } from "../i18n";
 const CONCURRENCY = 3;
 const MAX_INPUT_CHARS = 80_000;
@@ -85,6 +86,7 @@ async function runTier1(deps: RunnerDeps, config: RulesConfig, batchId: string, 
     directive: policies.stage1_screening.source === "default" ? undefined : policies.stage1_screening.directive,
     bootstrapPrompt: deps.getBootstrapPrompt?.(),
     nowIso,
+    activeEventChains: await buildActiveEventChainsCatalog(deps.store),
   }), Tier1OutputSchema, deps.llmOptions);
   const kept = output.atomic_events.filter((event) => {
     const rule = findRule(config, event.matched_rule_id);
@@ -159,6 +161,7 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
   }
   const tier2Slot = await resolveRequiredSlot(store, "tier2", true);
   const policies = await store.listPromptPolicies();
+  const activeEventChains = await buildActiveEventChainsCatalog(store);
   const finalItems: ExtractedItem[] = [];
   const aiTags = new Set<string>();
   for (let index = 0; index < eligible.length; index += 1) {
@@ -168,6 +171,7 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
       directive: policies.stage2_extraction.source === "default" ? undefined : policies.stage2_extraction.directive,
       bootstrapPrompt: deps.getBootstrapPrompt?.(),
       nowIso,
+      activeEventChains,
     }), Tier2OutputSchema, deps.llmOptions);
     const restored = verifyAndRestoreExtraction({ summary: output.summary, actionUrl: output.action_url ?? null, fields: output.fields ?? {},
       customFields: entry.rule?.custom_fields ?? [], rawPlainText: aiEmail.rawPlainText, linkMap: aiEmail.linkMap });
@@ -303,7 +307,7 @@ interface CompactItem {
   reason: string; importanceScore: number; deadline: string | null; actionUrl: string | null;
   fields: Record<string, unknown>; verifyMap: Record<string, VerifyStatus>;
   topicKey: string | null; chainTitle: string | null; canonicalStage: CanonicalEventStage | null;
-  statusLabel: string | null; residualNote: string | null;
+  statusLabel: string | null; residualNote: string | null; standaloneSource?: EventNodeSource;
 }
 function compactItem(item: ExtractedItem, sender: string, config: RulesConfig): CompactItem {
   const rule = findRule(config, item.ruleId);
@@ -349,17 +353,42 @@ export async function runGenerateReport(deps: RunnerDeps, params: GenerateReport
   const { store } = deps;
   const config = await store.getConfig(deps.initialLocale);
   const selection = await selectScopedData(store, params.timeScope, params.filters);
-  if (selection.items.length === 0) throw new CoreEngineError("engine.error.report_empty");
+  const standaloneFromTs = params.timeScope.mode === "date_range"
+    ? params.timeScope.fromTs
+    : params.timeScope.mode === "since_last_report"
+      ? (selection.latestPreviousReport?.coveredToTs ?? 0)
+      : selection.coveredFromTs;
+  const standaloneToTs = params.timeScope.mode === "date_range"
+    ? params.timeScope.toTs
+    : params.timeScope.mode === "since_last_report"
+      ? Date.now()
+      : selection.coveredToTs;
+  const standaloneNodes = await listStandaloneReportNodes(store, standaloneFromTs, standaloneToTs);
+  if (selection.items.length === 0 && standaloneNodes.length === 0) throw new CoreEngineError("engine.error.report_empty");
   const sorted = [...selection.items].sort((a, b) => b.importanceScore - a.importanceScore || b.receivedAt - a.receivedAt);
-  const compact = sorted.map((item) => compactItem(item, selection.emailMap.get(item.emailId)?.sender ?? "", config));
+  const compact: CompactItem[] = sorted.map((item) => compactItem(item, selection.emailMap.get(item.emailId)?.sender ?? "", config));
+  for (const entry of standaloneNodes) {
+    const { node, chain } = entry;
+    compact.push({
+      id: node.id, ruleId: null, ruleName: null, fixedBriefingPrefix: null,
+      receivedAt: node.occurredAt, sender: "", title: neutralizeFenceMarkers(node.title),
+      summary: neutralizeFenceMarkers(node.note ?? ""), reason: "", importanceScore: 5,
+      deadline: null, actionUrl: null, fields: {}, verifyMap: {},
+      topicKey: chain.topicKey, chainTitle: neutralizeFenceMarkers(chain.title),
+      canonicalStage: chain.canonicalStage, statusLabel: neutralizeFenceMarkers(chain.statusLabel),
+      residualNote: chain.residualNote !== undefined ? neutralizeFenceMarkers(chain.residualNote) : null,
+      standaloneSource: node.source,
+    });
+  }
   const truncatedCount = fitBudget(compact, params.maxInputChars ?? MAX_INPUT_CHARS);
+  const activeEventChains = await buildActiveEventChainsCatalog(store);
   const tier3Slot = await resolveRequiredSlot(store, "tier3", true);
   const policies = await store.listPromptPolicies();
   const nowIso = new Date().toISOString();
   const markdown = await callTextLLM(tier3Slot, buildTier3Messages(JSON.stringify(compact), config, {
     previousReport: selection.latestPreviousReport, customInstruction: params.customInstruction, truncatedCount,
     directive: policies.stage3_briefing.source === "default" ? undefined : policies.stage3_briefing.directive,
-    nowIso }), deps.llmOptions);
+    nowIso, activeEventChains }), deps.llmOptions);
   const createdAt = Date.now();
   const report: StoredReport = { id: `report_${createdAt}_${randomHex()}`, createdAt,
     batchId: params.timeScope.mode === "batch" ? params.timeScope.batchId : undefined, markdown,

@@ -121,6 +121,7 @@ export async function createGlobalCheckpoint(
   const memoriesJson = JSON.stringify(getMemorySnapshot());
   const projectsJson = JSON.stringify(getProjectsSnapshot());
   const accountAiMinDates = getAccountAiMinDates();
+  const [eventChains, eventNodes] = await Promise.all([store.event_chains.toArray(), store.event_nodes.toArray()]);
   const trimmedNote = note.trim();
   const record: GlobalCheckpointRecord = {
     id: `ckpt_${Date.now()}_${randomHex(4)}`,
@@ -132,6 +133,8 @@ export async function createGlobalCheckpoint(
     memoriesJson,
     projectsJson,
     accountAiMinDates,
+    eventChainsJson: JSON.stringify(eventChains),
+    eventNodesJson: JSON.stringify(eventNodes),
     ...(opts?.pinned === true ? { pinned: true } : {}),
   };
   return store.putCheckpoint(record);
@@ -225,6 +228,11 @@ export async function restoreGlobalCheckpoint(checkpointId: string, targetStore?
   await store.saveConfigWithSnapshot(restoredConfig, `Restore checkpoint: ${ckpt.note}`);
   memoryActions.replaceAllNotes(parseJsonArray(ckpt.memoriesJson));
   projectActions.replaceAllProjects(parseJsonArray(ckpt.projectsJson));
+  if (ckpt.eventChainsJson !== undefined && ckpt.eventNodesJson !== undefined) {
+    const chains = parseJsonArray(ckpt.eventChainsJson) as Parameters<CleverInboxStore["replaceAllEventChainsAndNodes"]>[0];
+    const nodes = parseJsonArray(ckpt.eventNodesJson) as Parameters<CleverInboxStore["replaceAllEventChainsAndNodes"]>[1];
+    await store.replaceAllEventChainsAndNodes(chains, nodes);
+  }
   replaceAccountAiMinDates(ckpt.accountAiMinDates);
   return ckpt;
 }

@@ -82,6 +82,20 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
     returns: "Visual diff confirmation card for stage directives and initial guidance; writes only after user clicks Confirm, with one-click rerun or data repair shortcuts",
   },
   {
+    name: "read_event_chains",
+    permission: "read-only",
+    args: "{ projectId?: string | null; onlyFreeChains?: boolean; stages?: (\"urgent\"|\"active\"|\"planning\"|\"mostly_done\"|\"completed\")[]; query?: string; onlyInactive14d?: boolean; includeNodes?: boolean; includeArchived?: boolean; limit?: number }",
+    summary: "Read tracked event chains and their progress nodes, including offline manual or assistant progress nodes, partitioned active first. Supports project, free-chain, stage, fuzzy text, and 14-day inactive filters.",
+    returns: "Partitioned event chain summaries with project status, status badges, 14-day inactive flags, and recent node timelines. Mail-derived text is fenced as untrusted data.",
+  },
+  {
+    name: "propose_event_chain_update",
+    permission: "propose-then-confirm",
+    args: "{ rationale?: string; operations: ({ action: \"add_standalone_event\"|\"update_chain_status\"|\"update_project_status\"|\"create_chain\"|\"rename_chain\"|\"archive_chain\"|\"merge_chains\"|\"bind_emails\"|\"unbind_emails\"|\"move_and_reorder\"; ... })[] } (a single flat action object is also accepted)",
+    summary: "Prepare event chain changes: log offline progress, update chain or project status, create, rename, archive, merge, bind or unbind messages, and move chains between projects with ordering.",
+    returns: "A localized confirmation card listing every operation. On confirm the changes are written and a one-click undo plus conversation rollback snapshot are retained. Original mail is never deleted.",
+  },
+  {
     name: "propose_data_repair",
     permission: "propose-then-confirm",
     args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\"|\"clean_tags_only\"|\"config_checkpoint_only\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"overwriteManualLocks?\":boolean,\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",

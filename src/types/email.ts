@@ -1,6 +1,7 @@
 import type { RulesConfig } from "./config";
 import type { I18nKey } from "./i18n";
 import type { AttachmentMeta, EmailMeta, LargeImage } from "./adapter";
+import type { CanonicalEventStage } from "../core/prompts";
 
 export type SpecialEmailType = "normal" | "otp_fasttrack" | "image_only";
 
@@ -59,6 +60,43 @@ export interface ExtractedItem {
   isParseFallback?: boolean;
   isIgnored: boolean;
   ext: Record<string, unknown>;
+}
+
+export type EventNodeSource = "email" | "manual" | "copilot";
+export type EventChainSortMode = "manual" | "urgency" | "recent";
+
+export interface EventChainRecord {
+  id: string;
+  topicKey: string;
+  title: string;
+  projectId: string | null;
+  canonicalStage: CanonicalEventStage;
+  statusLabel: string;
+  statusManualOverride?: boolean;
+  statusUpdatedAt?: number;
+  residualNote?: string;
+  manualRank: number;
+  isArchived?: boolean;
+  boundEmailIds: string[];
+  unboundEmailIds: string[];
+  lastActivityAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EventNodeRecord {
+  id: string;
+  chainId: string;
+  emailId: string | null;
+  itemId?: string | null;
+  source: EventNodeSource;
+  title: string;
+  note?: string;
+  occurredAt: number;
+  stageAfter?: CanonicalEventStage;
+  statusLabelAfter?: string;
+  residualNoteAfter?: string;
+  createdAt: number;
 }
 
 export interface StoredReport {

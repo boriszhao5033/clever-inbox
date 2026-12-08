@@ -86,6 +86,29 @@ export {
   getRegisteredLocales,
   t,
 } from "./i18n";
+export {
+  INACTIVE_CHAIN_THRESHOLD_MS,
+  getStagePartitionTier,
+  sortPartitionedChains,
+  sortPartitionedProjects,
+  reorderChainsInPartition,
+  computeProjectEffectiveStatus,
+  isChainInactive14Days,
+  stageUrgencyWeight,
+  isCanonicalEventStage,
+  defaultStageLabel,
+  normalizeTopicKey,
+  topicKeyFromSubject,
+  neutralizeFenceMarkers,
+  buildActiveEventChainsCatalog,
+  listStandaloneReportNodes,
+} from "./core/eventChains";
+export type {
+  ProjectStatusSource,
+  ProjectEffectiveStatus,
+  StandaloneReportNode,
+  EventChainsCatalogOptions,
+} from "./core/eventChains";
 export { createDefaultConfig, getBootstrapPrompt } from "./presets/defaultRules";
 
 export * from "./types/adapter";

@@ -4,6 +4,8 @@
   type ChatDeltaRecord,
   type ChatEmailDeltaSnapshot,
   type CleverInboxStore,
+  type EventChainRecord,
+  type EventNodeRecord,
   type ExtractedItem,
   type PromptPolicyRecord,
   type PromptStageId,
@@ -37,6 +39,7 @@ export interface RecordChatTurnDeltaInput {
   captureRulesConfig?: boolean;
   captureMemories?: boolean;
   captureProjects?: boolean;
+  captureEventChains?: boolean;
   captureAccountDates?: boolean;
   affectedEmailIds?: readonly string[];
   preCapturedEmails?: ChatEmailDeltaSnapshot[];
@@ -107,6 +110,14 @@ function parseItems(text: string): ExtractedItem[] {
   } catch {
     return [];
   }
+}
+
+function parseEventChains(text: string | undefined): EventChainRecord[] {
+  return parseJsonArray(text) as EventChainRecord[];
+}
+
+function parseEventNodes(text: string | undefined): EventNodeRecord[] {
+  return parseJsonArray(text) as EventNodeRecord[];
 }
 
 function parseOverride(text: string): EmailManualOverride | null {
@@ -294,6 +305,12 @@ export async function recordChatTurnDelta(input: RecordChatTurnDeltaInput): Prom
     record.prevProjectsJson = JSON.stringify(getProjectsSnapshot());
     captured = true;
   }
+  if (input.captureEventChains === true) {
+    const [chains, nodes] = await Promise.all([store.event_chains.toArray(), store.event_nodes.toArray()]);
+    record.prevEventChainsJson = JSON.stringify(chains);
+    record.prevEventNodesJson = JSON.stringify(nodes);
+    captured = true;
+  }
   if (input.captureAccountDates === true) {
     record.prevAccountAiMinDates = getAccountAiMinDates();
     captured = true;
@@ -426,6 +443,9 @@ async function applyDelta(store: CleverInboxStore, delta: ChatDeltaRecord): Prom
   }
   if (delta.prevProjectsJson !== undefined) {
     projectActions.replaceAllProjects(parseJsonArray(delta.prevProjectsJson));
+  }
+  if (delta.prevEventChainsJson !== undefined && delta.prevEventNodesJson !== undefined) {
+    await store.replaceAllEventChainsAndNodes(parseEventChains(delta.prevEventChainsJson), parseEventNodes(delta.prevEventNodesJson));
   }
   if (delta.prevAccountAiMinDates !== undefined) {
     replaceAccountAiMinDates(delta.prevAccountAiMinDates);

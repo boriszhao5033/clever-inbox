@@ -9,7 +9,7 @@ Clever Inbox / 智件箱 core engineering rules.
 ﻿
 ## Documentation Index / 文档索引（v0.1.6）
 
-- **AI 权威接口规范 / Authoritative AI contract:** [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md). Covers the original-mail safety rule, untrusted email fence, two permission levels, all 11 Copilot tools, data entities, ignore gate, pipeline prompts, and export bundles. When tool inputs, data entities, or pipeline outputs change, update this file in the same commit.
+- **AI 权威接口规范 / Authoritative AI contract:** [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md). Covers the original-mail safety rule, untrusted email fence, two permission levels, all 13 Copilot tools, data entities, ignore gate, pipeline prompts, and export bundles. When tool inputs, data entities, or pipeline outputs change, update this file in the same commit.
 - **Built-in bilingual manuals / 内置双语手册:** `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md`. They must stay free of developer jargon and must not leak internal field names.
 - **Runtime tool registry / 运行时工具注册表:** `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`) is the single source of truth. The system prompt and `TOOL_NAMES` derive from it; do not add a parallel tool list.
 - **Architecture and workspace docs / 架构与工作区文档:** `README.md`, `README.zh-CN.md`, `SPEC.md`, `UI_SPEC.md`, `UI_CONTRACT.md`, `HANDOVER.md`. Keep version numbers at v0.1.6 and keep the real source tree in sync.

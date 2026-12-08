@@ -53,6 +53,8 @@ import {
 } from "./runtime";
 import { getCleanupEpoch, monitoredFetch } from "./runtimeSupport";
 import { getTokenSnapshot } from "../state/tokenStore";
+import { getProjectsSnapshot } from "../state/projectStore";
+import { reconcileEventChains } from "./eventChainService";
 import {
   getEmailOverride,
   getOverridesSnapshot,
@@ -980,6 +982,12 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
         const validIds = new Set((await targetStore.emails.toCollection().primaryKeys()).map(String));
         pruneOrphanOverrides(validIds);
       }
+    }
+    if (!controller.signal.aborted) {
+      await reconcileEventChains(targetStore, {
+        projects: usingDefaultStore ? getProjectsSnapshot() : [],
+        outputLanguage: config.global.output_language,
+      });
     }
     if (controller.signal.aborted) flags.cancelled = true;
   } catch (error) {

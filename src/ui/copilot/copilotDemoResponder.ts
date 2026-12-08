@@ -172,6 +172,26 @@ function promptUpdateCall(prompt: string, locale: LocaleCode): PlannedToolCall {
     },
   };
 }
+function eventChainReadCall(input: DemoInput): PlannedToolCall {
+  return {
+    tool: "read_event_chains",
+    args: {
+      includeNodes: true,
+      limit: 10,
+      ...(input.viewport.active_project_id !== null ? { projectId: input.viewport.active_project_id } : { onlyFreeChains: true }),
+    },
+  };
+}
+function standaloneProgressCall(input: DemoInput): PlannedToolCall {
+  const title = compact(input.userPrompt).slice(0, 60) || "Offline progress";
+  return {
+    tool: "propose_event_chain_update",
+    args: {
+      rationale: compact(input.userPrompt).slice(0, 200),
+      operations: [{ action: "add_standalone_event", title, note: compact(input.userPrompt) }],
+    },
+  };
+}
 function dataRepairCall(prompt: string, locale: LocaleCode): PlannedToolCall {
   const zh = locale.startsWith("zh");
   return {
@@ -191,6 +211,8 @@ function callForPrompt(input: DemoInput): PlannedToolCall | null {
   if (has(prompt, /read memory|view memory|查看记忆|读取记忆/)) return memoryReadCall(input.userPrompt, input);
   if (has(prompt, /remember|preference|save note|记住|偏好|保存.*(笔记|记忆)|记忆/)) return memoryWriteCall(input.userPrompt);
   if (has(prompt, /数据修复|修复数据|重新清洗|重洗|repair data|reclean|标签.*(不对|乱|错)|tag.*(wrong|messy|incorrect)/)) return dataRepairCall(input.userPrompt, input.locale);
+  if (has(prompt, /event chain|event chains|chain progress|事件链/)) return eventChainReadCall(input);
+  if (has(prompt, /offline progress|log progress|record progress|线下.*进展|手动.*进展|记录.*进展/)) return standaloneProgressCall(input);
   if (has(prompt, /prompt|提示词|指令|摘要风格|摘要总|筛选风格|提取.*(不对|不准)|简报风格|标签.*(不对|乱|错)/)) return promptUpdateCall(input.userPrompt, input.locale);
   if (has(prompt, /rule|category|tag|filter|规则|分类|标签|筛选/)) return ruleCall(input.userPrompt);
   if (has(prompt, /table|compare|project|表格|对比|专项|项目/)) return tableCall(input);
@@ -204,6 +226,7 @@ function finalReply(input: DemoInput): string {
     return `From the built-in manual:\n\n${input.lastResult.content}`;
   }
   if (input.lastResult.tool === "search_local_emails") return input.lastResult.content;
+  if (input.lastResult.tool === "read_event_chains") return input.lastResult.content;
   if (input.lastResult.tool === "read_memory") {
     return `From your memory notepad:\n\n${input.lastResult.content}`;
   }

@@ -1,9 +1,9 @@
 import { extractDirtyJson, uiT } from "../../index";
-import type { ChatMessage, ExtractedItem, LocaleCode, RulesConfig, StoredEmail } from "../../index";
+import type { ChatMessage, EventChainRecord, EventNodeRecord, ExtractedItem, LocaleCode, RulesConfig, StoredEmail } from "../../index";
 import {
   COPILOT_WATCHDOG_MS, callSlotText, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
 } from "../services/copilotRuntime";
-import { queries, getAccountAiMinDates } from "../services/runtime";
+import { queries, getAccountAiMinDates, store } from "../services/runtime";
 import { chatActions, createTurn, findSession, type ChatTurn, type ReadToolTrace, type ToolName, type ToolProposal } from "../state/chatStore";
 import { getMemorySnapshot, type MemoryNote } from "../state/memoryStore";
 import { getEmailOverride, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
@@ -171,6 +171,23 @@ export async function runCopilotTurn(params: {
         diagnostics.selectedEmailItems = mergeEmailItemsWithOverride(selected, ownItems, override);
         diagnostics.selectedEmailLocked = override?.user_locked === true || ownItems.some((item) => item.ext["user_locked"] === true);
         diagnostics.selectedEmailExtraTags = override?.extraTags ?? [];
+      }
+      const [eventChains, eventNodes] = await Promise.all([store.event_chains.toArray(), store.event_nodes.toArray()]);
+      const activeProjectId = getUiSnapshot().viewportContext.active_project_id;
+      const relatedChains: EventChainRecord[] = [];
+      for (const chain of eventChains) {
+        const projectMatch = activeProjectId !== null && chain.projectId === activeProjectId;
+        const emailMatch = selected !== null && eventNodes.some((node) => node.chainId === chain.id && node.emailId === selected.id);
+        if (projectMatch || emailMatch) relatedChains.push(chain);
+      }
+      if (relatedChains.length > 0) {
+        diagnostics.selectedEmailEventChains = relatedChains.slice(0, 8).map((chain) => ({
+          chain,
+          nodes: eventNodes
+            .filter((node: EventNodeRecord) => node.chainId === chain.id)
+            .sort((a, b) => a.occurredAt - b.occurredAt)
+            .slice(-5),
+        }));
       }
       const context = buildCopilotContext(locale, selected, diagnostics);
       const live = await hasLiveSlotKey("chat");

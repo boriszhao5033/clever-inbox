@@ -645,3 +645,28 @@ button:focus-visible {
 .dark .dark\:hover\:bg-neutral-800:hover {
   background-color: var(--ci-bg-hover);
 }
+
+/* Event chain status pills and cards */
+.ci-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--ci-border-default);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.ci-status-pill-btn { cursor: pointer; background: transparent; }
+.ci-status-pill-btn:hover { filter: brightness(0.97); }
+.ci-status-urgent { background: var(--ci-danger-bg); border-color: var(--ci-danger-border); color: var(--ci-danger-text); }
+.ci-status-active { background: var(--accent-subtle-bg); border-color: var(--accent-border); color: var(--accent-text); }
+.ci-status-planning { background: var(--ci-warn-bg); border-color: var(--ci-warn-border); color: var(--ci-warn-text); }
+.ci-status-mostly_done { background: var(--ci-info-bg); border-color: var(--ci-info-border); color: var(--ci-info-text); }
+.ci-status-completed { background: var(--ci-success-bg); border-color: var(--ci-success-border); color: var(--ci-success-text); }
+.ci-status-stale { border-style: dashed; color: var(--ci-text-secondary); background: transparent; }
+.ci-chain-card { border: 1px solid var(--ci-border-default); background: var(--ci-bg-canvas); }
+.ci-chain-node { border-left: 2px solid var(--ci-border-default); padding-left: 8px; }
+.ci-chain-handle { cursor: grab; color: var(--ci-text-muted); user-select: none; }
+.ci-chain-residual { color: var(--ci-warn-text); font-size: 11px; }

@@ -28,6 +28,19 @@ const TITLE_KEYS: Record<StateChangingTool, UiKey> = {
   propose_local_cleanup: "tool.purgeTitle",
   propose_prompt_update: "tool.promptUpdateTitle",
   propose_data_repair: "tool.dataRepairTitle",
+  propose_event_chain_update: "tool.eventChainTitle",
+};
+const EVENT_CHAIN_ACTION_KEYS: Record<string, UiKey> = {
+  add_standalone_event: "tool.eventChainAction.add_standalone_event",
+  update_chain_status: "tool.eventChainAction.update_chain_status",
+  update_project_status: "tool.eventChainAction.update_project_status",
+  create_chain: "tool.eventChainAction.create_chain",
+  rename_chain: "tool.eventChainAction.rename_chain",
+  archive_chain: "tool.eventChainAction.archive_chain",
+  merge_chains: "tool.eventChainAction.merge_chains",
+  bind_emails: "tool.eventChainAction.bind_emails",
+  unbind_emails: "tool.eventChainAction.unbind_emails",
+  move_and_reorder: "tool.eventChainAction.move_and_reorder",
 };
 const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   pending: "tool.badgePending",
@@ -139,6 +152,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   const isCleanup = proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge";
   const isPromptUpdate = proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update";
   const isDataRepair = proposal.kind === "data_repair" || proposal.tool === "propose_data_repair";
+  const isEventChainUpdate = proposal.kind === "event_chain_update" || proposal.tool === "propose_event_chain_update";
   const payload = proposal.payload;
   const emailCount = numberOf(payload["emailCount"]);
   const stageCounts = recordOf(payload["stageCounts"]);
@@ -152,12 +166,11 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   async function confirm(): Promise<void> {
     if (isApplying) return;
     if (onConfirm !== undefined) { onConfirm(selected, rerun ?? undefined); return; }
-    if (sessionId === undefined || turnId === undefined) return;
     setIsApplying(true);
     try {
       await applyProposal(proposal, locale, {
-        sessionId,
-        turnId,
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        ...(turnId !== undefined ? { turnId } : {}),
         selectedOpIndices: selected,
         ...(rerun !== null ? { rerun } : {}),
       });
@@ -318,7 +331,34 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       </div>
     );
   }
+  function renderEventChainBody(): JSX.Element {
+    const operations = listOf(payload["operations"]).map(recordOf);
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
+          <p className="text-[var(--ci-text-secondary)]">{proposal.rationale}</p>
+        ) : null}
+        <span className="font-medium">{uiT(locale, "tool.eventChainOps", { count: operations.length })}</span>
+        <ul className="list-disc pl-4">
+          {operations.map((operation, index) => {
+            const action = textOf(operation["action"]);
+            const labelKey = EVENT_CHAIN_ACTION_KEYS[action] ?? "tool.eventChainTitle";
+            const target = textOf(operation["chainTitle"]) || textOf(operation["title"]) || textOf(operation["chainId"]) || textOf(operation["projectId"]) || textOf(operation["topicKey"]);
+            const stage = textOf(operation["canonicalStage"]);
+            return (
+              <li key={`ec_${index}`} className="truncate">
+                <span className="font-medium">{uiT(locale, labelKey)}</span>
+                {target.length > 0 ? ` · ${target}` : ""}
+                {stage.length > 0 ? ` · ${uiT(locale, "tool.eventChainStage", { stage })}` : ""}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  }
   function renderBody(): JSX.Element {
+    if (isEventChainUpdate) return renderEventChainBody();
     if (isPromptUpdate) return renderPromptBody();
     if (isDataRepair) return renderDataRepairBody();
     if (proposal.tool === "propose_rule_patch") {
@@ -391,7 +431,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   const confirmDisabled = isApplying
     || (proposal.tool === "propose_rule_patch" && selected.length === 0)
     || (isCleanup && emailCount === 0)
-    || (isPromptUpdate && updates.length === 0 && proposal.bootstrapUpdate === undefined);
+    || (isPromptUpdate && updates.length === 0 && proposal.bootstrapUpdate === undefined)
+    || (isEventChainUpdate && listOf(payload["operations"]).length === 0);
   return (
     <div className="mt-2 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">

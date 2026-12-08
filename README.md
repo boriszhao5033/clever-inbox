@@ -31,7 +31,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 - **Projects** — Project-set tree grouping, ignored-project folding, timeline and comparison-table views, protected inline edits, and manual column/email management.
 - **Data Center** — Secret-free exports, body backfill, briefing history, four-stage local cleanup, duplicate-prevention records, workspace backup, smart layered or full Data Repair, and one-click tag cleanup.
 - **Settings** — Kilo-style two-column searchable settings across seven modules: keys, models, appearance, account AI scope, usage guard, local rerun maintenance, and Cleaning & Briefing Instructions.
-- **Global Copilot** — Multi-session chat, context watermark and compression, scoped long-term memory, eleven registered tools, instruction diagnosis with visual diffs, configuration checkpoints, chat-turn rollback, confirmation cards, and undo.
+- **Global Copilot** — Multi-session chat, context watermark and compression, scoped long-term memory, thirteen registered tools, instruction diagnosis with visual diffs, configuration checkpoints, chat-turn rollback, confirmation cards, and undo.
 
 ## Carbon Visual Tokens & Layout
 
@@ -175,7 +175,7 @@ Bulk maintenance is exposed separately as `store.purgeByFilter(filter)`. Read-on
 
 - the original-mail zero-mutation rule and untrusted email fence;
 - the `read-only` and `propose-then-confirm` permission model and the five-call circuit breaker;
-- all eleven registered tools with exact input shapes and return behavior;
+- all thirteen registered tools with exact input shapes and return behavior;
 - every core data entity the AI may read or change;
 - Tier 1, Tier 2, Tier 3, compact-HTML, micro-summary, and export-bundle schemas.
 

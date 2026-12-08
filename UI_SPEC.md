@@ -224,7 +224,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 
 ### 8.4 Copilot Tool Registry / Copilot 工具注册表
 
-`src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the eleven tools. `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt tool list from it. `copilotTools.ts` derives `TOOL_NAMES` from the same registry.
+`src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the thirteen tools. `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt tool list from it. `copilotTools.ts` derives `TOOL_NAMES` from the same registry.
 
 - `read_manual`: optional `source: "manual" | "ai_spec"`; default user manual. Ordinary prompts such as “Read the manual” stay on the manual.
 - `read_memory`: exact id or fuzzy title/scope/content match, at most 6 notes.

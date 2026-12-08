@@ -134,6 +134,8 @@ export interface GlobalCheckpointRecord {
   memoriesJson: string;
   projectsJson: string;
   accountAiMinDates: Record<string, string>;
+  eventChainsJson?: string;
+  eventNodesJson?: string;
   pinned?: boolean;
 }
 
@@ -171,6 +173,8 @@ export interface ChatDeltaRecord {
   prevRulesConfig?: RulesConfig;
   prevMemoriesJson?: string;
   prevProjectsJson?: string;
+  prevEventChainsJson?: string;
+  prevEventNodesJson?: string;
   prevAccountAiMinDates?: Record<string, string>;
   affectedEmails?: ChatEmailDeltaSnapshot[];
   affectedEmailCount?: number;
