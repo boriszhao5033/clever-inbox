@@ -22,6 +22,7 @@ import {
   type BackfillProgressOptions,
 } from "./bodyBackfillService";
 import { forceReprocessEmails } from "./reprocessService";
+import { cancelAllActiveTranslations } from "./emailTranslationService";
 import { isEmailPartialError } from "./emailBodyStore";
 import {
   DETECTED_BROWSER_LOCALE, PHASE_KEYS, cleanupAbortedEmails, collectAvailableAccounts,
@@ -220,6 +221,7 @@ export function trackActiveJobPromise<T>(task: Promise<T>): Promise<T> {
   return task;
 }
 export async function stopAndDrainActiveJob(): Promise<void> {
+  cancelAllActiveTranslations();
   stopActiveJob();
   const pending = activeJobPromise;
   if (pending !== null) await pending.catch(() => undefined);

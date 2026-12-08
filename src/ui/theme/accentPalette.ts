@@ -311,6 +311,48 @@ export function deriveAccentVariables(rawHex: string, isDark: boolean): AccentCs
   };
 }
 
+export interface TagPillPalette {
+  readonly backgroundColor: string;
+  readonly borderColor: string;
+  readonly color: string;
+}
+
+function parseRgbaString(value: string): { rgb: RgbColor; alpha: number } {
+  const match = /rgba?\(([^)]+)\)/.exec(value);
+  if (match === null) return { rgb: hexToRgb(value), alpha: 1 };
+  const parts = (match[1] ?? "").split(",").map((part) => Number(part.trim()));
+  const alphaPart = parts[3];
+  return {
+    rgb: { r: parts[0] ?? 0, g: parts[1] ?? 0, b: parts[2] ?? 0 },
+    alpha: typeof alphaPart === "number" && Number.isFinite(alphaPart) ? alphaPart : 1,
+  };
+}
+
+function blendOverHex(rgbaValue: string, canvasHex: string): string {
+  const { rgb, alpha } = parseRgbaString(rgbaValue);
+  const canvas = hexToRgb(canvasHex);
+  return rgbToHex({
+    r: rgb.r * alpha + canvas.r * (1 - alpha),
+    g: rgb.g * alpha + canvas.g * (1 - alpha),
+    b: rgb.b * alpha + canvas.b * (1 - alpha),
+  });
+}
+
+export function deriveTagPillPalette(hexColor: string, isDark: boolean): TagPillPalette {
+  const variables = deriveAccentVariables(hexColor, isDark);
+  const backgroundColor = variables["--accent-subtle-bg"];
+  const borderColor = variables["--accent-border"];
+  const effectiveBackground = blendOverHex(backgroundColor, isDark ? DARK_CANVAS : LIGHT_CANVAS);
+  const seedText = variables["--accent-text"];
+  let color = seedText;
+  if (contrastRatio(seedText, effectiveBackground) < 4.5) {
+    const base = rgbToHsl(hexToRgb(seedText));
+    const adjusted = adjustLightnessForContrast(base, base.l, effectiveBackground, 4.5, isDark ? 1 : -1);
+    color = rgbToHex(hslToRgb(adjusted));
+  }
+  return { backgroundColor, borderColor, color };
+}
+
 export function applyAccentVariablesToDocument(
   rawHex: string,
   isDark: boolean,

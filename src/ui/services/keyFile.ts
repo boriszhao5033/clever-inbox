@@ -10,6 +10,7 @@ export const ALL_SLOTS: readonly SlotName[] = [
   "config_optimize",
   "chat",
   "data_repair",
+  "email_translate",
 ];
 
 export const KEY_TEMPLATE_FILENAME = "clever-inbox.keys.json";
@@ -29,7 +30,8 @@ const BLANK_TEMPLATE = `{
     "rule_plan": { "usePrimarySlot": true, "baseUrl": "", "apiKey": "", "model": "" },
     "config_optimize": { "usePrimarySlot": true, "baseUrl": "", "apiKey": "", "model": "" },
     "chat": { "usePrimarySlot": true, "baseUrl": "", "apiKey": "", "model": "" },
-    "data_repair": { "usePrimarySlot": true, "baseUrl": "", "apiKey": "", "model": "" }
+    "data_repair": { "usePrimarySlot": true, "baseUrl": "", "apiKey": "", "model": "" },
+    "email_translate": { "usePrimarySlot": true, "baseUrl": "", "apiKey": "", "model": "" }
   }
 }
 `;

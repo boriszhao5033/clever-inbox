@@ -453,6 +453,7 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
     );
 
     await bulkDeleteEmailBodyExts([...bodyIds], targetBodyDb);
+    await targetStore.deleteEmailTranslationsForEmails(ids);
 
     if (params.mode === "hard_clear" && deletedEmails > 0) {
       const minByAccount = new Map<string, number>();

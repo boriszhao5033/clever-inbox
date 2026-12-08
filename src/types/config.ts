@@ -40,6 +40,7 @@ export const RuleSchema = z.object({
   display_mode: DisplayModeSchema,
   custom_fields: z.array(CustomFieldSchema),
   color: z.string().min(1).optional(),
+  fixed_briefing_prefix: z.boolean().optional(),
 });
 export type Rule = z.infer<typeof RuleSchema>;
 
@@ -102,6 +103,7 @@ export const SlotNameSchema = z.enum([
   "config_optimize",
   "chat",
   "data_repair",
+  "email_translate",
 ]);
 export type SlotName = z.infer<typeof SlotNameSchema>;
 

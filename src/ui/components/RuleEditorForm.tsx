@@ -9,7 +9,8 @@ import {
   type RulePriority,
 } from "../../index";
 import { engine, formatCoreError, queries } from "../services/runtime";
-import { safeColor, slugifyKey, SWATCHES } from "./ruleFormHelpers";
+import { safeColor, slugifyKey } from "./ruleFormHelpers";
+import { TagColorPicker } from "./TagColorPicker";
 
 export interface RuleEditorFormProps {
   locale: LocaleCode;
@@ -47,6 +48,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
   const [priority, setPriority] = useState<RulePriority>(rule?.priority ?? "medium");
   const [displayMode, setDisplayMode] = useState<DisplayMode>(rule?.display_mode ?? "table_row");
   const [overrideSpam, setOverrideSpam] = useState(rule?.override_spam ?? false);
+  const [fixedPrefix, setFixedPrefix] = useState(rule?.fixed_briefing_prefix === true);
   const [matchHint, setMatchHint] = useState(rule?.match_hint ?? "");
   const [fields, setFields] = useState<FieldRow[]>(() => (rule?.custom_fields ?? []).map(toRow));
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +95,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
         override_spam: overrideSpam,
         match_hint: matchHint.trim(),
         custom_fields,
+        fixed_briefing_prefix: fixedPrefix,
       };
       const patch = rule === null
         ? {
@@ -124,20 +127,7 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
         </label>
         <div className="space-y-1">
           <span className={LABEL_CLASS}>{uiT(locale, "rules.ruleColor")}</span>
-          <div className="flex flex-wrap items-center gap-1">
-            <input type="color" value={safeColor(color)} onChange={(event) => setColor(event.target.value)} aria-label={uiT(locale, "rules.ruleColor")} className="h-6 w-8 rounded-sm border border-[var(--ci-border-default)]" />
-            {SWATCHES.map((swatch) => (
-              <button
-                key={swatch}
-                type="button"
-                aria-label={swatch}
-                title={swatch}
-                onClick={() => setColor(swatch)}
-                className={`h-5 w-5 rounded-sm border ${color.toLowerCase() === swatch.toLowerCase() ? "border-[var(--ci-border-default)]" : "border-[var(--ci-border-default)]"}`}
-                style={{ backgroundColor: swatch }}
-              />
-            ))}
-          </div>
+          <TagColorPicker locale={locale} value={color} onChange={setColor} />
         </div>
         <label className="space-y-1">
           <span className={LABEL_CLASS}>{uiT(locale, "override.priority")}</span>
@@ -159,6 +149,15 @@ export function RuleEditorForm({ locale, rule, onClose }: RuleEditorFormProps) {
       <label className="mt-2 flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
         <input type="checkbox" checked={overrideSpam} onChange={(event) => setOverrideSpam(event.target.checked)} />
         {uiT(locale, "rules.overrideSpam")}
+      </label>
+      <label className="mt-2 flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
+        <input
+          type="checkbox"
+          data-testid="rule-fixed-briefing-prefix-checkbox"
+          checked={fixedPrefix}
+          onChange={(event) => setFixedPrefix(event.target.checked)}
+        />
+        {uiT(locale, "rules.fixedBriefingPrefix")}
       </label>
       <label className="mt-2 block space-y-1">
         <span className={LABEL_CLASS}>{uiT(locale, "rules.matchHint")}</span>

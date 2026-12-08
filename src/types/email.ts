@@ -42,6 +42,21 @@ export interface StoredEmail extends EmailMeta {
   errorMsg?: string;
 }
 
+export interface EmailTranslationSegment {
+  source: string;
+  translated: string;
+}
+
+export interface EmailTranslationRecord {
+  cacheKey: string;
+  emailId: string;
+  targetLanguage: string;
+  contentHash: string;
+  translatedMarkdown: string;
+  segments: EmailTranslationSegment[];
+  createdAt: number;
+}
+
 export interface ExtractedItem {
   id: string;
   emailId: string;

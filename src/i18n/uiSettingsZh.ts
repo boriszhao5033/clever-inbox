@@ -30,6 +30,8 @@ export const uiSettingsZh = {
   "slot.chat.desc": "驱动右侧助手进行问答与引导操作。",
   "slot.data_repair.label": "数据查验与修复",
   "slot.data_repair.desc": "检查已处理的邮件，并清理混乱的标签与残留记录。",
+  "slot.email_translate.label": "清洗视图翻译",
+  "slot.email_translate.desc": "将清洗后的邮件翻译为另一种语言，并保留原有排版。",
   "settings.reuseAll.label": "一键全部复用主模型",
   "settings.reuseAll.desc": "所有任务槽位共用同一连接与密钥。",
   "settings.reusePrimary.label": "复用主模型凭证",

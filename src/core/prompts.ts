@@ -426,11 +426,15 @@ export function buildTier3Messages(
     0,
     opts.activeEventChains,
   );
+  const briefingPrefixCatalog = config.rules
+    .filter((rule) => rule.enabled)
+    .map((rule) => ({ id: rule.id, name: rule.name, fixed_briefing_prefix: rule.fixed_briefing_prefix === true }));
   const header = [
     "You are the Tier 3 executive report writer for Clever Inbox.",
     `Write a structured Markdown executive report in ${config.global.output_language}. Anchor all times to ${config.global.timezone}.`,
     config.global.user_context ? `User context: ${config.global.user_context}` : "",
     ...runtimeBindingLines(vars),
+    `Briefing prefix rules: ${JSON.stringify(briefingPrefixCatalog)}. When an item's fixedBriefingPrefix is true, start that bullet with "- [RuleName] " using the exact rule name from the catalog.`,
   ].filter((line) => line.length > 0);
   const directive = interpolatePromptVariables(
     resolveEffectiveDirective("stage3_briefing", opts.directive, config.global.output_language),

@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type StoredReport, type UiKey } from "../../index";
 import { clearSavedReportCheckpointTs, saveReportCheckpointTs } from "../services/runtimeSupport";
-import { store } from "../services/runtime";
+import { queries, store } from "../services/runtime";
 import { downloadTextFile } from "../services/workspaceBackup";
 import { SafeMarkdown } from "./SafeMarkdown";
+import { createBriefingTagResolver } from "./briefingTagColorResolver";
+import { useProjectState } from "../state/projectStore";
+import { resolveIsDarkTheme, useUiState } from "../state/uiStore";
 
 export interface BriefingHistorySectionProps {
   locale: LocaleCode;
@@ -44,6 +48,25 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
   const [clearCheckpoint, setClearCheckpoint] = useState(false);
   const [pending, setPending] = useState<readonly StoredReport[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const liveItems = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
+  const liveConfig = useLiveQuery(() => queries.getConfig(), []);
+  const liveChains = useLiveQuery(() => store.event_chains.toArray(), []);
+  const projects = useProjectState();
+  const uiState = useUiState();
+  const isDark = resolveIsDarkTheme(uiState.theme);
+  const resolvers = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof createBriefingTagResolver>>();
+    for (const report of reports) {
+      map.set(report.id, createBriefingTagResolver({
+        rules: liveConfig?.rules ?? [],
+        projects,
+        items: liveItems ?? [],
+        reportItemIds: report.itemIds,
+        eventChains: liveChains ?? [],
+      }));
+    }
+    return map;
+  }, [reports, liveConfig, projects, liveItems, liveChains]);
   const sorted = [...reports].sort((left, right) => right.createdAt - left.createdAt);
 
   async function performDelete(targets: readonly StoredReport[]): Promise<void> {
@@ -138,7 +161,7 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
                   <button type="button" onClick={() => requestDelete([report])} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyDelete")}</button>
                 </div>
               </div>
-              {expandedId === report.id ? <div className="mt-1"><SafeMarkdown content={report.markdown} /></div> : null}
+              {expandedId === report.id ? <div className="mt-1"><SafeMarkdown content={report.markdown} briefingTagResolver={resolvers.get(report.id)} isDark={isDark} /></div> : null}
             </li>
           ))}
         </ul>

@@ -7,7 +7,7 @@ import { InboxListPane } from "../components/InboxListPane";
 import { OnboardingWizard } from "../components/OnboardingWizard";
 import { ResizablePane } from "../components/ResizablePane";
 import { TodayBriefingPanel } from "../components/TodayBriefingPanel";
-import { isMailClientEnv, loadOfflineDemoWorkspace, openEmailInClient, queries } from "../services/runtime";
+import { isMailClientEnv, loadOfflineDemoWorkspace, openEmailInClient, queries, store } from "../services/runtime";
 import { mergeEmailItemsWithOverride, useManualOverrides } from "../state/manualOverrideStore";
 import { uiActions, useUiState } from "../state/uiStore";
 
@@ -24,6 +24,8 @@ export function HomePage({ locale }: HomePageProps) {
   const reports = useLiveQuery(() => queries.listReports(), []);
   const namedKeys = useLiveQuery(() => queries.listNamedKeys(), []);
   const config = useLiveQuery(() => queries.getConfig(), []);
+  const chainRows = useLiveQuery(() => store.event_chains.toArray(), []);
+  const nodeRows = useLiveQuery(() => store.event_nodes.toArray(), []);
   const uiState = useUiState();
   const overrides = useManualOverrides();
   const [clientWarning, setClientWarning] = useState(false);
@@ -126,6 +128,8 @@ export function HomePage({ locale }: HomePageProps) {
           locale={locale}
           onSelectEmail={selectEmail}
           onOpenClient={(email) => void handleOpenClient(email)}
+          eventChains={chainRows ?? []}
+          eventNodes={nodeRows ?? []}
         />
       </div>
       <div className="shrink-0 px-4 pt-2">

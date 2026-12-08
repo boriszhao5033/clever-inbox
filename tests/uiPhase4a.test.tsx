@@ -140,12 +140,12 @@ describe("key file template and import", () => {
     stores.push(store);
     const queries = createCoreQueries(store, "en-US");
     const result = await importKeyFileText(JSON.stringify(template), store);
-    expect(result.importedCount).toBe(9);
+    expect(result.importedCount).toBe(10);
     const masked = await queries.listMaskedSlots();
-    expect(masked).toHaveLength(9);
+    expect(masked).toHaveLength(10);
     expect(masked.find((row) => row.slot === "tier1")?.hasApiKey).toBe(true);
     const secondary = masked.filter((row) => row.slot !== "tier1");
-    expect(secondary).toHaveLength(8);
+    expect(secondary).toHaveLength(9);
     expect(secondary.every((row) => row.usePrimarySlot)).toBe(true);
     expect(JSON.stringify(masked)).not.toContain(secret);
     expect(masked.some((row) => "apiKey" in row)).toBe(false);

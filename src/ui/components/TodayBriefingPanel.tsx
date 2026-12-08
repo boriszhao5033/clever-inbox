@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { ChevronDown, ChevronRight, CircleStop, Maximize2, RefreshCw } from "lucide-react";
 import { uiT, type LocaleCode, type ReportTimeScope, type StoredReport, type UiKey } from "../../index";
 import { getSavedReportCheckpointTs } from "../services/runtimeSupport";
@@ -6,8 +7,10 @@ import { queries, runReportJob, stopActiveJob, store, useJobState } from "../ser
 import { buildIgnoreContext } from "../services/aiPipelineBridge";
 import { filterBriefingCandidates } from "../services/ignoreGate";
 import { useTokenTelemetry } from "../state/tokenStore";
-import { uiActions } from "../state/uiStore";
+import { resolveIsDarkTheme, uiActions, useUiState } from "../state/uiStore";
+import { useProjectState } from "../state/projectStore";
 import { SafeMarkdown } from "./SafeMarkdown";
+import { createBriefingTagResolver } from "./briefingTagColorResolver";
 import {
   buildBriefingScopeWindow,
   computeBriefingStats,
@@ -104,6 +107,22 @@ function formatDate(timestamp: number, locale: LocaleCode): string {
 export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnStartup }: TodayBriefingPanelProps) {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
+  const liveItems = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
+  const liveConfig = useLiveQuery(() => queries.getConfig(), []);
+  const liveChains = useLiveQuery(() => store.event_chains.toArray(), []);
+  const projects = useProjectState();
+  const uiState = useUiState();
+  const briefingTagResolver = useMemo(
+    () => createBriefingTagResolver({
+      rules: liveConfig?.rules ?? [],
+      projects,
+      items: liveItems ?? [],
+      reportItemIds: reports[0]?.itemIds ?? [],
+      eventChains: liveChains ?? [],
+    }),
+    [liveConfig, projects, liveItems, reports, liveChains],
+  );
+  const isDark = resolveIsDarkTheme(uiState.theme);
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [fitContent, setFitContent] = useState<boolean>(readFitContent);
   const [height, setHeight] = useState<number>(readHeight);
@@ -346,7 +365,7 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
                   </p>
                 )}
                 {hasTodayReport ? null : <div className="flex items-center gap-1">{refreshButton}</div>}
-                <SafeMarkdown content={latest.markdown} />
+                <SafeMarkdown content={latest.markdown} briefingTagResolver={briefingTagResolver} isDark={isDark} />
               </div>
             )}
           </div>

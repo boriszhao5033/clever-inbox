@@ -670,3 +670,17 @@ button:focus-visible {
 .ci-chain-node { border-left: 2px solid var(--ci-border-default); padding-left: 8px; }
 .ci-chain-handle { cursor: grab; color: var(--ci-text-muted); user-select: none; }
 .ci-chain-residual { color: var(--ci-warn-text); font-size: 11px; }
+
+/* Briefing tag pill badges */
+.ci-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border-width: 1px;
+  border-style: solid;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  vertical-align: baseline;
+}

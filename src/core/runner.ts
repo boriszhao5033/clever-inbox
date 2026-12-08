@@ -50,13 +50,6 @@ function extCanonicalStage(value: unknown): CanonicalEventStage | undefined {
     ? (value as CanonicalEventStage)
     : undefined;
 }
-function ruleBriefingPrefix(rule: Rule | undefined): string | undefined {
-  if (rule === undefined) return undefined;
-  const record = rule as unknown as Record<string, unknown>;
-  const prefix = record["fixed_briefing_prefix"];
-  return typeof prefix === "string" && prefix.trim().length > 0 ? prefix.trim() : undefined;
-}
-
 async function isEmailStillAlive(store: CleverInboxStore, emailId: string): Promise<boolean> {
   return (await store.emails.get(emailId)) !== undefined && !(await store.hasTombstone(emailId));
 }
@@ -302,7 +295,7 @@ export async function runRerunAI(deps: RunnerDeps, emailIds: readonly string[], 
   return runQueue(deps, config, batchId, emails, opts, restore);
 }
 interface CompactItem {
-  id: string; ruleId: string | null; ruleName: string | null; fixedBriefingPrefix: string | null;
+  id: string; ruleId: string | null; ruleName: string | null; fixedBriefingPrefix: boolean;
   receivedAt: number; sender: string; title: string; summary: string;
   reason: string; importanceScore: number; deadline: string | null; actionUrl: string | null;
   fields: Record<string, unknown>; verifyMap: Record<string, VerifyStatus>;
@@ -312,7 +305,7 @@ interface CompactItem {
 function compactItem(item: ExtractedItem, sender: string, config: RulesConfig): CompactItem {
   const rule = findRule(config, item.ruleId);
   return {
-    id: item.id, ruleId: item.ruleId, ruleName: rule?.name ?? null, fixedBriefingPrefix: ruleBriefingPrefix(rule) ?? null,
+    id: item.id, ruleId: item.ruleId, ruleName: rule?.name ?? null, fixedBriefingPrefix: rule?.fixed_briefing_prefix === true,
     receivedAt: item.receivedAt, sender, title: item.title, summary: item.summary,
     reason: item.reason, importanceScore: item.importanceScore, deadline: item.deadline ?? null, actionUrl: item.actionUrl ?? null,
     fields: item.fields, verifyMap: item.verifyMap,
@@ -370,7 +363,7 @@ export async function runGenerateReport(deps: RunnerDeps, params: GenerateReport
   for (const entry of standaloneNodes) {
     const { node, chain } = entry;
     compact.push({
-      id: node.id, ruleId: null, ruleName: null, fixedBriefingPrefix: null,
+      id: node.id, ruleId: null, ruleName: null, fixedBriefingPrefix: false,
       receivedAt: node.occurredAt, sender: "", title: neutralizeFenceMarkers(node.title),
       summary: neutralizeFenceMarkers(node.note ?? ""), reason: "", importanceScore: 5,
       deadline: null, actionUrl: null, fields: {}, verifyMap: {},

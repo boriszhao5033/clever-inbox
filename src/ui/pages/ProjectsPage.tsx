@@ -22,6 +22,7 @@ import { ProjectManualAdjustDrawer } from "../components/ProjectManualAdjustDraw
 import { ProjectSetSidebar } from "../components/ProjectSetSidebar";
 import { ResizablePane } from "../components/ResizablePane";
 import { TagBadgeGroup } from "../components/TagBadgeGroup";
+import { TagColorPicker } from "../components/TagColorPicker";
 import { VerifiedFieldPill } from "../components/VerifiedFieldPill";
 import { addStandaloneEventNode, createEventChain, solidifyChainSort } from "../services/eventChainService";
 import { queries, store } from "../services/runtime";
@@ -285,6 +286,15 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                   {setNames.map((entry) => <option key={entry} value={entry} />)}
                 </datalist>
                 <button type="button" onClick={saveSetName} className={BUTTON}>{uiT(locale, "projects.setSave")}</button>
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "projects.tagColor")}</span>
+                  <TagColorPicker
+                    locale={locale}
+                    value={project.color ?? ""}
+                    onChange={(next) => { projectActions.updateProject(project.id, { color: next.length > 0 ? next : undefined }); }}
+                    allowClear
+                  />
+                </div>
                 <button type="button" onClick={() => projectActions.setProjectIgnored(project.id, project.isIgnored !== true)} className={BUTTON}>{uiT(locale, project.isIgnored === true ? "projects.restoreProject" : "projects.ignoreProject")}</button>
               </div>
               {view === "chains" ? (

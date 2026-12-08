@@ -7,7 +7,7 @@ import {
   type SlotName,
 } from "../types/config";
 import type { EmailCursor } from "../types/adapter";
-import type { EventChainRecord, EventNodeRecord, ExtractedItem, StoredEmail, StoredReport } from "../types/email";
+import type { EmailTranslationRecord, EventChainRecord, EventNodeRecord, ExtractedItem, StoredEmail, StoredReport } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
 import { sanitizeEditableDirective } from "./prompts";
@@ -77,6 +77,7 @@ export class CleverInboxStore extends Dexie {
   chat_delta_chunks!: Table<ChatDeltaEmailChunkRecord, string>;
   event_chains!: Table<EventChainRecord, string>;
   event_nodes!: Table<EventNodeRecord, string>;
+  email_translations!: Table<EmailTranslationRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -176,6 +177,26 @@ export class CleverInboxStore extends Dexie {
       event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
       event_nodes: "&id, chainId, emailId, source, occurredAt",
     });
+    this.version(8).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+      event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
+      event_nodes: "&id, chainId, emailId, source, occurredAt",
+      email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
+    });
   }
   private async resolveMaxTagsPerEmail(): Promise<number> {
     const row = await this.config.get("active");
@@ -212,6 +233,18 @@ export class CleverInboxStore extends Dexie {
   }
   async deleteSlotBinding(slot: SlotName): Promise<void> {
     return deleteSlotBindingImpl(this, slot);
+  }
+  async getEmailTranslation(cacheKey: string): Promise<EmailTranslationRecord | undefined> {
+    return this.email_translations.get(cacheKey);
+  }
+  async putEmailTranslation(record: EmailTranslationRecord): Promise<EmailTranslationRecord> {
+    await this.email_translations.put(record);
+    return record;
+  }
+  async deleteEmailTranslationsForEmails(emailIds: readonly string[]): Promise<void> {
+    const ids = [...new Set(emailIds.filter((id) => typeof id === "string" && id.trim().length > 0))];
+    if (ids.length === 0) return;
+    await this.email_translations.where("emailId").anyOf(ids).delete();
   }
   async getConfig(initialLocale: LocaleCode = "en-US"): Promise<RulesConfig> {
     const row = await this.config.get("active");
@@ -467,7 +500,7 @@ export class CleverInboxStore extends Dexie {
       return { deletedEmails: 0, deletedItems: 0 };
     }
     const isBefore = (ts: number): boolean => beforeTs === undefined || ts < beforeTs;
-    return this.transaction("rw", this.emails, this.items, this.config, this.event_chains, this.event_nodes, async () => {
+    return this.transaction("rw", [this.emails, this.items, this.config, this.event_chains, this.event_nodes, this.email_translations], async () => {
       let deletedEmails = 0;
       let deletedItems = 0;
       const deletedEmailIdSet = new Set<string>();
@@ -489,6 +522,7 @@ export class CleverInboxStore extends Dexie {
           }
         }
         await this.pruneEventChainsForDeletedEmails(deletedEmailIdSet);
+        await this.deleteEmailTranslationsForEmails([...deletedEmailIdSet]);
         return { deletedEmails, deletedItems };
       }
       const priorityRuleIds = new Set<string>();
@@ -523,6 +557,7 @@ export class CleverInboxStore extends Dexie {
         }
       }
       await this.pruneEventChainsForDeletedEmails(deletedEmailIdSet);
+      await this.deleteEmailTranslationsForEmails([...deletedEmailIdSet]);
       return { deletedEmails, deletedItems };
     });
   }

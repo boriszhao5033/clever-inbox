@@ -7,6 +7,7 @@ import {
 } from "../../index";
 import type { CanonicalEventStage, EventChainSortMode, LocaleCode, ProjectEffectiveStatus, Rule } from "../../index";
 import { EventChainStatusBadge } from "./EventChainStatusBadge";
+import { TagColorPicker } from "./TagColorPicker";
 import { projectActions, type NewProjectInput, type TrackedProject } from "../state/projectStore";
 
 export interface ProjectSetSidebarProps {
@@ -70,6 +71,7 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect,
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [keywords, setKeywords] = useState("");
+  const [color, setColor] = useState("");
   const [projectSet, setProjectSetInput] = useState("");
   const [linkedRules, setLinkedRules] = useState<string[]>([]);
   const [collapsedSets, setCollapsedSets] = useState<readonly string[]>([]);
@@ -96,13 +98,14 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect,
     setLinkedRules((current) => current.includes(ruleId) ? current.filter((entry) => entry !== ruleId) : [...current, ruleId]);
   }
   function resetForm(): void {
-    setName(""); setDescription(""); setKeywords(""); setProjectSetInput(""); setLinkedRules([]); setCreating(false);
+    setName(""); setDescription(""); setKeywords(""); setColor(""); setProjectSetInput(""); setLinkedRules([]); setCreating(false);
   }
   function create(): void {
     if (name.trim().length === 0) return;
     const input: NewProjectInput = {
       name, description, setName: projectSet.trim(), linkedRuleIds: linkedRules,
       keywordFilters: keywords.split(",").map((keyword) => keyword.trim()).filter((keyword) => keyword.length > 0),
+      color,
     };
     const created = projectActions.createProject(input);
     onSelect(created.id);
@@ -121,6 +124,8 @@ export function ProjectSetSidebar({ projects, activeId, rules, locale, onSelect,
             <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={uiT(locale, "projects.descPlaceholder")} className={FIELD} />
             <input value={keywords} onChange={(event) => setKeywords(event.target.value)} placeholder={uiT(locale, "projects.keywordsPlaceholder")} className={FIELD} />
             <input value={projectSet} onChange={(event) => setProjectSetInput(event.target.value)} placeholder={uiT(locale, "projects.setPlaceholder")} list="ci-project-sets" className={FIELD} />
+            <span className={LABEL}>{uiT(locale, "projects.tagColor")}</span>
+            <TagColorPicker locale={locale} value={color} onChange={setColor} allowClear />
             <datalist id="ci-project-sets">
               {setNames.map((entry) => <option key={entry} value={entry} />)}
             </datalist>
