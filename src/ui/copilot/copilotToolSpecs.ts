@@ -84,7 +84,7 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
   {
     name: "propose_data_repair",
     permission: "propose-then-confirm",
-    args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\"|\"clean_tags_only\"|\"config_checkpoint_only\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",
+    args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\"|\"clean_tags_only\"|\"config_checkpoint_only\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"overwriteManualLocks?\":boolean,\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",
     summary: "Propose a layered AI audit & repair, full re-clean, tag-health cleanup, or checkpoint/earliest-date save for local mail extractions and tags (never modifies existing briefings or original mail)",
     returns: "Data repair confirmation card with matched candidate count and safety summary; executes only after user confirmation",
   },

@@ -1,7 +1,7 @@
 import Dexie, { type Table } from "dexie";
 import {
   ModelSlotConfigSchema, PROMPT_STAGE_IDS, RulesConfigSchema,
-  type ChatDeltaRecord, type ConfigSnapshot, type GlobalCheckpointRecord, type ModelSlotConfig,
+  type ChatDeltaEmailChunkRecord, type ChatDeltaRecord, type ConfigSnapshot, type GlobalCheckpointRecord, type ModelSlotConfig,
   type NamedKeyMeta, type NamedKeySecretRow, type NamedKeySummary, type PromptPolicyRecord,
   type PromptStageId, type PromptUpdateSource, type RulePriority, type RulesConfig, type SlotBinding,
   type SlotName,
@@ -11,7 +11,7 @@ import type { ExtractedItem, StoredEmail, StoredReport } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
 import { DEFAULT_STAGE_DIRECTIVES, sanitizeEditableDirective } from "./prompts";
-import { sanitizeExtractedItemsForEmail } from "./tagHygiene";
+import { MAX_TAGS_PER_EMAIL, sanitizeExtractedItemsForEmail } from "./tagHygiene";
 import {
   deleteNamedKeyImpl, deleteSlotBindingImpl, listMaskedSlotsImpl, listNamedKeysImpl,
   resolveSlotConfigImpl, saveNamedKeyImpl, saveSlotBindingImpl, type SaveNamedKeyInput,
@@ -73,6 +73,7 @@ export class CleverInboxStore extends Dexie {
   prompt_policies!: Table<PromptPolicyRecord, PromptStageId>;
   checkpoints!: Table<GlobalCheckpointRecord, string>;
   chat_deltas!: Table<ChatDeltaRecord, string>;
+  chat_delta_chunks!: Table<ChatDeltaEmailChunkRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -136,6 +137,27 @@ export class CleverInboxStore extends Dexie {
       checkpoints: "&id, createdAt",
       chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
     });
+    this.version(6).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+    });
+  }
+  private async resolveMaxTagsPerEmail(): Promise<number> {
+    const row = await this.config.get("active");
+    return row?.config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL;
   }
   async saveSecret(slotConfig: ModelSlotConfig): Promise<void> {
     await this.secrets.put(ModelSlotConfigSchema.parse(slotConfig));
@@ -278,7 +300,8 @@ export class CleverInboxStore extends Dexie {
       (a.folderId ?? a.folderName ?? "").localeCompare(b.folderId ?? b.folderName ?? ""));
   }
   async saveEmailItems(emailId: string, newItems: readonly ExtractedItem[]): Promise<void> {
-    const sanitized = sanitizeExtractedItemsForEmail(newItems);
+    const maxTagsPerEmail = await this.resolveMaxTagsPerEmail();
+    const sanitized = sanitizeExtractedItemsForEmail(newItems, undefined, maxTagsPerEmail);
     await this.transaction("rw", this.items, async () => {
       await this.items.where("emailId").equals(emailId).delete();
       if (sanitized.length > 0) await this.items.bulkPut(sanitized);
@@ -286,6 +309,7 @@ export class CleverInboxStore extends Dexie {
   }
   async putEmailItems(newItems: readonly ExtractedItem[]): Promise<void> {
     if (newItems.length === 0) return;
+    const maxTagsPerEmail = await this.resolveMaxTagsPerEmail();
     const groups = new Map<string, ExtractedItem[]>();
     for (const item of newItems) {
       const bucket = groups.get(item.emailId);
@@ -293,7 +317,7 @@ export class CleverInboxStore extends Dexie {
       else bucket.push(item);
     }
     const sanitized: ExtractedItem[] = [];
-    for (const group of groups.values()) sanitized.push(...sanitizeExtractedItemsForEmail(group));
+    for (const group of groups.values()) sanitized.push(...sanitizeExtractedItemsForEmail(group, undefined, maxTagsPerEmail));
     await this.items.bulkPut(sanitized);
   }
   async setIgnored(
@@ -453,9 +477,11 @@ export class CleverInboxStore extends Dexie {
   }
   async putCheckpoint(record: GlobalCheckpointRecord): Promise<GlobalCheckpointRecord> {
     await this.checkpoints.put(record);
-    const keys = await this.checkpoints.orderBy("createdAt").primaryKeys();
-    if (keys.length > MAX_GLOBAL_CHECKPOINTS) {
-      await this.checkpoints.bulkDelete(keys.slice(0, keys.length - MAX_GLOBAL_CHECKPOINTS));
+    const rows = await this.checkpoints.orderBy("createdAt").toArray();
+    const unpinned = rows.filter((row) => row.pinned !== true);
+    if (unpinned.length > MAX_GLOBAL_CHECKPOINTS) {
+      const overflow = unpinned.slice(0, unpinned.length - MAX_GLOBAL_CHECKPOINTS);
+      await this.checkpoints.bulkDelete(overflow.map((row) => row.id));
     }
     return record;
   }
@@ -468,6 +494,19 @@ export class CleverInboxStore extends Dexie {
   }
   async deleteCheckpoint(id: string): Promise<void> {
     await this.checkpoints.delete(id);
+  }
+  async setCheckpointPinned(id: string, pinned: boolean): Promise<GlobalCheckpointRecord | undefined> {
+    const existing = await this.checkpoints.get(id);
+    if (existing === undefined) return undefined;
+    const updated: GlobalCheckpointRecord = { ...existing, pinned };
+    await this.checkpoints.put(updated);
+    const rows = await this.checkpoints.orderBy("createdAt").toArray();
+    const unpinned = rows.filter((row) => row.pinned !== true);
+    if (unpinned.length > MAX_GLOBAL_CHECKPOINTS) {
+      const overflow = unpinned.slice(0, unpinned.length - MAX_GLOBAL_CHECKPOINTS);
+      await this.checkpoints.bulkDelete(overflow.map((row) => row.id));
+    }
+    return updated;
   }
   async restorePromptPoliciesSnapshot(prompts: Partial<Record<PromptStageId, PromptPolicyRecord>>): Promise<void> {
     await this.transaction("rw", this.prompt_policies, async () => {
@@ -493,11 +532,41 @@ export class CleverInboxStore extends Dexie {
     const rows = await this.chat_deltas.where("sessionId").equals(sessionId).toArray();
     return rows.sort((a, b) => a.seq - b.seq);
   }
+  async putChatDeltaChunk(chunk: ChatDeltaEmailChunkRecord): Promise<void> {
+    await this.chat_delta_chunks.put(chunk);
+  }
+  async listChatDeltaChunks(deltaId: string): Promise<ChatDeltaEmailChunkRecord[]> {
+    const rows = await this.chat_delta_chunks.where("deltaId").equals(deltaId).toArray();
+    return rows.sort((a, b) => a.chunkIndex - b.chunkIndex);
+  }
+  async iterateChatDeltaChunks(
+    deltaId: string,
+    onChunk: (chunk: ChatDeltaEmailChunkRecord) => Promise<void> | void,
+  ): Promise<void> {
+    const indexKeys = await this.chat_delta_chunks
+      .where("[deltaId+chunkIndex]")
+      .between([deltaId, -Infinity], [deltaId, Infinity])
+      .keys();
+    for (const indexKey of indexKeys) {
+      if (!Array.isArray(indexKey)) continue;
+      const chunkIndex = indexKey[1];
+      if (typeof chunkIndex !== "number") continue;
+      const chunk = await this.chat_delta_chunks.get(`${deltaId}::chunk_${chunkIndex}`);
+      if (chunk !== undefined) await onChunk(chunk);
+    }
+  }
   async deleteChatDeltas(ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
-    await this.chat_deltas.bulkDelete([...ids]);
+    const unique = [...ids];
+    await this.transaction("rw", this.chat_deltas, this.chat_delta_chunks, async () => {
+      await this.chat_deltas.bulkDelete(unique);
+      await this.chat_delta_chunks.where("deltaId").anyOf(unique).delete();
+    });
   }
   async clearSessionChatDeltas(sessionId: string): Promise<void> {
-    await this.chat_deltas.where("sessionId").equals(sessionId).delete();
+    await this.transaction("rw", this.chat_deltas, this.chat_delta_chunks, async () => {
+      await this.chat_delta_chunks.where("sessionId").equals(sessionId).delete();
+      await this.chat_deltas.where("sessionId").equals(sessionId).delete();
+    });
   }
 }

@@ -262,7 +262,10 @@ describe("Phase 5.5 prompt confirmation card, rerun, and undo", () => {
     const rerunDeltas = await runtimeStore.listSessionChatDeltas(sessionId);
     const rerunDelta = rerunDeltas.find((delta) => delta.label === "Rerun selected email with updated prompt");
     expect(rerunDelta).toBeDefined();
-    expect(rerunDelta?.affectedEmails?.some((snapshot) => snapshot.emailId === email.id)).toBe(true);
+    expect(rerunDelta?.chunkedEmails).toBe(true);
+    expect(rerunDelta?.affectedEmailCount).toBe(1);
+    const rerunChunks = await runtimeStore.chat_delta_chunks.where("deltaId").equals(rerunDelta?.id ?? "").toArray();
+    expect(rerunChunks.some((chunk) => chunk.emails.some((snapshot) => snapshot.emailId === email.id))).toBe(true);
 
     await runtimeStore.saveEmailItems(email.id, [makeItem("changed-item", email.id)]);
     const preview = await previewChatRollback(sessionId, turnId, runtimeStore);

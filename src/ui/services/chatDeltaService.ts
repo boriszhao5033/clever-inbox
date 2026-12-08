@@ -1,11 +1,13 @@
-import {
+﻿import {
   RulesConfigSchema,
+  type ChatDeltaEmailChunkRecord,
   type ChatDeltaRecord,
   type ChatEmailDeltaSnapshot,
   type CleverInboxStore,
   type ExtractedItem,
   type PromptPolicyRecord,
   type PromptStageId,
+  type StoredEmail,
 } from "../../index";
 import { chatActions, findSession } from "../state/chatStore";
 import {
@@ -21,6 +23,10 @@ import { invalidateEmailIndex } from "./emailLookupIndex";
 import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
 import { store as runtimeStore, stopAndDrainActiveJob } from "./runtime";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "./runtimeSupport";
+
+export const CHAT_DELTA_EMAIL_CHUNK_SIZE = 200;
+export const UI_DATA_REPAIR_SESSION_ID = "__ui_data_repair__";
+export const UI_DATA_REPAIR_DELTA_ID = "ui_repair_latest";
 
 export interface RecordChatTurnDeltaInput {
   sessionId: string;
@@ -69,6 +75,19 @@ function nextDeltaId(): string {
 
 function resolveStore(targetStore?: CleverInboxStore): CleverInboxStore {
   return targetStore ?? runtimeStore;
+}
+
+function uniqueEmailIds(emailIds: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const output: string[] = [];
+  for (const emailId of emailIds) {
+    if (typeof emailId !== "string") continue;
+    const trimmed = emailId.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    output.push(trimmed);
+  }
+  return output;
 }
 
 function parseJsonArray(text: string | null | undefined): unknown[] {
@@ -128,31 +147,114 @@ function resolveTurnPair(sessionId: string, turnId: string): { userTurnId: strin
   return { userTurnId: turnId, assistantTurnId };
 }
 
+function snapshotForEmail(
+  emailId: string,
+  email: StoredEmail | undefined,
+  items: readonly ExtractedItem[],
+  override: EmailManualOverride | undefined,
+): ChatEmailDeltaSnapshot {
+  return {
+    emailId,
+    prevEmailMeta: email === undefined ? null : {
+      status: email.status,
+      isIgnored: email.isIgnored,
+      errorCode: email.errorCode,
+      errorMsg: email.errorMsg,
+      syncBatchId: email.syncBatchId,
+    },
+    prevItemsJson: JSON.stringify(items),
+    prevOverrideJson: override === undefined ? null : JSON.stringify(override),
+  };
+}
+
 export async function captureEmailExtractionSnapshots(
   emailIds: readonly string[],
   targetStore?: CleverInboxStore,
 ): Promise<ChatEmailDeltaSnapshot[]> {
   const store = resolveStore(targetStore);
-  const uniqueIds = [...new Set(emailIds.filter((id) => typeof id === "string" && id.length > 0))];
+  const uniqueIds = uniqueEmailIds(emailIds);
   const snapshots: ChatEmailDeltaSnapshot[] = [];
   for (const emailId of uniqueIds) {
     const email = await store.emails.get(emailId);
     const items = await store.items.where("emailId").equals(emailId).toArray();
-    const override = getEmailOverride(emailId);
-    snapshots.push({
-      emailId,
-      prevEmailMeta: email === undefined ? null : {
-        status: email.status,
-        isIgnored: email.isIgnored,
-        errorCode: email.errorCode,
-        errorMsg: email.errorMsg,
-        syncBatchId: email.syncBatchId,
-      },
-      prevItemsJson: JSON.stringify(items),
-      prevOverrideJson: override === undefined ? null : JSON.stringify(override),
-    });
+    snapshots.push(snapshotForEmail(emailId, email, items, getEmailOverride(emailId)));
   }
   return snapshots;
+}
+
+export async function streamCaptureEmailDeltaChunks(params: {
+  store: CleverInboxStore;
+  deltaId: string;
+  sessionId: string;
+  emailIds: readonly string[];
+  overridesReader?: (emailId: string) => EmailManualOverride | undefined;
+}): Promise<number> {
+  const { store, deltaId, sessionId } = params;
+  const uniqueIds = uniqueEmailIds(params.emailIds);
+  const overridesReader = params.overridesReader ?? getEmailOverride;
+  let chunkIndex = 0;
+  for (let offset = 0; offset < uniqueIds.length; offset += CHAT_DELTA_EMAIL_CHUNK_SIZE) {
+    const slice = uniqueIds.slice(offset, offset + CHAT_DELTA_EMAIL_CHUNK_SIZE);
+    const [emailRows, itemRows] = await Promise.all([
+      store.emails.bulkGet(slice),
+      store.items.where("emailId").anyOf(slice).toArray(),
+    ]);
+    const emailById = new Map<string, (typeof emailRows)[number]>();
+    for (let index = 0; index < slice.length; index += 1) {
+      const emailId = slice[index];
+      if (emailId === undefined) continue;
+      emailById.set(emailId, emailRows[index]);
+    }
+    const itemsByEmail = new Map<string, ExtractedItem[]>();
+    for (const item of itemRows) {
+      const bucket = itemsByEmail.get(item.emailId);
+      if (bucket === undefined) itemsByEmail.set(item.emailId, [item]);
+      else bucket.push(item);
+    }
+    const emails: ChatEmailDeltaSnapshot[] = slice.map((emailId) => snapshotForEmail(
+      emailId,
+      emailById.get(emailId),
+      itemsByEmail.get(emailId) ?? [],
+      overridesReader(emailId),
+    ));
+    const chunk: ChatDeltaEmailChunkRecord = {
+      id: `${deltaId}::chunk_${chunkIndex}`,
+      deltaId,
+      sessionId,
+      chunkIndex,
+      emails,
+    };
+    await store.putChatDeltaChunk(chunk);
+    chunkIndex += 1;
+  }
+  return uniqueIds.length;
+}
+
+async function writePreCapturedChunks(
+  store: CleverInboxStore,
+  deltaId: string,
+  sessionId: string,
+  snapshots: readonly ChatEmailDeltaSnapshot[],
+): Promise<number> {
+  const byEmail = new Map<string, ChatEmailDeltaSnapshot>();
+  for (const snapshot of snapshots) {
+    if (typeof snapshot.emailId !== "string" || snapshot.emailId.trim().length === 0) continue;
+    byEmail.set(snapshot.emailId, snapshot);
+  }
+  const unique = [...byEmail.values()];
+  let chunkIndex = 0;
+  for (let offset = 0; offset < unique.length; offset += CHAT_DELTA_EMAIL_CHUNK_SIZE) {
+    const chunk: ChatDeltaEmailChunkRecord = {
+      id: `${deltaId}::chunk_${chunkIndex}`,
+      deltaId,
+      sessionId,
+      chunkIndex,
+      emails: unique.slice(offset, offset + CHAT_DELTA_EMAIL_CHUNK_SIZE),
+    };
+    await store.putChatDeltaChunk(chunk);
+    chunkIndex += 1;
+  }
+  return unique.length;
 }
 
 export async function recordChatTurnDelta(input: RecordChatTurnDeltaInput): Promise<ChatDeltaRecord | null> {
@@ -196,13 +298,25 @@ export async function recordChatTurnDelta(input: RecordChatTurnDeltaInput): Prom
     record.prevAccountAiMinDates = getAccountAiMinDates();
     captured = true;
   }
-  const snapshots = input.preCapturedEmails
-    ?? (input.affectedEmailIds !== undefined
-      ? await captureEmailExtractionSnapshots(input.affectedEmailIds, store)
-      : undefined);
-  if (snapshots !== undefined && snapshots.length > 0) {
-    record.affectedEmails = snapshots;
-    captured = true;
+  if (input.preCapturedEmails !== undefined && input.preCapturedEmails.length > 0) {
+    const count = await writePreCapturedChunks(store, record.id, input.sessionId, input.preCapturedEmails);
+    if (count > 0) {
+      record.chunkedEmails = true;
+      record.affectedEmailCount = count;
+      captured = true;
+    }
+  } else if (input.affectedEmailIds !== undefined && input.affectedEmailIds.length > 0) {
+    const count = await streamCaptureEmailDeltaChunks({
+      store,
+      deltaId: record.id,
+      sessionId: input.sessionId,
+      emailIds: input.affectedEmailIds,
+    });
+    if (count > 0) {
+      record.chunkedEmails = true;
+      record.affectedEmailCount = count;
+      captured = true;
+    }
   }
   if (input.createdReportId !== undefined && input.createdReportId.length > 0) {
     record.createdReportId = input.createdReportId;
@@ -218,6 +332,21 @@ function selectRollbackDeltas(deltas: readonly ChatDeltaRecord[], removedTurnIds
   return deltas.filter((delta) => removedSet.has(delta.userTurnId) || removedSet.has(delta.assistantTurnId));
 }
 
+async function collectAffectedEmailIds(store: CleverInboxStore, deltas: readonly ChatDeltaRecord[]): Promise<Set<string>> {
+  const affected = new Set<string>();
+  for (const delta of deltas) {
+    for (const snapshot of delta.affectedEmails ?? []) affected.add(snapshot.emailId);
+  }
+  const deltaIds = deltas.map((delta) => delta.id);
+  if (deltaIds.length > 0) {
+    const chunks = await store.chat_delta_chunks.where("deltaId").anyOf(deltaIds).toArray();
+    for (const chunk of chunks) {
+      for (const snapshot of chunk.emails) affected.add(snapshot.emailId);
+    }
+  }
+  return affected;
+}
+
 export async function previewChatRollback(
   sessionId: string,
   targetTurnId: string,
@@ -230,10 +359,7 @@ export async function previewChatRollback(
   }
   const deltas = await store.listSessionChatDeltas(sessionId);
   const matching = selectRollbackDeltas(deltas, preview.removedTurnIds);
-  const affectedEmails = new Set<string>();
-  for (const delta of matching) {
-    for (const snapshot of delta.affectedEmails ?? []) affectedEmails.add(snapshot.emailId);
-  }
+  const affectedEmails = await collectAffectedEmailIds(store, matching);
   return {
     canRollback: true,
     cutIndex: preview.cutIndex,
@@ -274,6 +400,12 @@ async function applyDelta(store: CleverInboxStore, delta: ChatDeltaRecord): Prom
     await applyEmailSnapshot(store, snapshot);
     restoredEmails += 1;
   }
+  await store.iterateChatDeltaChunks(delta.id, async (chunk) => {
+    for (const snapshot of chunk.emails) {
+      await applyEmailSnapshot(store, snapshot);
+      restoredEmails += 1;
+    }
+  });
   if (delta.prevPrompts !== undefined) {
     await store.restorePromptPoliciesSnapshot(delta.prevPrompts);
   }
@@ -348,4 +480,53 @@ export function rollbackChatToBeforeTurn(
 export async function deleteChatSessionWithDeltas(sessionId: string, targetStore?: CleverInboxStore): Promise<void> {
   await resolveStore(targetStore).clearSessionChatDeltas(sessionId);
   chatActions.deleteSession(sessionId);
+}
+
+export async function captureUiDataRepairSnapshot(
+  emailIds: readonly string[],
+  targetStore?: CleverInboxStore,
+): Promise<number> {
+  const store = resolveStore(targetStore);
+  await store.deleteChatDeltas([UI_DATA_REPAIR_DELTA_ID]);
+  await store.clearSessionChatDeltas(UI_DATA_REPAIR_SESSION_ID);
+  const uniqueIds = uniqueEmailIds(emailIds);
+  if (uniqueIds.length === 0) return 0;
+  const record: ChatDeltaRecord = {
+    id: UI_DATA_REPAIR_DELTA_ID,
+    seq: nextDeltaSeq(),
+    sessionId: UI_DATA_REPAIR_SESSION_ID,
+    userTurnId: "ui_repair",
+    assistantTurnId: "ui_repair",
+    createdAt: Date.now(),
+    label: "UI data repair",
+    chunkedEmails: true,
+  };
+  const count = await streamCaptureEmailDeltaChunks({
+    store,
+    deltaId: record.id,
+    sessionId: record.sessionId,
+    emailIds: uniqueIds,
+  });
+  record.affectedEmailCount = count;
+  await store.addChatDelta(record);
+  return count;
+}
+
+export async function canUndoLastUiDataRepair(targetStore?: CleverInboxStore): Promise<boolean> {
+  const store = resolveStore(targetStore);
+  const delta = await store.chat_deltas.get(UI_DATA_REPAIR_DELTA_ID);
+  if (delta === undefined) return false;
+  if ((delta.affectedEmails?.length ?? 0) > 0) return true;
+  if ((delta.affectedEmailCount ?? 0) > 0) return true;
+  return (await store.chat_delta_chunks.where("deltaId").equals(UI_DATA_REPAIR_DELTA_ID).count()) > 0;
+}
+
+export async function undoLastUiDataRepair(targetStore?: CleverInboxStore): Promise<number> {
+  const store = resolveStore(targetStore);
+  const delta = await store.chat_deltas.get(UI_DATA_REPAIR_DELTA_ID);
+  if (delta === undefined) return 0;
+  const restored = await applyDelta(store, delta);
+  await store.deleteChatDeltas([UI_DATA_REPAIR_DELTA_ID]);
+  invalidateEmailIndex(store);
+  return restored;
 }

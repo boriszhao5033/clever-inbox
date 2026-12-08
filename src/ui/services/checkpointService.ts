@@ -109,7 +109,11 @@ function diffGlobalPrefs(current: RulesConfig, target: RulesConfig): string[] {
   return changed.sort();
 }
 
-export async function createGlobalCheckpoint(note: string, targetStore?: CleverInboxStore): Promise<GlobalCheckpointRecord> {
+export async function createGlobalCheckpoint(
+  note: string,
+  targetStore?: CleverInboxStore,
+  opts?: { pinned?: boolean },
+): Promise<GlobalCheckpointRecord> {
   const store = resolveStore(targetStore);
   const prompts = await store.listPromptPolicies();
   const bootstrapPrompt = getUiSnapshot().bootstrapPrompt;
@@ -128,6 +132,7 @@ export async function createGlobalCheckpoint(note: string, targetStore?: CleverI
     memoriesJson,
     projectsJson,
     accountAiMinDates,
+    ...(opts?.pinned === true ? { pinned: true } : {}),
   };
   return store.putCheckpoint(record);
 }
@@ -226,4 +231,12 @@ export async function restoreGlobalCheckpoint(checkpointId: string, targetStore?
 
 export async function deleteGlobalCheckpoint(checkpointId: string, targetStore?: CleverInboxStore): Promise<void> {
   await resolveStore(targetStore).deleteCheckpoint(checkpointId);
+}
+
+export async function setGlobalCheckpointPinned(
+  checkpointId: string,
+  pinned: boolean,
+  targetStore?: CleverInboxStore,
+): Promise<GlobalCheckpointRecord | undefined> {
+  return resolveStore(targetStore).setCheckpointPinned(checkpointId, pinned);
 }

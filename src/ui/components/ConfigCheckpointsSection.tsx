@@ -13,6 +13,7 @@ import {
   listGlobalCheckpoints,
   previewCheckpointDiff,
   restoreGlobalCheckpoint,
+  setGlobalCheckpointPinned,
   type CheckpointDiffPreview,
 } from "../services/checkpointService";
 
@@ -35,6 +36,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<CheckpointDiffPreview | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,6 +102,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
       await deleteGlobalCheckpoint(id);
       if (preview !== null && preview.checkpointId === id) setPreview(null);
       if (confirmId === id) setConfirmId(null);
+      if (deleteConfirmId === id) setDeleteConfirmId(null);
       await reload();
       setNotice(uiT(locale, "checkpoint.deleted"));
     } catch {
@@ -107,6 +110,24 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleTogglePin(id: string, pinned: boolean): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await setGlobalCheckpointPinned(id, pinned);
+      await reload();
+    } catch {
+      setError(uiT(locale, "checkpoint.actionError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleDeleteClick(checkpoint: GlobalCheckpointRecord): void {
+    if (checkpoint.pinned === true) setDeleteConfirmId((current) => current === checkpoint.id ? null : checkpoint.id);
+    else void handleDelete(checkpoint.id);
   }
 
   function renderDiff(data: CheckpointDiffPreview): JSX.Element {
@@ -188,14 +209,40 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
         {(checkpoints ?? []).map((checkpoint) => (
           <li key={checkpoint.id} className="rounded border border-[var(--ci-border-default)] p-2">
             <div className="flex flex-wrap items-baseline justify-between gap-1">
-              <span className="text-xs font-semibold">{checkpoint.note}</span>
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="text-xs font-semibold">{checkpoint.note}</span>
+                {checkpoint.pinned === true ? (
+                  <span className="ci-badge-warn px-1.5 py-0.5 text-[10px]">{uiT(locale, "checkpoint.pinnedBadge")}</span>
+                ) : null}
+              </span>
               <span className="text-[10px] ci-text-muted">{formatTime(checkpoint.createdAt, locale)}</span>
             </div>
             <div className="mt-1 flex flex-wrap gap-1">
+              <button
+                type="button"
+                data-testid="checkpoint-pin-btn"
+                aria-pressed={checkpoint.pinned === true}
+                title={uiT(locale, checkpoint.pinned === true ? "checkpoint.unpin" : "checkpoint.pin")}
+                aria-label={uiT(locale, checkpoint.pinned === true ? "checkpoint.unpin" : "checkpoint.pin")}
+                disabled={busy}
+                onClick={() => { void handleTogglePin(checkpoint.id, checkpoint.pinned !== true); }}
+                className={`ci-btn ci-btn-xs ${checkpoint.pinned === true ? "text-[var(--ci-warn-text)]" : ""}`}
+              >
+                {checkpoint.pinned === true ? "★" : "☆"}
+              </button>
               <button type="button" data-testid="checkpoint-diff-btn" onClick={() => { void handlePreview(checkpoint.id); }} className="ci-btn ci-btn-sm">{uiT(locale, "checkpoint.previewDiff")}</button>
               <button type="button" data-testid="checkpoint-restore-btn" disabled={busy} onClick={() => setConfirmId((current) => current === checkpoint.id ? null : checkpoint.id)} className="ci-btn ci-btn-sm">{uiT(locale, "checkpoint.restore")}</button>
-              <button type="button" data-testid="checkpoint-delete-btn" disabled={busy} onClick={() => { void handleDelete(checkpoint.id); }} className="ci-btn ci-btn-danger ci-btn-sm">{uiT(locale, "checkpoint.delete")}</button>
+              <button type="button" data-testid="checkpoint-delete-btn" disabled={busy} onClick={() => handleDeleteClick(checkpoint)} className="ci-btn ci-btn-danger ci-btn-sm">{uiT(locale, "checkpoint.delete")}</button>
             </div>
+            {deleteConfirmId === checkpoint.id ? (
+              <div data-testid="checkpoint-delete-confirm-panel" className="mt-2 rounded border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-2 py-1.5">
+                <p className="text-[11px] leading-5 ci-text-secondary">{uiT(locale, "checkpoint.confirmDeletePinnedHint")}</p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  <button type="button" data-testid="checkpoint-delete-confirm-btn" disabled={busy} onClick={() => { void handleDelete(checkpoint.id); }} className="ci-btn ci-btn-danger ci-btn-sm">{uiT(locale, "checkpoint.confirmDeletePinned")}</button>
+                  <button type="button" onClick={() => setDeleteConfirmId(null)} className="ci-btn ci-btn-sm">{uiT(locale, "checkpoint.cancel")}</button>
+                </div>
+              </div>
+            ) : null}
             {confirmId === checkpoint.id ? (
               <div className="mt-2 rounded border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1.5">
                 <p className="text-[11px] leading-5 ci-text-secondary">{uiT(locale, "checkpoint.confirmRestoreHint")}</p>

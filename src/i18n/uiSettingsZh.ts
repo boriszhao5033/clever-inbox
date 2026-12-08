@@ -120,6 +120,8 @@ export const uiSettingsZh = {
   "pref.blockedAdd": "添加",
   "pref.blockedRemove": "移除",
   "pref.blockedHint": "来自这些发件人的邮件会被跳过，且不会送入 AI 处理。",
+  "pref.maxTags": "每封邮件最多保留的标签数",
+  "pref.maxTagsHint": "默认 25，可在 10–60 之间调整；单次 AI 处理最多新增 10 个标签。",
   "rerun.rangeLabel": "时间范围",
   "rerun.range7": "最近 7 天",
   "rerun.range30": "最近 30 天",
@@ -305,5 +307,10 @@ export const uiSettingsZh = {
   "checkpoint.memoryChanged": "记忆便笺：{before} → {target} 条",
   "checkpoint.projectsChanged": "跟踪项目：{before} → {target} 个",
   "checkpoint.datesChanged": "邮箱日期范围有变化。",
+  "checkpoint.pin": "星标锁定",
+  "checkpoint.unpin": "取消星标锁定",
+  "checkpoint.pinnedBadge": "星标锁定",
+  "checkpoint.confirmDeletePinnedHint": "这是一个星标锁定的配置存档。删除后无法恢复，确认继续？",
+  "checkpoint.confirmDeletePinned": "确认删除",
   "checkpoint.actionError": "操作未完成，请重试。"
 } as const;

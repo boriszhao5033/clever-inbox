@@ -26,6 +26,7 @@ export function createDefaultConfig(opts?: CreateDefaultConfigOptions): RulesCon
       auto_vision_for_image_only: false,
       included_folder_types: ["inbox"],
       blocked_senders: [],
+      max_tags_per_email: 25,
     },
     rules: [],
   };

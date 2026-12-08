@@ -271,6 +271,14 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             locked: proposal.excludedLockedCount ?? 0,
           })}</span>
         )}
+        {proposal.overwriteManualLocks === true && mode !== "config_checkpoint_only" && mode !== "clean_tags_only" ? (
+          <span className="text-[var(--ci-warn-text)]">
+            {uiT(locale, "tool.dataRepairOverwriteLocked")}
+            {proposal.includedLockedCount !== undefined && proposal.includedLockedCount > 0
+              ? ` · ${uiT(locale, "tool.dataRepairIncludedLocked", { count: proposal.includedLockedCount })}`
+              : ""}
+          </span>
+        ) : null}
         {mode !== "config_checkpoint_only" && proposal.createCheckpointNote !== undefined ? (
           <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairCheckpointNote", { note: proposal.createCheckpointNote })}</span>
         ) : null}

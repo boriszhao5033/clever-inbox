@@ -1,4 +1,4 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 import type { I18nKey, I18nParams } from "./i18n";
 
 export const CustomFieldTypeSchema = z.enum([
@@ -54,6 +54,7 @@ export const GlobalConfigSchema = z.object({
   auto_vision_for_image_only: z.boolean(),
   included_folder_types: z.array(z.string()).default(["inbox"]),
   blocked_senders: z.array(z.string()).default([]),
+  max_tags_per_email: z.number().int().min(10).max(60).default(25),
 });
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
 
@@ -133,6 +134,7 @@ export interface GlobalCheckpointRecord {
   memoriesJson: string;
   projectsJson: string;
   accountAiMinDates: Record<string, string>;
+  pinned?: boolean;
 }
 
 export interface ChatEmailDeltaSnapshot {
@@ -146,6 +148,14 @@ export interface ChatEmailDeltaSnapshot {
   } | null;
   prevItemsJson: string;
   prevOverrideJson?: string | null;
+}
+
+export interface ChatDeltaEmailChunkRecord {
+  id: string;
+  deltaId: string;
+  sessionId: string;
+  chunkIndex: number;
+  emails: ChatEmailDeltaSnapshot[];
 }
 
 export interface ChatDeltaRecord {
@@ -163,6 +173,8 @@ export interface ChatDeltaRecord {
   prevProjectsJson?: string;
   prevAccountAiMinDates?: Record<string, string>;
   affectedEmails?: ChatEmailDeltaSnapshot[];
+  affectedEmailCount?: number;
+  chunkedEmails?: boolean;
   createdReportId?: string;
 }
 

@@ -50,9 +50,11 @@ export {
 export type { PromptBuildOptions, Tier3Options, Tier1AtomicEvent, Tier2Output } from "./core/prompts";
 export {
   MAX_TAGS_PER_EMAIL,
+  MAX_AI_TAGS_PER_RUN,
   MAX_TAG_LENGTH,
   sanitizeSingleTag,
   sanitizeEmailTags,
+  sanitizeAiGeneratedTags,
   sanitizeExtractedItemsForEmail,
   inspectAndCleanStoreTags,
 } from "./core/tagHygiene";

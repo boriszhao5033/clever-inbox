@@ -14,7 +14,6 @@ import type { ReprocessResult } from "../services/reprocessService";
 import { deleteProposalSnapshot, getProposalSnapshot } from "./copilotToolRunner";
 
 const inFlightProposalIds = new Set<string>();
-const MAX_REPAIR_DELTA_EMAILS = 1000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -252,6 +251,7 @@ async function applyDataRepair(
   const range = proposal.range ?? "30d";
   const { planDataRepairCandidates, runDataRepairJob } = await import("../services/dataRepairEngine");
   const scopeRange = range === "selected" ? "all" : range;
+  const overwriteManualLocks = proposal.overwriteManualLocks === true;
 
   if (mode === "clean_tags_only") {
     const config = await store.getConfig();
@@ -298,6 +298,7 @@ async function applyDataRepair(
     range: scopeRange,
     ...(proposal.accountId !== undefined && proposal.accountId !== null ? { accountId: proposal.accountId } : {}),
     ...(proposal.explicitEmailIds !== undefined ? { explicitEmailIds: proposal.explicitEmailIds } : {}),
+    ...(overwriteManualLocks ? { overwriteManualLocks: true } : {}),
   });
   if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
     await recordProposalDelta({
@@ -305,7 +306,7 @@ async function applyDataRepair(
       turnId: options.turnId,
       label: "Apply data repair",
       ...(proposal.accountMinDates !== undefined ? { captureAccountDates: true } : {}),
-      ...(plan.candidates.length <= MAX_REPAIR_DELTA_EMAILS ? { affectedEmailIds: plan.candidates.map((email) => email.id) } : {}),
+      ...(plan.candidates.length > 0 ? { affectedEmailIds: plan.candidates.map((email) => email.id) } : {}),
     });
   }
   if (proposal.createCheckpointNote !== undefined && proposal.createCheckpointNote.trim().length > 0) {
@@ -324,7 +325,9 @@ async function applyDataRepair(
       range: scopeRange,
       accountId: proposal.accountId ?? null,
       ...(proposal.explicitEmailIds !== undefined ? { explicitEmailIds: proposal.explicitEmailIds } : {}),
+      ...(overwriteManualLocks ? { overwriteManualLocks: true } : {}),
     },
+    ...(overwriteManualLocks ? { overwriteManualLocks: true } : {}),
     locale,
   });
   const resultNote = progress.running

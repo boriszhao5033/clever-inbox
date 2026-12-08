@@ -42,6 +42,7 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
   const uiState = useUiState();
   const [outputLanguage, setOutputLanguage] = useState("");
   const [timezone, setTimezone] = useState("");
+  const [maxTagsInput, setMaxTagsInput] = useState("");
   const [blockedInput, setBlockedInput] = useState("");
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [busy, setBusy] = useState(false);
@@ -55,6 +56,7 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
     initialized.current = true;
     setOutputLanguage(config.global.output_language);
     setTimezone(config.global.timezone);
+    setMaxTagsInput(String(config.global.max_tags_per_email ?? 25));
   }, [config]);
 
   async function persist(changes: Partial<GlobalConfig>): Promise<void> {
@@ -78,6 +80,18 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
       return;
     }
     void persist({ output_language: language, timezone: zone });
+  }
+
+  function saveMaxTags(): void {
+    const parsed = Number.parseInt(maxTagsInput, 10);
+    if (!Number.isFinite(parsed)) {
+      setStatus("error");
+      return;
+    }
+    const clamped = Math.min(60, Math.max(10, parsed));
+    setMaxTagsInput(String(clamped));
+    if (clamped === (config?.global.max_tags_per_email ?? 25)) return;
+    void persist({ max_tags_per_email: clamped });
   }
 
   function addBlocked(): void {
@@ -158,6 +172,28 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
                 <option key={zone} value={zone} />
               ))}
             </datalist>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className={labelClass}>{uiT(locale, "pref.maxTags")}</span>
+            <input
+              type="number"
+              min={10}
+              max={60}
+              step={1}
+              data-testid="pref-max-tags-input"
+              value={maxTagsInput}
+              disabled={busy || config === undefined}
+              onChange={(event) => setMaxTagsInput(event.target.value)}
+              onBlur={saveMaxTags}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  saveMaxTags();
+                }
+              }}
+              className={inputClass}
+            />
+            <span className="text-[11px] ci-text-muted">{uiT(locale, "pref.maxTagsHint")}</span>
           </label>
           <div className="flex items-end gap-2">
             <button type="button" disabled={busy || config === undefined} onClick={saveLanguageAndZone} className={primaryButtonClass}>

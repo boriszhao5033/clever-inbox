@@ -120,6 +120,8 @@ export const uiSettingsEn = {
   "pref.blockedAdd": "Add",
   "pref.blockedRemove": "Remove",
   "pref.blockedHint": "Mail from these senders is skipped and never sent for AI processing.",
+  "pref.maxTags": "Maximum tags kept per message",
+  "pref.maxTagsHint": "Default 25, adjustable from 10 to 60; a single AI run adds at most 10 tags.",
   "rerun.rangeLabel": "Time range",
   "rerun.range7": "Last 7 days",
   "rerun.range30": "Last 30 days",
@@ -305,5 +307,10 @@ export const uiSettingsEn = {
   "checkpoint.memoryChanged": "Memory notes: {before} → {target}",
   "checkpoint.projectsChanged": "Tracked projects: {before} → {target}",
   "checkpoint.datesChanged": "Mailbox date ranges changed.",
+  "checkpoint.pin": "Pin",
+  "checkpoint.unpin": "Unpin",
+  "checkpoint.pinnedBadge": "Pinned",
+  "checkpoint.confirmDeletePinnedHint": "This checkpoint is pinned. Deleting it cannot be undone. Continue?",
+  "checkpoint.confirmDeletePinned": "Confirm Delete",
   "checkpoint.actionError": "Something went wrong. Please try again."
 } as const;

@@ -10,9 +10,12 @@ import {
   type UiKey,
 } from "../../index";
 import {
+  canUndoLastUiDataRepair,
+  captureUiDataRepairSnapshot,
   planDataRepairCandidates,
   runDataRepairJob,
   stopDataRepairJob,
+  undoLastUiDataRepair,
   useDataRepairState,
   type DataRepairMode,
   type DataRepairPlan,
@@ -57,6 +60,9 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const [range, setRange] = useState<RepairRangeChoice>("7d");
   const [accountId, setAccountId] = useState("");
   const [mode, setMode] = useState<DataRepairMode>("smart_layered_audit");
+  const [overwriteLocked, setOverwriteLocked] = useState(false);
+  const [hasUndo, setHasUndo] = useState(false);
+  const [undoNotice, setUndoNotice] = useState<string | null>(null);
   const [plan, setPlan] = useState<DataRepairPlan | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
   const [tagReport, setTagReport] = useState<DirtyTagAuditReport | null>(null);
@@ -109,14 +115,27 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     }
     setPlanBusy(true);
     const scope: DataRepairScope = range === "filtered"
-      ? { range: "all", accountId: accountId.length > 0 ? accountId : null, explicitEmailIds: currentFilteredIds }
-      : { range, accountId: accountId.length > 0 ? accountId : null };
+      ? {
+        range: "all",
+        accountId: accountId.length > 0 ? accountId : null,
+        explicitEmailIds: currentFilteredIds,
+        overwriteManualLocks: overwriteLocked,
+      }
+      : { range, accountId: accountId.length > 0 ? accountId : null, overwriteManualLocks: overwriteLocked };
     void planDataRepairCandidates(scope)
       .then((value) => { if (!cancelled) setPlan(value); })
       .catch(() => { if (!cancelled) setPlan(null); })
       .finally(() => { if (!cancelled) setPlanBusy(false); });
     return () => { cancelled = true; };
-  }, [range, accountId, filteredKey, emails.length, items.length]);
+  }, [range, accountId, filteredKey, emails.length, items.length, overwriteLocked]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void canUndoLastUiDataRepair()
+      .then((value) => { if (!cancelled) setHasUndo(value); })
+      .catch(() => { if (!cancelled) setHasUndo(false); });
+    return () => { cancelled = true; };
+  }, [repairState.lastCompletedAt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,6 +152,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const candidates = plan === null ? 0 : plan.candidates.length;
   const excludedIgnored = plan === null ? 0 : plan.excludedIgnoredCount;
   const excludedLocked = plan === null ? 0 : plan.excludedLockedCount;
+  const includedLocked = plan === null ? 0 : plan.includedLockedCount;
   const activeTagCount = tagReport === null ? 0 : tagReport.activeTags.length;
   const abnormalTagCount = tagReport === null ? 0 : tagReport.removedTagCount + tagReport.orphanOverrideEmailIds.length;
   const running = repairState.running;
@@ -144,20 +164,48 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
 
   function buildScope(): DataRepairScope {
     if (range === "filtered") {
-      return { range: "all", accountId: accountId.length > 0 ? accountId : null, explicitEmailIds: currentFilteredIds };
+      return {
+        range: "all",
+        accountId: accountId.length > 0 ? accountId : null,
+        explicitEmailIds: currentFilteredIds,
+        overwriteManualLocks: overwriteLocked,
+      };
     }
-    return { range, accountId: accountId.length > 0 ? accountId : null };
+    return { range, accountId: accountId.length > 0 ? accountId : null, overwriteManualLocks: overwriteLocked };
   }
 
   async function handleStart(): Promise<void> {
     if (running || candidates === 0) return;
     setStarted(true);
     setRunError(null);
+    setUndoNotice(null);
     try {
+      if (plan !== null && plan.candidates.length > 0) {
+        await captureUiDataRepairSnapshot(plan.candidates.map((email) => email.id));
+      }
       const progress = await runDataRepairJob({ mode, scope: buildScope(), locale });
       if (progress.errorMessage !== null) setRunError(progress.errorMessage);
+      setHasUndo(await canUndoLastUiDataRepair());
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleUndo(): Promise<void> {
+    setUndoNotice(null);
+    try {
+      await undoLastUiDataRepair();
+      setHasUndo(false);
+      setUndoNotice(uiT(locale, "data.repairUndoDone"));
+      setPlan(await planDataRepairCandidates(buildScope()));
+      const fresh = await inspectAndCleanStoreTags(store, {
+        dryRun: true,
+        overridesMap: getOverridesSnapshot(),
+        activeRuleNames: rules.map((rule) => rule.name),
+      });
+      setTagReport(fresh);
+    } catch {
+      setUndoNotice(uiT(locale, "data.repairUndoFailed"));
     }
   }
 
@@ -253,6 +301,25 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
               {uiT(locale, "data.repairConfigureModel")}
             </button>
           </div>
+          <label className="flex items-start gap-2 rounded border border-[var(--ci-border-default)] px-2 py-2 text-[11px] ci-text-secondary">
+            <input
+              type="checkbox"
+              data-testid="repair-overwrite-locked-checkbox"
+              checked={overwriteLocked}
+              disabled={running}
+              onChange={(event) => setOverwriteLocked(event.target.checked)}
+              className="mt-0.5 h-4 w-4"
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">{uiT(locale, "data.repairOverwriteLocked")}</span>
+              <span className="ci-text-muted">{uiT(locale, "data.repairOverwriteLockedHint")}</span>
+              {overwriteLocked && includedLocked > 0 ? (
+                <span className="ci-badge-warn w-fit px-2 py-0.5 text-[10px]">
+                  {uiT(locale, "data.repairOverwriteLockedCount", { count: includedLocked })}
+                </span>
+              ) : null}
+            </span>
+          </label>
           {planBusy ? <p className="text-[10px] ci-text-muted">{uiT(locale, "data.repairPlanning")}</p> : null}
         </div>
 
@@ -315,6 +382,17 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   {uiT(locale, "data.repairStart")}
                 </button>
               )}
+              {hasUndo ? (
+                <button
+                  type="button"
+                  data-testid="data-repair-undo-btn"
+                  disabled={running || cleanupRunning || otherJobRunning}
+                  onClick={() => { void handleUndo(); }}
+                  className="ci-btn ci-btn-sm"
+                >
+                  {uiT(locale, "data.repairUndoLast")}
+                </button>
+              ) : null}
               {candidates === 0 && !planBusy ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairNoCandidates")}</span> : null}
               {otherJobRunning ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairBusy")}</span> : null}
             </div>
@@ -352,6 +430,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
               ) : !running && repairState.lastCompletedAt !== null && !repairState.cancelled && !repairState.stoppedBySoftCap ? (
                 <p className="text-[11px] text-[var(--ci-success-text)]">{uiT(locale, "data.repairDone")}</p>
               ) : null}
+              {undoNotice !== null ? <p className="text-[11px] ci-text-secondary">{undoNotice}</p> : null}
             </div>
           ) : null}
         </div>

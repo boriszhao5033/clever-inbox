@@ -155,6 +155,8 @@ export const uiCopilotEn = {
   "tool.dataRepairTagSummary": "Dirty tag groups: {items} · removable tags: {tags} · orphan preferences: {orphans}",
   "tool.dataRepairTagsApplied": "Tag cleanup finished: removed {tags} tag(s) and {orphans} orphan preference(s).",
   "tool.dataRepairCheckpointApplied": "Saved the requested checkpoint or earliest date.",
+  "tool.dataRepairOverwriteLocked": "Messages you adjusted by hand will be overwritten, and a rollback snapshot is saved before the run.",
+  "tool.dataRepairIncludedLocked": "Includes {count} manually adjusted messages to overwrite",
   "tool.range7d": "Last 7 days",
   "tool.range30d": "Last 30 days",
   "tool.range90d": "Last 90 days",

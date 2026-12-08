@@ -375,6 +375,7 @@ Input:
   mode: "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only";
   range?: "7d" | "30d" | "90d" | "all" | "selected"; // default: "30d"
   accountId?: string;
+  overwriteManualLocks?: boolean;                      // default: false
   createCheckpointNote?: string;
   accountMinDates?: Record<string, string>;            // YYYY-MM-DD
 }
@@ -385,7 +386,8 @@ Behavior:
 - Plans candidate messages in read-only mode and returns a confirmation card with the matched count and the ignored and locked exclusions.
 - `smart_layered_audit` audits existing screening and extraction results and repairs only what fails against the current instructions; `full_reclean` reruns the full local pipeline for the chosen scope.
 - A repair never changes generated briefings and never touches original mail in the client.
-- On confirmation it optionally records a safety checkpoint, updates per-account earliest AI dates, and runs the repair job. The confirmation turn records an incremental delta for rollback when the candidate set is small enough.
+- On confirmation it optionally records a safety checkpoint, updates per-account earliest AI dates, and runs the repair job. The confirmation turn always records a streamed incremental delta for rollback, stored in bounded chunks so large candidate sets remain rollback-safe.
+- With `overwriteManualLocks: true`, messages you adjusted by hand are included, re-processed, and unlocked only after a repair actually succeeds. The pre-repair snapshot restores both the previous extraction results and the manual lock on rollback.
 - `clean_tags_only` previews dirty tag groups, removable tags, and orphan preferences, then on confirmation sanitizes cached tags and prunes orphan preferences with zero AI calls and no briefing changes.
 - `config_checkpoint_only` requires a checkpoint note and/or valid per-account earliest dates. It previews those targets and on confirmation records an account-date delta, saves the checkpoint, and/or updates the earliest dates without running a repair job.
 
@@ -427,6 +429,7 @@ interface GlobalConfig {
   auto_vision_for_image_only: boolean;
   included_folder_types: string[];      // default ["inbox"]
   blocked_senders: string[];
+  max_tags_per_email: number;           // 10..60, default 25
 }
 
 interface RulesConfig {
@@ -826,7 +829,7 @@ For ordinary notifications that do not enter deep extraction, the pipeline creat
 
 `src/ui/services/dataRepairEngine.ts` backs the Data Center repair area and the `propose_data_repair` tool.
 
-- **Scope.** A run takes a range (`7d`, `30d`, `90d`, `all`, or an explicit selected set), an optional `accountId`, and an optional manual-override flag. `planDataRepairCandidates` excludes duplicate-prevention records, ignored mail from the ignore gate, and messages with a manual lock on the message or any extracted item. The remainder is sorted newest first.
+- **Scope.** A run takes a range (`7d`, `30d`, `90d`, `all`, or an explicit selected set), an optional `accountId`, and optional manual-override and `overwriteManualLocks` flags. `planDataRepairCandidates` excludes duplicate-prevention records, ignored mail from the ignore gate, and, unless `overwriteManualLocks` is true, messages with a manual lock on the message or any extracted item. Included locked messages are counted separately, and a successful repair unlocks them only after its new results are safely written. The remainder is sorted newest first.
 - **Model slot.** `resolveDataRepairSlot` prefers the flexible `data_repair` slot, then falls back to `tier2`, then `tier1`. Stage-2-only repairs prefer `tier2` and then `tier1`.
 - **`full_reclean`.** Resets each candidate to `fetched` and reruns the full local pipeline. On failure the previous email row and items are restored, so a failed repair never loses good data.
 - **`smart_layered_audit`.** Processes candidates in batches of `AUDIT_BATCH_SIZE = 6`. It deterministically repairs clearly broken screening results, then audits the rest against the active stage-1 directive; compliant mail passes upward. It then repairs missing required fields or dirty tags deterministically, audits the rest against the active stage-2 directive, and skips compliant routine micro-summary mail without any extra call.

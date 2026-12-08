@@ -1,7 +1,8 @@
 import type { ExtractedItem } from "../types/email";
 import type { CleverInboxStore } from "./store";
 
-export const MAX_TAGS_PER_EMAIL = 100;
+export const MAX_TAGS_PER_EMAIL = 25;
+export const MAX_AI_TAGS_PER_RUN = 10;
 export const MAX_TAG_LENGTH = 64;
 
 const INVISIBLE = /[\u0000-\u001F\u007F\u200B-\u200D\uFEFF\uFFFD]/g;
@@ -62,9 +63,29 @@ export function sanitizeEmailTags(
   return result;
 }
 
+export function sanitizeAiGeneratedTags(
+  rawTags: unknown,
+  opts?: { reservedKeys?: Iterable<string>; maxAiTags?: number; maxTotalTags?: number },
+): string[] {
+  const seen = new Set<string>();
+  if (opts?.reservedKeys !== undefined) {
+    for (const key of opts.reservedKeys) {
+      if (typeof key !== "string") continue;
+      const normalized = key.trim().toLowerCase();
+      if (normalized.length > 0) seen.add(normalized);
+    }
+  }
+  const maxTotal = Math.max(0, opts?.maxTotalTags ?? MAX_TAGS_PER_EMAIL);
+  const maxAi = Math.max(0, opts?.maxAiTags ?? MAX_AI_TAGS_PER_RUN);
+  const budget = Math.min(maxAi, Math.max(0, maxTotal - seen.size));
+  if (budget === 0) return [];
+  return sanitizeEmailTags(rawTags, { maxTags: budget + seen.size, reservedKeys: seen });
+}
+
 export function sanitizeExtractedItemsForEmail(
   items: readonly ExtractedItem[],
   extraReservedRuleIds?: Iterable<string | null | undefined>,
+  maxTagsPerEmail: number = MAX_TAGS_PER_EMAIL,
 ): ExtractedItem[] {
   const ruleTags = new Set<string>();
   for (const item of items) {
@@ -79,7 +100,8 @@ export function sanitizeExtractedItemsForEmail(
       if (normalized.length > 0) ruleTags.add(normalized);
     }
   }
-  const remaining = Math.max(0, MAX_TAGS_PER_EMAIL - ruleTags.size);
+  const totalBudget = Math.max(0, Math.floor(maxTagsPerEmail));
+  const remaining = Math.max(0, totalBudget - ruleTags.size);
   const seenExtraTags = new Set<string>();
   const result: ExtractedItem[] = [];
   for (const item of items) {
@@ -125,6 +147,7 @@ export async function inspectAndCleanStoreTags(
     activeRuleNames?: Iterable<string>;
   },
 ): Promise<DirtyTagAuditReport> {
+  const maxTagsPerEmail = (await store.config.get("active"))?.config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL;
   const emailIds = new Set<string>(await store.emails.toCollection().primaryKeys());
   const items = await store.items.toArray();
   const groups = new Map<string, ExtractedItem[]>();
@@ -143,7 +166,7 @@ export async function inspectAndCleanStoreTags(
       for (const item of group) orphanItemIds.push(item.id);
       continue;
     }
-    const sanitizedGroup = sanitizeExtractedItemsForEmail(group);
+    const sanitizedGroup = sanitizeExtractedItemsForEmail(group, undefined, maxTagsPerEmail);
     for (let index = 0; index < group.length; index += 1) {
       const before = group[index];
       const after = sanitizedGroup[index];
@@ -166,7 +189,7 @@ export async function inspectAndCleanStoreTags(
       orphanOverrideEmailIds.push(emailId);
       continue;
     }
-    for (const tag of sanitizeEmailTags(override.extraTags ?? [])) liveTags.push(tag);
+    for (const tag of sanitizeEmailTags(override.extraTags ?? [], { maxTags: maxTagsPerEmail })) liveTags.push(tag);
   }
   if (opts?.activeRuleNames !== undefined) {
     for (const name of opts.activeRuleNames) {

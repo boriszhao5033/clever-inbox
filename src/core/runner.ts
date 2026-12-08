@@ -8,7 +8,7 @@ import { StructuredParseError, callStructuredLLM, callTextLLM } from "./llmClien
 import { cleanEmail, computeEmailId, isSenderBlocked } from "./cleaner";
 import { restoreLinksInText, verifyAndRestoreExtraction, verifyFieldValue } from "./verifier";
 import { Tier1OutputSchema, Tier2OutputSchema, buildTier1Messages, buildTier2Messages, buildTier3Messages, buildVisionMessages, type Tier1AtomicEvent } from "./prompts";
-import { sanitizeEmailTags } from "./tagHygiene";
+import { MAX_AI_TAGS_PER_RUN, MAX_TAGS_PER_EMAIL, sanitizeAiGeneratedTags } from "./tagHygiene";
 import { CoreEngineError, advancesGlobalCheckpoint, selectScopedData } from "./scopeFilter";
 import { markFailure, withVision, type RerunSnapshot } from "./runnerState";
 import { t } from "../i18n";
@@ -142,6 +142,7 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
   const tier2Slot = await resolveRequiredSlot(store, "tier2", true);
   const policies = await store.listPromptPolicies();
   const finalItems: ExtractedItem[] = [];
+  const aiTags = new Set<string>();
   for (let index = 0; index < eligible.length; index += 1) {
     const entry = eligible[index];
     if (entry === undefined) continue;
@@ -151,9 +152,16 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
     }), Tier2OutputSchema, deps.llmOptions);
     const restored = verifyAndRestoreExtraction({ summary: output.summary, actionUrl: output.action_url ?? null, fields: output.fields ?? {},
       customFields: entry.rule?.custom_fields ?? [], rawPlainText: aiEmail.rawPlainText, linkMap: aiEmail.linkMap });
-    const sanitizedTags = sanitizeEmailTags(output.tags, {
-      reservedKeys: entry.event.matched_rule_id === null ? [] : [entry.event.matched_rule_id],
+    const reservedKeys = [
+      ...(entry.event.matched_rule_id === null ? [] : [entry.event.matched_rule_id]),
+      ...aiTags,
+    ];
+    const sanitizedTags = sanitizeAiGeneratedTags(output.tags, {
+      reservedKeys,
+      maxAiTags: Math.max(0, MAX_AI_TAGS_PER_RUN - aiTags.size),
+      maxTotalTags: config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL,
     });
+    for (const tag of sanitizedTags) aiTags.add(tag.toLowerCase());
     finalItems.push(makeItem(email, batchId, `item_${index}`, {
       ruleId: entry.event.matched_rule_id, title: output.title, summary: restored.summary, reason: output.reason,
       importanceScore: entry.event.importance_score, deadline: output.deadline ?? null, actionUrl: restored.actionUrl,

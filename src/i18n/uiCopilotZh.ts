@@ -155,6 +155,8 @@ export const uiCopilotZh = {
   "tool.dataRepairTagSummary": "脏标签分组：{items} · 可清理标签：{tags} · 孤立偏好：{orphans}",
   "tool.dataRepairTagsApplied": "标签清理完成：移除 {tags} 个标签与 {orphans} 条孤立偏好。",
   "tool.dataRepairCheckpointApplied": "已保存所请的存档或最早查验日期。",
+  "tool.dataRepairOverwriteLocked": "将强制覆盖你手动调整过的邮件，执行前会自动保存可回滚快照。",
+  "tool.dataRepairIncludedLocked": "其中 {count} 封手动修正邮件将被覆盖",
   "tool.range7d": "近 7 天",
   "tool.range30d": "近 30 天",
   "tool.range90d": "近 90 天",

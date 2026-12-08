@@ -519,6 +519,7 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
   const parsedDates = parseAccountMinDates(args["accountMinDates"]);
   if (parsedDates.error !== null) return { content: `Data repair rejected: ${parsedDates.error}` };
   const rationale = asString(args["rationale"]).trim();
+  const overwriteManualLocks = args["overwriteManualLocks"] === true;
 
   if (mode === "config_checkpoint_only") {
     if (createCheckpointNote === undefined && Object.keys(parsedDates.dates).length === 0) {
@@ -582,6 +583,7 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
     range: range === "selected" ? "all" : range,
     ...(accountId !== null ? { accountId } : {}),
     ...(explicitEmailIds !== undefined ? { explicitEmailIds } : {}),
+    ...(overwriteManualLocks ? { overwriteManualLocks: true } : {}),
   });
   const proposal: ToolProposal = {
     id: nextId("proposal"),
@@ -598,6 +600,8 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
     candidateCount: plan.candidates.length,
     excludedIgnoredCount: plan.excludedIgnoredCount,
     excludedLockedCount: plan.excludedLockedCount,
+    includedLockedCount: plan.includedLockedCount,
+    ...(overwriteManualLocks ? { overwriteManualLocks: true } : {}),
     ...(createCheckpointNote !== undefined ? { createCheckpointNote } : {}),
     ...(Object.keys(parsedDates.dates).length > 0 ? { accountMinDates: parsedDates.dates } : {}),
   };

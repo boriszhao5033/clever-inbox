@@ -2,12 +2,14 @@ import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   CoreEngineError,
+  MAX_AI_TAGS_PER_RUN,
+  MAX_TAGS_PER_EMAIL,
   Tier2OutputSchema,
   buildTier2Messages,
   callStructuredLLM,
   inspectAndCleanStoreTags,
   resolveEffectiveDirective,
-  sanitizeEmailTags,
+  sanitizeAiGeneratedTags,
   sanitizeExtractedItemsForEmail,
   uiT,
   verifyAndRestoreExtraction,
@@ -47,10 +49,18 @@ import {
 import { getCleanupEpoch, monitoredFetch } from "./runtimeSupport";
 import { getTokenSnapshot } from "../state/tokenStore";
 import {
+  getEmailOverride,
   getOverridesSnapshot,
   pruneOrphanOverrides,
+  unlockEmailOverride,
   type ManualOverrideMap,
 } from "../state/manualOverrideStore";
+
+export {
+  canUndoLastUiDataRepair,
+  captureUiDataRepairSnapshot,
+  undoLastUiDataRepair,
+} from "./chatDeltaService";
 
 export type DataRepairMode = "smart_layered_audit" | "full_reclean";
 export type DataRepairRange = "7d" | "30d" | "90d" | "all";
@@ -59,6 +69,7 @@ export interface DataRepairScope {
   range: DataRepairRange;
   accountId?: string | null;
   explicitEmailIds?: readonly string[];
+  overwriteManualLocks?: boolean;
 }
 
 export interface DataRepairPlan {
@@ -67,6 +78,7 @@ export interface DataRepairPlan {
   excludedIgnoredCount: number;
   excludedTombstoneCount: number;
   excludedLockedCount: number;
+  includedLockedCount: number;
 }
 
 export interface DataRepairProgress {
@@ -90,6 +102,7 @@ export interface DataRepairRunOptions {
   mode: DataRepairMode;
   scope: DataRepairScope;
   manualOverride?: boolean;
+  overwriteManualLocks?: boolean;
   locale?: LocaleCode;
   store?: CleverInboxStore;
   engine?: CoreEngineAPI;
@@ -230,6 +243,8 @@ export async function planDataRepairCandidates(
   let excludedIgnoredCount = 0;
   let excludedTombstoneCount = 0;
   let excludedLockedCount = 0;
+  let includedLockedCount = 0;
+  const overwriteLocked = scope.overwriteManualLocks === true;
   const candidates: StoredEmail[] = [];
 
   for (const email of emails) {
@@ -248,15 +263,19 @@ export async function planDataRepairCandidates(
       continue;
     }
     const emailItems = itemsByEmail.get(email.id) ?? [];
-    if (overrides[email.id]?.user_locked === true
-      || emailItems.some((item) => item.ext["user_locked"] === true)) {
-      excludedLockedCount += 1;
-      continue;
+    const locked = overrides[email.id]?.user_locked === true
+      || emailItems.some((item) => item.ext["user_locked"] === true);
+    if (locked) {
+      if (!overwriteLocked) {
+        excludedLockedCount += 1;
+        continue;
+      }
+      includedLockedCount += 1;
     }
     candidates.push(email);
   }
   candidates.sort((left, right) => right.receivedAt - left.receivedAt);
-  return { candidates, itemsByEmail, excludedIgnoredCount, excludedTombstoneCount, excludedLockedCount };
+  return { candidates, itemsByEmail, excludedIgnoredCount, excludedTombstoneCount, excludedLockedCount, includedLockedCount };
 }
 
 type RepairDirectives = Awaited<ReturnType<CleverInboxStore["getPromptDirectives"]>>;
@@ -285,6 +304,7 @@ interface RepairContext {
   usingDefaultStore: boolean;
   startEpoch: number;
   manualOverride: boolean;
+  overwriteManualLocks: boolean;
   config: RulesConfig;
   directives: RepairDirectives;
   bootstrap: string;
@@ -324,6 +344,15 @@ function softCapReached(ctx: RepairContext): boolean {
   return ctx.manualOverride !== true && getTokenSnapshot().isSoftCapReached;
 }
 
+function itemsManuallyLocked(items: readonly ExtractedItem[]): boolean {
+  return items.some((item) => item.ext["user_locked"] === true);
+}
+
+async function releaseManualLockIfNeeded(ctx: RepairContext, emailId: string, wasLocked: boolean): Promise<void> {
+  if (!wasLocked || !ctx.overwriteManualLocks || !ctx.usingDefaultStore) return;
+  unlockEmailOverride(emailId);
+}
+
 async function shouldAbortOrSkipWrite(ctx: RepairContext, emailId: string): Promise<boolean> {
   if (ctx.signal.aborted) return true;
   if (ctx.usingDefaultStore && getCleanupEpoch() !== ctx.startEpoch) return true;
@@ -358,6 +387,9 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
   if (await shouldAbortOrSkipWrite(ctx, email.id)) return ctx.signal.aborted ? "aborted" : "skipped";
   const backupEmail = latest;
   const backupItems = await ctx.store.items.where("emailId").equals(email.id).toArray();
+  const wasLocked = ctx.overwriteManualLocks && (
+    itemsManuallyLocked(backupItems) || getEmailOverride(email.id)?.user_locked === true
+  );
   refreshActiveJobWatchdog();
   try {
     await ctx.engine.rerunAI([email.id]);
@@ -390,6 +422,7 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
     }
     return "failed";
   }
+  await releaseManualLockIfNeeded(ctx, email.id, wasLocked);
   refreshActiveJobWatchdog();
   return "done";
 }
@@ -429,8 +462,8 @@ function isBlank(value: unknown): boolean {
   return false;
 }
 
-function tagsAreClean(items: readonly ExtractedItem[]): boolean {
-  const sanitized = sanitizeExtractedItemsForEmail(items);
+function tagsAreClean(items: readonly ExtractedItem[], maxTagsPerEmail: number): boolean {
+  const sanitized = sanitizeExtractedItemsForEmail(items, undefined, maxTagsPerEmail);
   return JSON.stringify(sanitized.map((item) => item.ext)) === JSON.stringify(items.map((item) => item.ext));
 }
 
@@ -450,7 +483,7 @@ function needsStage2(items: readonly ExtractedItem[], config: RulesConfig): bool
       if (field.required && isBlank(item.fields[field.key])) return true;
     }
   }
-  return !tagsAreClean(items);
+  return !tagsAreClean(items, config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL);
 }
 
 function routineMicroClean(items: readonly ExtractedItem[], config: RulesConfig): boolean {
@@ -461,7 +494,7 @@ function routineMicroClean(items: readonly ExtractedItem[], config: RulesConfig)
   const rule = matchedRule(config, items);
   if (rule?.override_spam === true) return false;
   if ((rule?.custom_fields.length ?? 0) > 0) return false;
-  return tagsAreClean(items);
+  return tagsAreClean(items, config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL);
 }
 
 function digestForLayer1(email: StoredEmail, items: readonly ExtractedItem[]): Record<string, unknown> {
@@ -566,9 +599,13 @@ async function repairEmailStage2Only(ctx: RepairContext, email: StoredEmail): Pr
   const slot = await resolveTier2ForRepair(ctx.store);
   const items = await ctx.store.items.where("emailId").equals(email.id).toArray();
   if (items.length === 0) return "skipped";
+  const wasLocked = ctx.overwriteManualLocks && (
+    itemsManuallyLocked(items) || getEmailOverride(email.id)?.user_locked === true
+  );
   const aiEmail = withVision(email);
   const nowIso = new Date().toISOString();
   const updated: ExtractedItem[] = [];
+  const aiTags = new Set<string>();
   for (const item of items) {
     if (ctx.signal.aborted) return "aborted";
     const event: Tier1AtomicEvent = {
@@ -596,12 +633,22 @@ async function repairEmailStage2Only(ctx: RepairContext, email: StoredEmail): Pr
       rawPlainText: aiEmail.rawPlainText,
       linkMap: email.linkMap,
     });
-    const tags = sanitizeEmailTags(output.tags, { reservedKeys: item.ruleId === null ? [] : [item.ruleId] });
+    const reservedKeys = [
+      ...(item.ruleId === null ? [] : [item.ruleId]),
+      ...aiTags,
+    ];
+    const tags = sanitizeAiGeneratedTags(output.tags, {
+      reservedKeys,
+      maxAiTags: Math.max(0, MAX_AI_TAGS_PER_RUN - aiTags.size),
+      maxTotalTags: ctx.config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL,
+    });
+    for (const tag of tags) aiTags.add(tag.toLowerCase());
     const { isParseFallback: _isParseFallback, noticeKey: _noticeKey, ...cleanBase } = item;
     const ext: Record<string, unknown> = { ...item.ext };
     delete ext["microSummary"];
     delete ext["tier1Pending"];
     delete ext["event"];
+    delete ext["user_locked"];
     if (tags.length > 0) ext["extra_tags"] = tags;
     else delete ext["extra_tags"];
     updated.push({
@@ -623,6 +670,7 @@ async function repairEmailStage2Only(ctx: RepairContext, email: StoredEmail): Pr
   if (latest !== undefined) {
     await ctx.store.emails.put({ ...latest, status: "tier2_done", errorCode: undefined, errorMsg: undefined });
   }
+  await releaseManualLockIfNeeded(ctx, email.id, wasLocked);
   refreshActiveJobWatchdog();
   return "done";
 }
@@ -853,6 +901,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
 
   try {
     const config = await targetStore.getConfig(locale);
+    const overwriteManualLocks = opts.overwriteManualLocks === true || opts.scope.overwriteManualLocks === true;
     const ctx: RepairContext = {
       store: targetStore,
       engine: targetEngine,
@@ -862,12 +911,14 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       usingDefaultStore,
       startEpoch,
       manualOverride: opts.manualOverride === true,
+      overwriteManualLocks,
       config,
       directives: await targetStore.getPromptDirectives(),
       bootstrap: getEffectiveBootstrapGuidance(locale),
       onProgress: opts.onProgress,
     };
-    const plan = await planDataRepairCandidates(opts.scope, targetStore);
+    const planScope: DataRepairScope = { ...opts.scope, overwriteManualLocks };
+    const plan = await planDataRepairCandidates(planScope, targetStore);
     publishProgress({
       totalCandidates: plan.candidates.length,
       ...countersPatch(counters),

@@ -66,6 +66,8 @@ export interface ToolProposal {
   candidateCount?: number;
   excludedIgnoredCount?: number;
   excludedLockedCount?: number;
+  includedLockedCount?: number;
+  overwriteManualLocks?: boolean;
   createCheckpointNote?: string;
   accountMinDates?: Record<string, string>;
 }
@@ -231,6 +233,8 @@ function normalizeProposal(value: unknown): ToolProposal | null {
   if (typeof value["candidateCount"] === "number") proposal.candidateCount = value["candidateCount"];
   if (typeof value["excludedIgnoredCount"] === "number") proposal.excludedIgnoredCount = value["excludedIgnoredCount"];
   if (typeof value["excludedLockedCount"] === "number") proposal.excludedLockedCount = value["excludedLockedCount"];
+  if (typeof value["includedLockedCount"] === "number") proposal.includedLockedCount = value["includedLockedCount"];
+  if (value["overwriteManualLocks"] === true) proposal.overwriteManualLocks = true;
   if (typeof value["createCheckpointNote"] === "string") proposal.createCheckpointNote = value["createCheckpointNote"];
   if (isRecord(value["accountMinDates"])) proposal.accountMinDates = stringRecord(value["accountMinDates"]);
   return proposal;
