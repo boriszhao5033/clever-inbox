@@ -14,12 +14,9 @@ export interface OnboardingStepOrganizeProps {
   config: RulesConfig;
 }
 
-const primaryClass =
-  "flex items-center gap-1 rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-3 py-1.5 text-xs text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] disabled:cursor-not-allowed disabled:opacity-50 ci-active ";
-const secondaryClass =
-  "flex items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-3 py-1.5 text-xs text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const stopClass =
-  "flex items-center gap-1 rounded-sm border border-[var(--ci-danger-border)] px-3 py-1.5 text-xs text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
+const primaryClass = "ci-btn ci-btn-primary ci-btn-md disabled:cursor-not-allowed disabled:opacity-50";
+const secondaryClass = "ci-btn ci-btn-md disabled:cursor-not-allowed disabled:opacity-50";
+const stopClass = "ci-btn ci-btn-danger ci-btn-md";
 
 export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganizeProps) {
   const jobState = useJobState();
@@ -103,7 +100,7 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
             value={prompt}
             rows={7}
             onChange={(event) => { setPrompt(event.target.value); uiActions.setBootstrapPrompt(event.target.value); }}
-            className="w-full rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1.5 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]"
+            className="ci-input"
           />
         </div>
       </details>

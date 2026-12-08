@@ -18,8 +18,8 @@ type Notice = { slot: SlotName; kind: "saved" | "key" };
 
 const inputClass = "ci-input px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-60";
 const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
-const saveClass = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
-const smallButtonClass = "ci-btn px-2 py-1 text-[11px]";
+const saveClass = "ci-btn ci-btn-primary ci-btn-sm";
+const smallButtonClass = "ci-btn ci-btn-xs";
 
 function blankDrafts(): Record<SlotName, SlotDraft> {
   const drafts = {} as Record<SlotName, SlotDraft>;
@@ -118,7 +118,7 @@ export function SlotConfigSection({ locale }: SlotConfigSectionProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
-            <input type="checkbox" checked={reuseAll} onChange={(event) => void toggleReuseAll(event.target.checked)} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100" />
+            <input type="checkbox" checked={reuseAll} onChange={(event) => void toggleReuseAll(event.target.checked)} className="h-4 w-4" />
             {uiT(locale, "settings.reuseAll.label")}
           </label>
           <button type="button" onClick={() => void saveAll()} className={smallButtonClass}>{uiT(locale, "settings.saveModels")}</button>
@@ -144,7 +144,7 @@ export function SlotConfigSection({ locale }: SlotConfigSectionProps) {
                     type="checkbox"
                     checked={draft.usePrimarySlot}
                     onChange={(event) => updateDraft(slot, event.target.checked ? { usePrimarySlot: true, keyId: primaryKeyId } : { usePrimarySlot: false })}
-                    className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100"
+                    className="h-4 w-4"
                   />
                   {uiT(locale, "settings.reusePrimary.label")}
                 </label>

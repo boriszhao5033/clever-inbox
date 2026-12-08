@@ -1,6 +1,6 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.4. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.5. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
 ## 1. Quick Start and the Four-Step First-Run Guide
 
@@ -51,6 +51,7 @@ The workspace has a collapsible left navigation rail, a top status and sync bar,
 - Top bar: Sync Now, Stop Task, Sync Scope, Manual, theme switch, and collapse or expand the assistant.
 - The left rail and right assistant can both collapse to free space for the main content.
 - Appearance supports three modes: Light, Carbon dark, and Follow System.
+- Under Settings → General & Appearance, choose one of eight preset accent colors or open the custom color picker to adjust hue, tune brightness and saturation, type a color value, and preview light and dark results side by side.
 
 Common shortcuts:
 

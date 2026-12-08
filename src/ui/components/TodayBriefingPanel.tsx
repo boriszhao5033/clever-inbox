@@ -228,20 +228,20 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
 
   const disabled = jobState.running || !hasEmails;
   const refreshButton = (
-    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className="ci-btn px-1.5 py-0.5 text-[11px]">
-      <RefreshCw size={11} />
+    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className="ci-btn ci-btn-sm">
+      <RefreshCw size={12} />
       {uiT(locale, "briefing.refresh")}
     </button>
   );
   const generateButton = (
-    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className="ci-btn px-1.5 py-0.5 text-[11px]">
-      <RefreshCw size={11} />
+    <button type="button" disabled={disabled} onClick={() => void requestGenerate(scope)} className="ci-btn ci-btn-sm">
+      <RefreshCw size={12} />
       {uiT(locale, "briefing.generateFirst")}
     </button>
   );
   const stopButton = (
-    <button type="button" onClick={stopActiveJob} className="ci-btn ci-btn-danger px-1.5 py-0.5 text-[11px]">
-      <CircleStop size={11} />
+    <button type="button" onClick={stopActiveJob} className="ci-btn ci-btn-danger ci-btn-sm">
+      <CircleStop size={12} />
       {uiT(locale, "top.stop")}
     </button>
   );
@@ -254,9 +254,9 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
       aria-label={collapseLabel}
       title={collapseLabel}
       onClick={() => setCollapsed((value) => !value)}
-      className="ci-btn px-1.5 py-0.5 text-[11px]"
+      className="ci-btn ci-btn-sm"
     >
-      {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+      {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
       {collapseLabel}
     </button>
   );
@@ -265,8 +265,8 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
     : uiT(locale, "briefing.collapsedSummary", { count: reports.length, date: formatDate(latest.createdAt, locale) });
 
   return (
-    <section className="ci-card overflow-hidden" data-collapsed={collapsed ? "true" : "false"}>
-      <div className={`flex items-center justify-between gap-2 px-2 ${collapsed ? "py-1" : "border-b border-[var(--ci-border-default)] py-1"}`}>
+    <section className="ci-card relative overflow-hidden" style={collapsed ? undefined : { borderTopWidth: 2, borderTopColor: "var(--accent-primary)" }} data-collapsed={collapsed ? "true" : "false"}>
+      <div className={`flex items-center justify-between gap-2 bg-[var(--ci-bg-header,var(--ci-bg-elevated))] px-2 ${collapsed ? "py-1" : "border-b border-[var(--ci-border-default)] py-1"}`}>
         <span className="flex min-w-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide ci-text-secondary">
           {uiT(locale, "briefing.title")}
           {reportRunning ? (
@@ -283,10 +283,10 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
               data-testid="briefing-fit-toggle"
               onClick={() => setFitContent((value) => !value)}
               aria-pressed={fitContent}
-              className={`ci-seg-btn ${fitContent ? "ci-seg-btn-active" : ""}`}
+              className={`ci-btn ci-btn-sm ${fitContent ? "ci-seg-btn-active" : ""}`}
             >
-              <Maximize2 size={11} />
-              <span className="ml-1">{uiT(locale, "briefing.fitContent")}</span>
+              <Maximize2 size={12} />
+              {uiT(locale, "briefing.fitContent")}
             </button>
           ) : null}
           {collapseButton}
@@ -300,13 +300,15 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
             className={`space-y-2 px-2 py-1.5 ${fitContent ? "max-h-none" : ""}`}
             style={fitContent ? { maxHeight: "none" } : { height: `${height}px`, overflowY: "auto" }}
           >
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] ci-text-muted">{uiT(locale, "briefing.scope.label")}</span>
-              {SCOPE_MODES.map((entry) => (
-                <button key={entry.id} type="button" onClick={() => chooseScope(entry.id)} className={`ci-seg-btn ${scope.mode === entry.id ? "ci-seg-btn-active" : ""}`}>
-                  {uiT(locale, entry.key)}
-                </button>
-              ))}
+              <div className="ci-seg-group" role="group" aria-label={uiT(locale, "briefing.scope.label")}>
+                {SCOPE_MODES.map((entry) => (
+                  <button key={entry.id} type="button" onClick={() => chooseScope(entry.id)} className={`ci-seg-btn ${scope.mode === entry.id ? "ci-seg-btn-active" : ""}`}>
+                    {uiT(locale, entry.key)}
+                  </button>
+                ))}
+              </div>
               <button type="button" onClick={() => uiActions.setActivePage("data")} className="ci-seg-btn">
                 {uiT(locale, "briefing.historyLink")}
               </button>
@@ -325,8 +327,8 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
                 <p className="font-semibold">{uiT(locale, "briefing.scaleWarningTitle")}</p>
                 <p>{uiT(locale, "briefing.scaleWarningBody", { count: pending.stats.matchedCount, span: formatScopeSpan(pending.stats.spanMs, locale) })}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-1">
-                  <button type="button" onClick={() => void execute(pending.window.timeScope)} className="ci-btn px-1.5 py-0.5 text-[11px]">{uiT(locale, "briefing.scaleConfirm")}</button>
-                  <button type="button" onClick={() => setPending(null)} className="ci-btn px-1.5 py-0.5 text-[11px]">{uiT(locale, "briefing.scaleCancel")}</button>
+                  <button type="button" onClick={() => void execute(pending.window.timeScope)} className="ci-btn ci-btn-sm">{uiT(locale, "briefing.scaleConfirm")}</button>
+                  <button type="button" onClick={() => setPending(null)} className="ci-btn ci-btn-sm">{uiT(locale, "briefing.scaleCancel")}</button>
                 </div>
               </div>
             ) : null}
@@ -358,7 +360,7 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
             onDoubleClick={resetHeight}
             className={`group relative flex h-2 w-full cursor-ns-resize items-center justify-center ci-divider-h ${dragging ? "ci-dragging" : ""}`}
           >
-            <span className="h-0.5 w-10 bg-[var(--ci-border-default)] transition-colors group-hover:bg-[var(--ci-border-hover)]" />
+            <span className={`h-0.5 w-10 transition-colors group-hover:bg-[var(--accent-primary)] ${dragging ? "bg-[var(--accent-primary)]" : "bg-[var(--ci-border-default)]"}`} />
           </div>
         </>
       )}

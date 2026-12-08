@@ -27,13 +27,10 @@ interface FieldRow {
   manualKey: boolean;
 }
 
-const INPUT_CLASS =
-  "w-full rounded-sm border border-[var(--ci-border-default)] ci-input px-1.5 py-1 text-xs";
+const INPUT_CLASS = "ci-input";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
-const BUTTON_CLASS =
-  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const PRIMARY_CLASS =
-  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] ci-active";
+const BUTTON_CLASS = "ci-btn ci-btn-xs";
+const PRIMARY_CLASS = "ci-btn ci-btn-primary ci-btn-sm";
 const FIELD_TYPES = ["string", "datetime", "number", "url", "boolean"] as const;
 
 function toRow(field: CustomField): FieldRow {

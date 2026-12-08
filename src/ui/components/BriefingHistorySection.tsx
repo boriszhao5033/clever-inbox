@@ -18,10 +18,10 @@ const CLEANUP_AGES: readonly { id: CleanupAge; key: UiKey; days: number }[] = [
   { id: "180d", key: "briefing.historyAge180", days: 180 },
   { id: "all", key: "briefing.historyAgeAll", days: 0 },
 ];
-const CHIP_BASE = "rounded-sm border px-2 py-0.5 text-[11px]";
-const CHIP_ACTIVE = "ci-active";
-const CHIP_IDLE = "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const BUTTON_CLASS = "rounded-sm border border-[var(--ci-border-default)] px-2 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const CHIP_BASE = "ci-seg-btn";
+const CHIP_ACTIVE = "ci-seg-btn-active";
+const CHIP_IDLE = "";
+const BUTTON_CLASS = "ci-btn ci-btn-xs";
 
 function checkpointMax(reports: readonly StoredReport[]): number {
   let max = 0;
@@ -106,7 +106,7 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
         ))}
         <button type="button" onClick={cleanOld} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyClean")}</button>
         <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
-          <input type="checkbox" checked={clearCheckpoint} onChange={(event) => setClearCheckpoint(event.target.checked)} className="h-3.5 w-3.5 accent-neutral-900 dark:accent-neutral-100" />
+          <input type="checkbox" checked={clearCheckpoint} onChange={(event) => setClearCheckpoint(event.target.checked)} className="h-3.5 w-3.5" />
           {uiT(locale, "briefing.historyClearCheckpoint")}
         </label>
       </div>

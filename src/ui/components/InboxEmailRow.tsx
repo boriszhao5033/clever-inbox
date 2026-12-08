@@ -15,13 +15,10 @@ export interface InboxEmailRowProps {
   onOpenClient: (email: StoredEmail) => void;
 }
 
-const OPEN_CLASS =
-  "shrink-0 rounded-sm border border-[var(--ci-border-default)] px-1 py-0.5 text-[10px] text-[var(--ci-text-muted)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)] ";
+const OPEN_CLASS = "ci-btn ci-btn-xs";
 
 export function InboxEmailRow({ email, item, rules, locale, view, selected, onSelectEmail, onOpenClient }: InboxEmailRowProps) {
-  const selectedClass = selected
-    ? "border-l-2 border-l-[var(--ci-accent-indicator)] bg-[var(--ci-bg-elevated)]  dark:bg-[var(--ci-bg-elevated)]"
-    : "border-l-2 border-l-transparent";
+  const selectedClass = selected ? "ci-row-selected" : "";
   const locked = item !== undefined && item.ext["user_locked"] === true;
   const openButton = (
     <button

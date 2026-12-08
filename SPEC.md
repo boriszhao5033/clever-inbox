@@ -1,12 +1,12 @@
-## 0. v0.1.4 Update / v0.1.4 更新说明（Current，覆盖下文历史内容）
+## 0. v0.1.5 Update / v0.1.5 更新说明（Current，覆盖下文历史内容）
 
-**Status / 状态：** v0.1.4 Milestone 2 complete. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
+**Status / 状态：** v0.1.5 Phase 5.4.1 complete. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
 
 **EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the eight model slots, the local database schema, and the `MailAdapter` contract remain compatible.
 
 **ZH：** 当前产品已是运行在 Thunderbird 128+ 扩展内的完整 Carbon 工作区与全局 Copilot。下文“仅核心、无 UI”的早期表述与第 3 节旧目录树属于历史。冻结的六命令门面、八模型槽位、本地数据库结构与 `MailAdapter` 契约保持兼容。
 
-### 0.1 v0.1.1 → v0.1.4 Evolution / 演进记录
+### 0.1 v0.1.1 → v0.1.5 Evolution / 演进记录
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -14,6 +14,7 @@
 | v0.1.2 | Extended body store v2, full ingestion, compact semantic HTML distillation, BLUF summaries, deterministic micro summaries. |
 | v0.1.3 | Four-stage local cleanup, duplicate-prevention ledger, sync rewinds, Copilot cleanup proposal, usage reset banner, cursor hardening. |
 | v0.1.4 | Bilingual manual rewrite, repository doc refresh, `docs/AI_INTERFACE_SPEC.md`, Copilot tool registry single source of truth, generated tool protocol, `read_manual` AI-spec retrieval, `organize_project_table` set support, Tier 3 briefing hygiene. |
+| v0.1.5 | Phase 5.4.1: dual-mode adaptive accent theme with eight presets and a custom picker, contrast-safe accent hierarchy, and compact unified buttons across briefing and detail panes. |
 
 ### 0.2 Current Source Tree / 当前真实源码目录树
 

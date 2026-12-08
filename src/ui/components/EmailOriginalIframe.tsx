@@ -14,8 +14,8 @@ const BASE_CSS =
 const CSP_BLOCKED = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;";
 const CSP_REMOTE = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data: https: http:;";
 const BLOCKED_TAGS: readonly string[] = ["script", "object", "embed", "iframe", "base", "link"];
-const BUTTON = "ci-btn px-2 py-0.5 text-[11px]";
-const ACTIVE = "ci-seg-btn ci-seg-btn-active px-2 py-0.5 text-[11px]";
+const BUTTON = "ci-seg-btn";
+const ACTIVE = "ci-seg-btn ci-seg-btn-active";
 
 function hasRemoteImages(html: string): boolean {
   const markup = /<img\b[^>]*\b(?:src|srcset)\s*=\s*["']?\s*https?:\/\//i;
@@ -170,7 +170,7 @@ export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
           ) : null}
         </div>
         {hasHtml ? (
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="ci-seg-group" role="group">
             <button type="button" onClick={() => setMode("html")} aria-pressed={mode === "html"} className={mode === "html" ? ACTIVE : BUTTON}>
               {webLabel}
             </button>

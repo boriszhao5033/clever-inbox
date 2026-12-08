@@ -11,8 +11,8 @@ type Status = "idle" | "saved" | "required";
 
 const inputClass = "ci-input px-2 py-1 text-xs";
 const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
-const smallButtonClass = "ci-btn px-2 py-1 text-[11px]";
-const primaryButtonClass = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
+const smallButtonClass = "ci-btn ci-btn-xs";
+const primaryButtonClass = "ci-btn ci-btn-primary ci-btn-sm";
 
 export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
   const keys = useLiveQuery(() => queries.listNamedKeys(), []);

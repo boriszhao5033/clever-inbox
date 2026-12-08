@@ -14,12 +14,10 @@ export interface EmailDetailHeaderProps {
   onOpenClient: (email: StoredEmail) => void;
 }
 
-const BUTTON_CLASS =
-  "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const ACTIVE_CLASS =
-  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-1.5 py-0.5 text-[11px] text-[var(--ci-cta-text)] ci-active";
-const STOP_CLASS =
-  "flex items-center gap-1 rounded-sm border border-[var(--ci-danger-border)]/70 px-1.5 py-0.5 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
+const SEG_BASE = "ci-seg-btn";
+const BUTTON_CLASS = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
+const ACTIVE_CLASS = "ci-seg-btn ci-seg-btn-active";
+const STOP_CLASS = "ci-btn ci-btn-danger ci-btn-xs";
 const BANNER_CLASS =
   "mt-1 flex items-start justify-between gap-2 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-1.5 py-1 text-[11px] text-[var(--ci-danger-text)]   ";
 
@@ -63,19 +61,21 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
   }
 
   return (
-    <div className="shrink-0 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
+    <div className="shrink-0 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-2 py-1.5">
       <h2 className="truncate text-sm font-semibold text-[var(--ci-text-primary)]">{email.subject}</h2>
       <p className="mt-0.5 truncate text-[11px] text-[var(--ci-text-muted)]">{email.sender}</p>
       <p className="truncate text-[10px] text-[var(--ci-text-muted)]">
         {email.accountName} · {email.folderName} · {formatMessageDate(email.receivedAt, locale)}
       </p>
       <div className="mt-1 flex flex-wrap items-center gap-1">
-        <button type="button" onClick={() => onTabChange("cleaned")} className={tab === "cleaned" ? ACTIVE_CLASS : BUTTON_CLASS}>
-          {uiT(locale, "detail.cleanedTab")}
-        </button>
-        <button type="button" onClick={() => onTabChange("raw")} className={tab === "raw" ? ACTIVE_CLASS : BUTTON_CLASS}>
-          {uiT(locale, "detail.rawTab")}
-        </button>
+        <div className="ci-seg-group" role="group">
+          <button type="button" onClick={() => onTabChange("cleaned")} className={tab === "cleaned" ? ACTIVE_CLASS : SEG_BASE}>
+            {uiT(locale, "detail.cleanedTab")}
+          </button>
+          <button type="button" onClick={() => onTabChange("raw")} className={tab === "raw" ? ACTIVE_CLASS : SEG_BASE}>
+            {uiT(locale, "detail.rawTab")}
+          </button>
+        </div>
         <button type="button" onClick={() => onOpenClient(email)} className={BUTTON_CLASS}>
           {uiT(locale, "inbox.openInClient")}
         </button>
@@ -83,7 +83,7 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
           type="button"
           disabled={reprocessing || jobState.running}
           onClick={() => void handleReprocess()}
-          className={`flex items-center gap-1 ${BUTTON_CLASS}`}
+          className={BUTTON_CLASS}
         >
           {reprocessing ? <Loader size={11} className="animate-spin" /> : <RotateCcw size={11} />}
           {uiT(locale, reprocessing ? "detail.reprocessing" : "detail.reprocess")}

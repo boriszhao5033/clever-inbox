@@ -157,7 +157,7 @@ const SCOPE_KEYS: Record<RulePatchScope, UiKey> = {
   "7d": "tool.rulePatchScope7d",
   "30d": "tool.rulePatchScope30d",
 };
-const RADIO = "mt-0.5 accent-neutral-900 dark:accent-neutral-100";
+const RADIO = "mt-0.5";
 
 function tokenText(option: RulePatchScopeOption): string {
   if (option.count === 0) return "0";

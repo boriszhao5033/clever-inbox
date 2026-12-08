@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.4.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.5.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -186,9 +186,9 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 ﻿
 ---
 
-## 8. v0.1.4 Implementation Update / v0.1.4 实现更新
+## 8. v0.1.5 Implementation Update / v0.1.5 实现更新
 
-**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.4 is the shipped implementation and adds these confirmed behaviors. Where the earlier phase text differs, the current code and this section win.
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 is the shipped implementation and adds these confirmed behaviors. Where the earlier phase text differs, the current code and this section win.
 
 ### 8.1 Carbon Theme and Layout / Carbon 主题与布局
 
@@ -206,6 +206,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - Home: adjustable Today Briefing with collapse, fit-content, and drag-to-resize; whole-page smooth scrolling; the mail list and detail are never squeezed.
 - Mail detail: left/right resizing and top/bottom resizing on the right panel; Related Mail collapses or expands; double-click a divider to restore the default ratio.
 - Settings: Kilo-style two-column layout with live Chinese/English search across six modules.
+- Accent: eight built-in color presets plus a custom picker with hue, brightness and saturation, a color value field, five shade steps, and side-by-side light/dark previews. Derived primary, text, and border colors stay contrast-safe in both themes.
 
 ### 8.2 Reading and Item UX / 阅读与条目体验
 
@@ -237,5 +238,5 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 ### 8.5 Documentation Index / 文档索引
 
 - [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
-- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract and v0.1.4 addendum.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract and v0.1.5 addendum.
 - `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.

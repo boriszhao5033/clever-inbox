@@ -51,13 +51,13 @@ export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSect
             <div>
               <p className="text-[11px] ci-text-secondary">{uiT(locale, "usage.today", { used: telemetry.todayUsed.toLocaleString() })}</p>
               <div className="mt-1 h-1.5 w-full border border-[var(--ci-border-default)]">
-                <div className="h-full bg-[var(--ci-accent-indicator)]" style={{ width: `${todayPercent}%` }} />
+                <div className="h-full bg-[var(--accent-primary)]" style={{ width: `${todayPercent}%` }} />
               </div>
             </div>
             <div>
               <p className="text-[11px] ci-text-secondary">{uiT(locale, "usage.month", { used: telemetry.monthUsed.toLocaleString() })}</p>
               <div className="mt-1 h-1.5 w-full border border-[var(--ci-border-default)]">
-                <div className="h-full bg-[var(--ci-border-hover)]" style={{ width: `${monthPercent}%` }} />
+                <div className="h-full bg-[var(--accent-primary)] opacity-70" style={{ width: `${monthPercent}%` }} />
               </div>
             </div>
           </div>
@@ -66,8 +66,8 @@ export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSect
               <span className="text-[11px] font-medium uppercase tracking-wide ci-text-muted">{uiT(locale, "settings.dailyLimit")}</span>
               <input type="number" min={0} value={capDraft} onChange={(event) => setCapDraft(event.target.value)} className="ci-input w-40 px-2 py-1 text-xs" />
             </label>
-            <button type="button" onClick={saveCap} className="ci-btn px-2 py-1 text-[11px]">{uiT(locale, "settings.saveLimit")}</button>
-            <button type="button" onClick={tokenActions.resetTodayUsage} className="ci-btn px-2 py-1 text-[11px]">{uiT(locale, "usage.resetToday")}</button>
+            <button type="button" onClick={saveCap} className="ci-btn ci-btn-sm">{uiT(locale, "settings.saveLimit")}</button>
+            <button type="button" onClick={tokenActions.resetTodayUsage} className="ci-btn ci-btn-sm">{uiT(locale, "usage.resetToday")}</button>
           </div>
           <p className="text-[11px] ci-text-muted">{uiT(locale, "settings.dailyLimitHint")}</p>
         </div>
@@ -76,28 +76,30 @@ export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSect
       {showRerun ? (
         <div className="p-3">
           <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "settings.section.rerun")}</h3>
-          <div className="mt-2 flex flex-wrap items-center gap-1">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[11px] ci-text-muted">{uiT(locale, "rerun.rangeLabel")}</span>
-            {RANGES.map((entry) => (
-              <button
-                key={entry.value}
-                type="button"
-                onClick={() => setRange(entry.value)}
-                className={`ci-seg-btn ${range === entry.value ? "ci-seg-btn-active" : ""}`}
-              >
-                {uiT(locale, entry.key)}
-              </button>
-            ))}
+            <div className="ci-seg-group" role="group">
+              {RANGES.map((entry) => (
+                <button
+                  key={entry.value}
+                  type="button"
+                  onClick={() => setRange(entry.value)}
+                  className={`ci-seg-btn ${range === entry.value ? "ci-seg-btn-active" : ""}`}
+                >
+                  {uiT(locale, entry.key)}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="text-[11px] ci-text-secondary">{uiT(locale, "rerun.matched", { count: matched.length })}</span>
             {jobState.running ? (
-              <button type="button" onClick={stopActiveJob} className="ci-btn ci-btn-danger px-2 py-1 text-[11px]">
+              <button type="button" onClick={stopActiveJob} className="ci-btn ci-btn-danger ci-btn-sm">
                 <CircleStop size={12} />
                 {uiT(locale, "rerun.stop")}
               </button>
             ) : (
-              <button type="button" disabled={matched.length === 0} onClick={() => void runRerunJob(matched.map((email) => email.id))} className="ci-btn ci-btn-primary px-2 py-1 text-[11px]">
+              <button type="button" disabled={matched.length === 0} onClick={() => void runRerunJob(matched.map((email) => email.id))} className="ci-btn ci-btn-primary ci-btn-sm">
                 <Play size={12} />
                 {uiT(locale, "rerun.start")}
               </button>

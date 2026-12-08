@@ -9,8 +9,8 @@ type ScopeFilter = "all" | "global" | "chat_only" | "project" | "rule";
 interface Draft { title: string; content: string; scope: MemoryScope; pinned: boolean; }
 interface ScopeOption { value: MemoryScope; label: string; }
 const EMPTY_DRAFT: Draft = { title: "", content: "", scope: "global", pinned: false };
-const BUTTON = "ci-btn px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50";
-const PRIMARY = "ci-btn ci-btn-primary px-2 py-1 text-xs";
+const BUTTON = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
+const PRIMARY = "ci-btn ci-btn-primary ci-btn-sm";
 const FIELD = "ci-input px-2 py-1 text-xs";
 
 function categoryOf(scope: MemoryScope): ScopeFilter {
@@ -98,13 +98,15 @@ export function MemoryNotepadModal({ open, locale, onClose }: MemoryNotepadModal
           </div>
           <button type="button" onClick={onClose} className={BUTTON}>{uiT(locale, "common.close")}</button>
         </header>
-        <div className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--ci-border-default)] px-3 py-1.5 dark:border-[var(--ci-border-default)]">
-          {filters.map((entry) => (
-            <button key={entry} type="button" onClick={() => setFilter(entry)} aria-pressed={filter === entry}
-              className={`${BUTTON} ${filter === entry ? "ci-active" : ""}`}>
-              {filterLabel(locale, entry)}
-            </button>
-          ))}
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-[var(--ci-border-default)] px-3 py-1.5">
+          <div className="ci-seg-group" role="group">
+            {filters.map((entry) => (
+              <button key={entry} type="button" onClick={() => setFilter(entry)} aria-pressed={filter === entry}
+                className={`ci-seg-btn ${filter === entry ? "ci-seg-btn-active" : ""}`}>
+                {filterLabel(locale, entry)}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex min-h-0 flex-1">
           <div className="flex w-60 shrink-0 flex-col border-r border-[var(--ci-border-default)]">
@@ -116,7 +118,7 @@ export function MemoryNotepadModal({ open, locale, onClose }: MemoryNotepadModal
                 <p className="px-1 py-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "memory.empty")}</p>
               ) : visible.map((note) => (
                 <button key={note.id} type="button" onClick={() => selectNote(note)} aria-pressed={editingId === note.id}
-                  className={`mb-1 flex w-full flex-col gap-0.5 border px-2 py-1 text-left text-xs ${editingId === note.id ? "border-[var(--ci-border-focus)] bg-[var(--ci-bg-elevated)] dark:border-[var(--ci-border-focus)] dark:bg-[var(--ci-bg-elevated)]" : "border-[var(--ci-border-default)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] "}`}>
+                  className={`mb-1 flex w-full flex-col gap-0.5 rounded border px-2 py-1 text-left text-xs ${editingId === note.id ? "ci-seg-btn-active" : "border-[var(--ci-border-default)] hover:bg-[var(--ci-bg-hover)]"}`}>
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{note.title || uiT(locale, "memory.titlePlaceholder")}</span>
                     {note.pinned ? <span className="shrink-0 border border-[var(--ci-border-default)] px-1 text-[10px] dark:border-[var(--ci-border-default)]">{uiT(locale, "memory.unpin")}</span> : null}

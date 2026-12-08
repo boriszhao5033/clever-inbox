@@ -43,7 +43,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { page: "data", key: "nav.data", icon: Database },
   { page: "settings", key: "nav.settings", icon: Settings },
 ];
-const iconButtonClass = "ci-btn p-1";
+const iconButtonClass = "ci-btn ci-btn-icon";
 const COPILOT_PANE_KEY = "ci.pane.copilot";
 
 function readCopilotCollapsed(): boolean {
@@ -138,7 +138,7 @@ export default function App() {
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <span
-            className="ci-badge-neutral hidden px-1.5 py-0.5 text-[10px] md:inline"
+            className="ci-badge-neutral ci-stat-accent hidden px-1.5 py-0.5 text-[10px] md:inline"
             title={uiT(locale, "top.usageBadgeTitle", { used: telemetry.todayUsed.toLocaleString(), limit: telemetry.dailySoftCap.toLocaleString() })}
           >
             {uiT(locale, "top.usageBadge", { used: telemetry.todayUsed.toLocaleString() })}
@@ -168,10 +168,10 @@ export default function App() {
             <span className="ml-2">{uiT(locale, "usage.capBody")}</span>
           </span>
           <div className="flex flex-wrap items-center gap-1">
-            <button type="button" onClick={tokenActions.resetTodayUsage} className="ci-btn ci-btn-primary px-2 py-0.5 font-semibold">
+            <button type="button" onClick={tokenActions.resetTodayUsage} className="ci-btn ci-btn-primary ci-btn-sm">
               {uiT(locale, "usage.resetTodayContinue")}
             </button>
-            <button type="button" onClick={tokenActions.overrideTodayCap} className="ci-btn px-2 py-0.5">
+            <button type="button" onClick={tokenActions.overrideTodayCap} className="ci-btn ci-btn-sm">
               {uiT(locale, "usage.continue")}
             </button>
           </div>

@@ -10,16 +10,16 @@ export interface ProjectSetSidebarProps {
   onSelect: (projectId: string) => void;
 }
 
-const PRIMARY = "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] ci-active";
-const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const PRIMARY = "ci-btn ci-btn-primary ci-btn-sm";
+const BUTTON = "ci-btn ci-btn-xs";
 const FIELD = "w-full border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
 const LABEL = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 function ProjectRow({ project, active, locale, onSelect }: { project: TrackedProject; active: boolean; locale: LocaleCode; onSelect: (projectId: string) => void }) {
   return (
-    <div className={`mb-1 flex items-center gap-1 border px-1 py-1 ${active ? "border-[var(--ci-border-default)]" : "border-[var(--ci-border-default)]"}`}>
+    <div className={`mb-1 flex items-center gap-1 rounded px-1 py-1 ${active ? "ci-row-selected" : ""}`}>
       <button type="button" onClick={() => onSelect(project.id)} className="min-w-0 flex-1 truncate text-left text-xs">{project.name}</button>
-      <button type="button" onClick={() => projectActions.deleteProject(project.id)} className="rounded-sm border border-[var(--ci-border-default)] px-1 py-0.5 text-[10px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ">{uiT(locale, "projects.deleteProject")}</button>
+      <button type="button" onClick={() => projectActions.deleteProject(project.id)} className="ci-btn ci-btn-xs">{uiT(locale, "projects.deleteProject")}</button>
     </div>
   );
 }

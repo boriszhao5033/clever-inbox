@@ -2,7 +2,7 @@
 
 [English](./README.md) | [AI 接口规范](./docs/AI_INTERFACE_SPEC.md) | [UI 接口契约](./UI_CONTRACT.md)
 
-**版本：** v0.1.4 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
+**版本：** v0.1.5 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
 
 ## 项目概览
 
@@ -10,7 +10,7 @@
 
 所有邮件均在本机完成获取、清洗、分类与抽取，模型请求由本地运行时直接发往用户自行配置的 OpenAI 兼容端点。没有自建后端、没有遥测链路、没有云端数据库。
 
-## v0.1.1 → v0.1.4 演进记录
+## v0.1.1 → v0.1.5 演进记录
 
 | 版本 | 里程碑 |
 | --- | --- |
@@ -18,6 +18,7 @@
 | v0.1.2 | 邮件摄入全面升级：扩展正文库 v2、精简语义 HTML 蒸馏、BLUF 直述体摘要、确定性微摘要、更安全的原文阅读。 |
 | v0.1.3 | 四阶段本地清理引擎、防重导记录、同步回退游标、Copilot 清理工具、用量横幅一键重置、游标加固、打包测试。 |
 | v0.1.4 | **里程碑 2：** 重写内置双语手册，全面刷新仓库文档，新增 `docs/AI_INTERFACE_SPEC.md`，把 Copilot 工具注册表收敛为单一事实源，系统提示词由规范生成，`read_manual` 支持检索 AI 规范，`organize_project_table` 支持项目集，并为简报生成增加防黑话规则。 |
+| v0.1.5 | **阶段 5.4.1：** 双模式自适应主题色，内置八款预设与自定义取色卡，安全对比度层级，并统一简报与详情页的紧凑按钮样式。 |
 
 ## 工作区与 Copilot 能力
 
@@ -33,7 +34,7 @@
 
 ## Carbon 视觉 Token 与布局规范
 
-v0.1.4 保持锐利、克制的编辑式工作台，并采用中性 Carbon 底色：
+v0.1.5 保持锐利、克制的编辑式工作台，并采用中性 Carbon 底色：
 
 | Token | 浅色 | Carbon 深色 |
 | --- | --- | --- |
@@ -49,7 +50,7 @@ v0.1.4 保持锐利、克制的编辑式工作台，并采用中性 Carbon 底�
 - 平台自身保持黑白灰；分类颜色来自用户配置，只有已核验、不匹配与紧急状态使用语义色。
 - 外观支持浅色、Carbon 深色与跟随系统；`Ctrl/Cmd + Shift + L` 循环切换。
 
-## 真实源码目录树（v0.1.4）
+## 真实源码目录树（v0.1.5）
 
 ```text
 clever-inbox/
@@ -59,7 +60,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 清单
 ├── scripts/
 │   ├── smoke.ts                      # 离线/真实 CLI 冒烟
-│   └── package-xpi.mjs               # 生成 clever-inbox-v0.1.4.xpi
+│   └── package-xpi.mjs               # 生成 clever-inbox-v0.1.5.xpi
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 入口，绑定 store、adapter、engine、queries
@@ -112,11 +113,11 @@ npm run dev
 npm run package:xpi
 ```
 
-该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.4.xpi`。安装步骤：
+该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.5.xpi`。安装步骤：
 
 1. 打开 **附加组件和主题（Add-ons and Themes）**。
 2. 打开齿轮菜单并选择 **从文件安装附加组件（Install Add-on From File...）**。
-3. 选择 `clever-inbox-v0.1.4.xpi`。
+3. 选择 `clever-inbox-v0.1.5.xpi`。
 4. 点击工具栏按钮 **Clever Inbox（智件箱）** 打开 `dashboard.html`。
 
 在 Thunderbird 内 UI 使用真实的 `ThunderbirdAdapter`；在普通浏览器中则回退到离线演示适配器。
@@ -213,7 +214,7 @@ npm run smoke
 - `npm run typecheck` 以严格模式检查 TypeScript，要求零错误。
 - `npm test` 运行完整 Vitest 套件，包含 UI 静态合规、清理、流水线、Copilot 与 `.xpi` 打包校验。
 - `npm run build` 产出干净的 MV3 `dist/` 目录。
-- `npm run package:xpi` 构建并生成 `clever-inbox-v0.1.4.xpi` 到项目根目录。
+- `npm run package:xpi` 构建并生成 `clever-inbox-v0.1.5.xpi` 到项目根目录。
 - `npm run smoke` 默认使用 `MockAdapter` 与离线 Mock 响应器运行 CLI 冒烟测试，不需要网络。
 
 如需对 OpenAI 兼容端点进行真实 BYOK 冒烟测试：
@@ -227,8 +228,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## 文档索引
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) —— AI 工具、数据、流水线与导出契约。
-- [SPEC.md](./SPEC.md) —— 原始架构规范与 v0.1.4 更新说明。
+- [SPEC.md](./SPEC.md) —— 原始架构规范与 v0.1.5 更新说明。
 - [UI_SPEC.md](./UI_SPEC.md) —— 工作区、Carbon Token、页面、引导与阶段计划。
-- [UI_CONTRACT.md](./UI_CONTRACT.md) —— 冻结的核心/UI 集成契约与 v0.1.4 补充。
+- [UI_CONTRACT.md](./UI_CONTRACT.md) —— 冻结的核心/UI 集成契约与 v0.1.5 补充。
 - [HANDOVER.md](./HANDOVER.md) —— 维护交接与冻结说明。
 - [AGENTS.md](./AGENTS.md) —— 工程红线与文档索引。

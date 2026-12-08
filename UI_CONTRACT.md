@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.4 verified / 核心已冻结，v0.1.4 已验证** · Target: **v0.1.4 workspace and Copilot / v0.1.4 工作区与 Copilot**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.5 verified / 核心已冻结，v0.1.5 已验证** · Target: **v0.1.5 workspace and Copilot / v0.1.5 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -539,11 +539,11 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 - [ ] `checkpointEligible: false` 的报告绝不作为 `since_last_report` 游标。
 - [ ] 核心签名、Schema 与 `tsconfig.json` 保持不变。
 ﻿
-## 7. v0.1.4 Addendum / v0.1.4 补充契约
+## 7. v0.1.5 Addendum / v0.1.5 补充契约
 
-**EN:** This addendum records the shipped v0.1.4 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible.
+**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible.
 
-**ZH：** 本补充记录已交付的 v0.1.4 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。
+**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。
 
 ### 7.1 Documentation Index / 文档索引
 
@@ -577,9 +577,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 
 ### 7.4 Local Storage and Cleanup / 本地存储与清理
 
-**EN:** v0.1.4 uses two local databases: `CleverInboxDB` (mail metadata, items, reports, config, snapshots, duplicate-prevention records, sync rewinds) and `CleverInboxBodyDB` (schema-v2 extended body: `bodyHtml`, `bodyPlain`, `cleanViewMarkdown`, `attachmentsMeta`, `calendarEvent`, `forwardedMessages`, `cidMap`, `ingestionStatus`, `telemetry`). Cleanup never touches original mail; it only removes plugin-local records and may write duplicate-prevention records.
+**EN:** v0.1.5 uses two local databases: `CleverInboxDB` (mail metadata, items, reports, config, snapshots, duplicate-prevention records, sync rewinds) and `CleverInboxBodyDB` (schema-v2 extended body: `bodyHtml`, `bodyPlain`, `cleanViewMarkdown`, `attachmentsMeta`, `calendarEvent`, `forwardedMessages`, `cidMap`, `ingestionStatus`, `telemetry`). Cleanup never touches original mail; it only removes plugin-local records and may write duplicate-prevention records.
 
-**ZH：** v0.1.4 使用两个本地数据库：`CleverInboxDB`（邮件元数据、条目、报告、配置、快照、防重导记录、同步回退）与 `CleverInboxBodyDB`（v2 扩展正文：`bodyHtml`、`bodyPlain`、`cleanViewMarkdown`、`attachmentsMeta`、`calendarEvent`、`forwardedMessages`、`cidMap`、`ingestionStatus`、`telemetry`）。清理绝不触碰原始邮件，只删除插件本地记录，并可能写入防重导记录。
+**ZH：** v0.1.5 使用两个本地数据库：`CleverInboxDB`（邮件元数据、条目、报告、配置、快照、防重导记录、同步回退）与 `CleverInboxBodyDB`（v2 扩展正文：`bodyHtml`、`bodyPlain`、`cleanViewMarkdown`、`attachmentsMeta`、`calendarEvent`、`forwardedMessages`、`cidMap`、`ingestionStatus`、`telemetry`）。清理绝不触碰原始邮件，只删除插件本地记录，并可能写入防重导记录。
 
 ### 7.5 Ignore Gate and Usage Guard / 忽略闸门与用量守护
 
@@ -602,3 +602,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 - [ ] 项目表保留 `manuallyEditedCells`，并支持可选 `setName`。
 - [ ] 清理只触碰本地数据库，绝不触碰原始邮件。
 - [ ] 定制与过滤报告绝不推进每日检查点。
+
+### 7.7 Adaptive Accent Theme / 自适应主题色
+
+**EN:** v0.1.5 adds eight accent presets and a custom color picker. Derived primary, text, and border colors meet fixed contrast thresholds in both light and dark themes, and the on-primary ink always clears 4.5:1. The frozen core contract in §2 is unchanged.
+
+**ZH：** v0.1.5 新增八款预设主题色与自定义取色卡。派生出的主色、文字色与边框色在浅色和深色主题下都满足固定对比度阈值，主色上的文字始终保持 4.5:1 以上。第 2 节冻结的核心契约不变。

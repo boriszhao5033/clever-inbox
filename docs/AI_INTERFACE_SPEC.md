@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.4  
+**Version / 版本:** v0.1.5  
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -158,7 +158,7 @@ Input:
 | { op: "update_global"; changes: Partial<GlobalConfig> }
 ```
 
-> Note: v0.1.4 has no dedicated `reorder_rules` operation. Rule display order follows the `rules[]` array order produced by the operations above.
+> Note: v0.1.5 has no dedicated `reorder_rules` operation. Rule display order follows the `rules[]` array order produced by the operations above.
 
 Behavior:
 

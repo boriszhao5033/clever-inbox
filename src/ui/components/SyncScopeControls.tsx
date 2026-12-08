@@ -84,9 +84,9 @@ export interface SyncScopeControlsProps {
 }
 
 const YEARS_PRESETS = [1, 2, 5, 10] as const;
-const chipBase = "rounded-sm border px-2 py-0.5 text-[11px]";
-const chipActive = "ci-active";
-const chipIdle = "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const chipBase = "ci-seg-btn";
+const chipActive = "ci-seg-btn-active";
+const chipIdle = "";
 const inputClass = "w-24 rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
 const labelClass = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
@@ -111,7 +111,7 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
             {accounts.map((account) => (
               <li key={account.id}>
                 <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
-                  <input type="checkbox" checked={selectedAccountIds.includes(account.id)} onChange={() => onToggleAccount(account.id)} className="h-3.5 w-3.5 accent-neutral-900 dark:accent-neutral-100" />
+                  <input type="checkbox" checked={selectedAccountIds.includes(account.id)} onChange={() => onToggleAccount(account.id)} className="h-3.5 w-3.5" />
                   <span className="truncate">{account.name}</span>
                 </label>
               </li>

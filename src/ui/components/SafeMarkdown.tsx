@@ -17,7 +17,7 @@ function safeUrl(value: string): string {
   return "";
 }
 
-const linkClass = "text-[var(--ci-text-primary)] underline decoration-neutral-400 underline-offset-2 hover:decoration-neutral-900 dark:text-[var(--ci-text-primary)] dark:decoration-neutral-600 dark:hover:decoration-neutral-200";
+const linkClass = "ci-link";
 
 function SafeLink({ href, children }: ComponentPropsWithoutRef<"a">) {
   const url = href === undefined ? "" : safeUrl(href);

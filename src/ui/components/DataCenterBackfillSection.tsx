@@ -21,12 +21,11 @@ const WINDOW_OPTIONS = [
 ] as const;
 const CAP_OPTIONS = [50, 100, 250] as const;
 
-const SECTION_CLASS = "mt-4 border border-[var(--ci-border-default)]";
+const SECTION_CLASS = "ci-card mt-4 overflow-hidden";
 const INPUT_CLASS =
   "rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
 const LABEL_CLASS = "flex items-center gap-1 text-[11px] text-[var(--ci-text-muted)]";
-const BUTTON_CLASS =
-  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const BUTTON_CLASS = "ci-btn ci-btn-sm disabled:cursor-not-allowed disabled:opacity-50";
 
 export function DataCenterBackfillSection({ locale, emails }: DataCenterBackfillSectionProps) {
   const [windowDays, setWindowDays] = useState<number>(30);

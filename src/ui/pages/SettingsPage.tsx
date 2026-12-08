@@ -53,7 +53,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
     labelKey: "settings.tab.general",
     descKey: "settings.nav.general.desc",
     icon: SlidersHorizontal,
-    keywords: "general appearance theme light dark system language timezone blocked sender auto report display 常规 外观 主题 浅色 深色 跟随系统 语言 时区 屏蔽 发件人 自动 简报 显示 忽略",
+    keywords: "general appearance theme light dark system language timezone blocked sender auto report display accent color palette custom picker hex 常规 外观 主题 浅色 深色 跟随系统 语言 时区 屏蔽 发件人 自动 简报 显示 忽略 主题色彩 主题色 强调色 颜色 配色 取色卡",
   },
   {
     id: "accounts",
@@ -178,7 +178,7 @@ export function SettingsPage({ locale }: SettingsPageProps) {
         <section className="ci-card p-3">
           <h2 className="text-xs font-semibold">{uiT(locale, "settings.maintenance.guideTitle")}</h2>
           <p className="mt-1 text-[11px] leading-5 ci-text-secondary">{uiT(locale, "settings.maintenance.guideDesc")}</p>
-          <button type="button" onClick={reopenGuide} className="ci-btn ci-btn-primary mt-2 px-2 py-1 text-[11px]">
+          <button type="button" onClick={reopenGuide} className="ci-btn ci-btn-primary ci-btn-sm mt-2">
             {uiT(locale, "settings.maintenance.openGuide")}
           </button>
         </section>
@@ -217,7 +217,7 @@ export function SettingsPage({ locale }: SettingsPageProps) {
         <button
           type="button"
           onClick={() => setMenuOpen((value) => !value)}
-          className="ci-btn w-full justify-between px-2 py-1.5 text-xs"
+          className="ci-btn ci-btn-sm w-full justify-between"
           aria-expanded={menuOpen}
         >
           <span className="flex items-center gap-2">

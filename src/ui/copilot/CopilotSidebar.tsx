@@ -23,13 +23,13 @@ const QUICK_ACTIONS: readonly QuickAction[] = [
   { key: "copilot.quickMemory", prompt: "Remember my preference: I prefer concise summaries." },
   { key: "copilot.quickPurge", prompt: "Suggest a cleanup of low priority old emails." },
 ];
-const TAB = "shrink-0 rounded-sm border px-2 py-0.5 text-[11px]";
-const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const ICON = "rounded-sm border border-[var(--ci-border-default)] p-1 text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const PRIMARY = "flex items-center gap-1 rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] disabled:cursor-not-allowed disabled:opacity-50 ci-active";
-const STOP = "flex items-center gap-1 rounded-sm border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)]  text-[var(--ci-danger-text)]";
-const CHIP = "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[10px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const FIELD = "w-full resize-none border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
+const TAB = "ci-seg-btn";
+const BUTTON = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
+const ICON = "ci-btn ci-btn-icon disabled:cursor-not-allowed disabled:opacity-40";
+const PRIMARY = "ci-btn ci-btn-primary ci-btn-sm disabled:cursor-not-allowed disabled:opacity-50";
+const STOP = "ci-btn ci-btn-danger ci-btn-sm";
+const CHIP = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
+const FIELD = "ci-input w-full resize-none";
 export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHDOG_MS }: CopilotSidebarProps) {
   const chat = useChatState();
   const uiState = useUiState();
@@ -159,13 +159,13 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
               const defaultTitle = /^Session \d+$/.test(entry.title);
               const label = defaultTitle ? uiT(locale, "copilot.sessionTab", { index: index + 1 }) : entry.title;
               return (
-                <span key={entry.id} className={`flex shrink-0 items-center border ${active ? "ci-active" : "border-[var(--ci-border-default)]"}`}>
+                <span key={entry.id} className={`flex shrink-0 items-center rounded border ${active ? "border-[var(--accent-border)] bg-[var(--accent-subtle-bg)] text-[var(--accent-text)]" : "border-[var(--ci-border-default)]"}`}>
                   <button type="button" onClick={() => chatActions.switchSession(entry.id)} title={label} className="max-w-28 truncate px-1.5 py-0.5 text-[11px]">{label}</button>
                   <button type="button" onClick={() => chatActions.deleteSession(entry.id)} aria-label={uiT(locale, "copilot.deleteSession")} title={uiT(locale, "copilot.deleteSession")} className="px-1 text-[11px] hover:text-[var(--ci-danger-text)]">×</button>
                 </span>
               );
             })}
-            <button type="button" onClick={() => chatActions.createSession()} className={`${TAB} flex items-center gap-1 border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] `}><Plus size={12} />{uiT(locale, "copilot.newSession")}</button>
+            <button type="button" onClick={() => chatActions.createSession()} className={TAB}><Plus size={12} />{uiT(locale, "copilot.newSession")}</button>
           </div>
           <div className={`flex flex-wrap items-center justify-between gap-1 border-t px-3 py-1.5 ${watermarkClass}`}>
             <span className="border border-current px-1.5 py-0.5 text-[11px] tabular-nums">{uiT(locale, "copilot.contextUsage", { percent: contextPercent })}</span>

@@ -54,15 +54,11 @@ export interface ManualOverrideDrawerProps {
   locale: LocaleCode;
 }
 
-const INPUT_CLASS =
-  "w-full rounded-sm border border-[var(--ci-border-default)] ci-input px-1.5 py-1 text-xs";
+const INPUT_CLASS = "ci-input";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
-const BUTTON_CLASS =
-  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const PRIMARY_CLASS =
-  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-2 py-1 text-[11px] text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] ci-active";
-const LOCK_BADGE =
-  "rounded-sm border border-[var(--ci-warn-border)] px-1.5 py-0.5 text-[10px] text-[var(--ci-warn-text)] ";
+const BUTTON_CLASS = "ci-btn ci-btn-xs";
+const PRIMARY_CLASS = "ci-btn ci-btn-primary ci-btn-sm";
+const LOCK_BADGE = "ci-badge-warn px-1.5 py-0.5 text-[10px]";
 
 export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverrideDrawerProps) {
   const existing = getEmailOverride(email.id);
@@ -124,7 +120,7 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
   const badge = locked ? <span className={LOCK_BADGE}>{uiT(locale, "inbox.lockedBadge")}</span> : null;
   if (!expanded) {
     return (
-      <section className="border border-[var(--ci-border-default)]">
+      <section className="ci-card">
         <button type="button" onClick={() => setExpanded(true)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs text-[var(--ci-text-secondary)]">
           <span className="flex items-center gap-1"><ChevronRight size={12} />{uiT(locale, "override.title")}</span>
           {badge}
@@ -134,7 +130,7 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
   }
 
   return (
-    <section className="border border-[var(--ci-border-default)]">
+    <section className="ci-card">
       <button type="button" onClick={() => setExpanded(false)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs font-medium text-[var(--ci-text-primary)]">
         <span className="flex items-center gap-1"><ChevronDown size={12} />{uiT(locale, "override.title")}</span>
         {badge}

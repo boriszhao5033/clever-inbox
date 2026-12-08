@@ -12,10 +12,8 @@ export interface SyncScopeModalProps {
   onClose: () => void;
 }
 
-const primaryClass =
-  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-3 py-1 text-xs text-[var(--ci-cta-text)] hover:bg-[var(--ci-cta-hover)] disabled:cursor-not-allowed disabled:opacity-50 ci-active ";
-const secondaryClass =
-  "rounded-sm border border-[var(--ci-border-default)] px-3 py-1 text-xs text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const primaryClass = "ci-btn ci-btn-primary ci-btn-md disabled:cursor-not-allowed disabled:opacity-50";
+const secondaryClass = "ci-btn ci-btn-sm disabled:cursor-not-allowed disabled:opacity-50";
 
 export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
   const emailCount = useLiveQuery(() => store.emails.count(), []);

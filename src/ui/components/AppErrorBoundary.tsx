@@ -44,7 +44,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
           <button
             type="button"
             onClick={reload}
-            className="ci-btn ci-btn-primary mt-4 px-3 py-1.5 text-xs"
+            className="ci-btn ci-btn-primary ci-btn-md mt-4"
           >
             {isZh ? "重新加载" : "Reload"}
           </button>

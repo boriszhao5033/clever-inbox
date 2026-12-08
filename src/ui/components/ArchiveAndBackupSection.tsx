@@ -34,8 +34,8 @@ export interface ArchiveAndBackupSectionProps {
 
 const INPUT_CLASS = "ci-input px-1.5 py-1 text-[11px]";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
-const BUTTON_CLASS = "ci-btn px-2 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-50";
-const DANGER_PRIMARY = "ci-btn ci-btn-danger px-3 py-1.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-50";
+const BUTTON_CLASS = "ci-btn ci-btn-sm disabled:cursor-not-allowed disabled:opacity-50";
+const DANGER_PRIMARY = "ci-btn ci-btn-danger ci-btn-md disabled:cursor-not-allowed disabled:opacity-50";
 const SECTION_CLASS = "ci-card mt-4 overflow-hidden";
 const DAY_MS = 86_400_000;
 const PRIORITIES: readonly RulePriority[] = ["high", "medium", "low"];
@@ -278,7 +278,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
   return (
     <div>
       <section className={SECTION_CLASS}>
-        <div className="border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
+        <div className="border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-3 py-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.localCleanupTitle")}</h2>
           <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.localCleanupDesc")}</p>
         </div>
@@ -423,7 +423,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
       <LocalCleanupTombstoneDrawer locale={locale} />
 
       <section className={SECTION_CLASS}>
-        <div className="border-b border-[var(--ci-border-default)] px-3 py-2 dark:border-[var(--ci-border-default)]">
+        <div className="border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-3 py-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.backupTitle")}</h2>
           <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.backupDesc")}</p>
         </div>

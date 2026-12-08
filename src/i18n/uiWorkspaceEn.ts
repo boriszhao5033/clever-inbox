@@ -113,7 +113,7 @@ export const uiWorkspaceEn = {
   "rules.rolledBack": "Configuration restored.",
   "data.statsApproxSize": "Approx. local size {size}",
   "data.statsRules": "Active categories {count}",
-  "data.sliceTitle": "Export Scope & Slice Filters",
+  "data.sliceTitle": "Export Scope & Filters",
   "data.scopeAll": "All local mail",
   "data.scopeSinceReport": "Since last briefing",
   "data.scopeDateRange": "Custom date range",

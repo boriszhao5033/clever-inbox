@@ -7,10 +7,8 @@ export interface TopSyncControlsProps {
   onOpenScope: () => void;
 }
 
-const toolButtonClass =
-  "flex items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const stopButtonClass =
-  "flex items-center gap-1 rounded-sm border border-[var(--ci-danger-border)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
+const toolButtonClass = "ci-btn ci-btn-primary ci-btn-sm disabled:cursor-not-allowed disabled:opacity-50";
+const stopButtonClass = "ci-btn ci-btn-danger ci-btn-sm";
 
 export function TopSyncControls({ locale, onOpenScope }: TopSyncControlsProps) {
   const jobState = useJobState();

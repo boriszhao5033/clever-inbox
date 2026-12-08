@@ -23,8 +23,8 @@ export interface RulesPageProps {
 
 const INPUT_CLASS = "ci-input px-1.5 py-1 text-xs";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
-const BUTTON_CLASS = "ci-btn px-2 py-1 text-[11px]";
-const PRIMARY_CLASS = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
+const BUTTON_CLASS = "ci-btn ci-btn-xs";
+const PRIMARY_CLASS = "ci-btn ci-btn-primary ci-btn-sm";
 const BADGE_CLASS = "ci-badge-neutral px-1.5 py-0.5 text-[10px]";
 const SECTION_CLASS = "ci-card mt-4 overflow-hidden";
 

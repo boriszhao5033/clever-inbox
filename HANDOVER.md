@@ -1,9 +1,9 @@
-# Clever Inbox — v0.1.4 Handover Update / v0.1.4 交接更新
+# Clever Inbox — v0.1.5 Handover Update / v0.1.5 交接更新
 
-> **v0.1.4 update / v0.1.4 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.4 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, and per-account AI date gates. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.4，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理与按账户 AI 日期闸门。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.5 update / v0.1.5 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.5 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, and per-account AI date gates. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.5，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理与按账户 AI 日期闸门。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
 
-## v0.1.4 Delta / v0.1.4 增量说明
+## v0.1.5 Delta / v0.1.5 增量说明
 
 ### Current Documentation / 当前文档
 
@@ -12,7 +12,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.4 Evolution / 演进
+### v0.1.1 → v0.1.5 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -20,6 +20,7 @@
 | v0.1.2 | Extended body store v2, compact semantic HTML, BLUF summaries, micro summaries, safer original-mail reading. |
 | v0.1.3 | Four-stage cleanup, duplicate-prevention ledger, sync rewinds, Copilot cleanup, usage banner reset, cursor hardening. |
 | v0.1.4 | Bilingual manual rewrite, repository docs refresh, `AI_INTERFACE_SPEC.md`, Copilot tool registry single source of truth, generated protocol, AI-spec retrieval, project-set table support, Tier 3 hygiene rules. |
+| v0.1.5 | Phase 5.4.1: adaptive accent theme with eight presets, custom picker, contrast-safe hierarchy, and compact unified buttons. |
 
 ### Current Source Tree / 当前源码目录树
 
@@ -58,7 +59,7 @@ clever-inbox/
 
 Radius `0–4px`, 1px hairlines, monochrome base, semantic color only for verified/mismatch/urgent. Appearance: Light, Carbon dark, Follow System (`Ctrl/Cmd + Shift + L`). Layout: collapsible left rail, top status/sync bar, central workspace, collapsible right Copilot, resizable panes, adjustable Today Briefing, split mail detail.
 
-### New v0.1.4 Runtime Surfaces / 新增运行时接口面
+### New v0.1.5 Runtime Surfaces / 新增运行时接口面
 
 - `src/ui/copilot/copilotToolSpecs.ts` — `COPILOT_TOOL_SPECS`, eight tools, single source of truth.
 - `buildToolProtocolSection()` — generated system-prompt tool list.

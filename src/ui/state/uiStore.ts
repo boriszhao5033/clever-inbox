@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { DEFAULT_ACCENT_HEX, applyAccentVariablesToDocument, resolveSafeAccentHex } from "../theme/accentPalette";
 export type ActivePage = "home" | "rules" | "projects" | "data" | "settings";
 export type SettingsTabId =
   | "keys"
@@ -19,6 +20,7 @@ export interface ViewportContext {
 }
 export interface UiState {
   theme: UiTheme;
+  accentColor: string;
   activePage: ActivePage;
   settingsTab: SettingsTabId;
   manualOpen: boolean;
@@ -33,6 +35,7 @@ export interface UiState {
 type ViewportPatch = Partial<ViewportContext>;
 type Listener = () => void;
 const THEME_KEY = "ci.theme";
+export const ACCENT_COLOR_KEY = "ci.accentColor";
 const AUTO_REPORT_KEY = "ci.autoReportOnStartup";
 const IGNORED_MODE_KEY = "ci.ignoredDisplayMode";
 const ONBOARDING_KEY = "ci.onboardingCompleted";
@@ -59,6 +62,9 @@ function readTheme(): UiTheme {
   const raw = readStorage(THEME_KEY);
   return raw === "dark" || raw === "system" ? raw : "light";
 }
+function readAccentColor(): string {
+  return resolveSafeAccentHex(readStorage(ACCENT_COLOR_KEY));
+}
 function readAutoReport(): boolean {
   return readStorage(AUTO_REPORT_KEY) === "true";
 }
@@ -83,16 +89,19 @@ export function resolveIsDarkTheme(theme: UiTheme): boolean {
   if (theme === "system") return systemPrefersDark();
   return theme === "dark";
 }
-function applyTheme(theme: UiTheme): void {
+function applyTheme(theme: UiTheme, accentColor: string): void {
+  const isDark = resolveIsDarkTheme(theme);
   try {
     if (typeof document === "undefined" || document.documentElement === null) return;
-    document.documentElement.classList.toggle("dark", resolveIsDarkTheme(theme));
+    document.documentElement.classList.toggle("dark", isDark);
   } catch {
     return;
   }
+  applyAccentVariablesToDocument(accentColor, isDark);
 }
 let state: UiState = {
   theme: readTheme(),
+  accentColor: readAccentColor(),
   activePage: "home",
   settingsTab: "keys",
   manualOpen: false,
@@ -110,13 +119,13 @@ let state: UiState = {
     active_filters: {},
   },
 };
-applyTheme(state.theme);
+applyTheme(state.theme, state.accentColor);
 function watchSystemTheme(): void {
   try {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const query = window.matchMedia(DARK_QUERY);
     const handleChange = (): void => {
-      if (state.theme === "system") applyTheme("system");
+      if (state.theme === "system") applyTheme("system", state.accentColor);
     };
     if (typeof query.addEventListener === "function") query.addEventListener("change", handleChange);
     else if (typeof query.addListener === "function") query.addListener(handleChange);
@@ -143,12 +152,22 @@ function commit(next: UiState): void {
 }
 function setTheme(theme: UiTheme): void {
   writeStorage(THEME_KEY, theme);
-  applyTheme(theme);
+  applyTheme(theme, state.accentColor);
   if (state.theme === theme) return;
   commit({ ...state, theme });
 }
 function toggleTheme(): void {
   setTheme(resolveIsDarkTheme(state.theme) ? "light" : "dark");
+}
+function setAccentColor(hex: string): void {
+  const accentColor = resolveSafeAccentHex(hex);
+  writeStorage(ACCENT_COLOR_KEY, accentColor);
+  applyAccentVariablesToDocument(accentColor, resolveIsDarkTheme(state.theme));
+  if (state.accentColor === accentColor) return;
+  commit({ ...state, accentColor });
+}
+function resetAccentColor(): void {
+  setAccentColor(DEFAULT_ACCENT_HEX);
 }
 function setActivePage(activePage: ActivePage): void {
   if (state.activePage === activePage) return;
@@ -217,6 +236,8 @@ function setViewportContext(changes: ViewportPatch): void {
 export const uiActions = Object.freeze({
   setTheme,
   toggleTheme,
+  setAccentColor,
+  resetAccentColor,
   setActivePage,
   setSettingsTab,
   setManualOpen,

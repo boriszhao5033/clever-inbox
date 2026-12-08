@@ -14,10 +14,8 @@ export interface LocalCleanupTombstoneDrawerProps {
 
 const INPUT_CLASS =
   "w-full rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
-const BUTTON_CLASS =
-  "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const DANGER_BUTTON =
-  "rounded-sm border border-[var(--ci-danger-border)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] disabled:cursor-not-allowed disabled:opacity-50 text-[var(--ci-danger-text)] ";
+const BUTTON_CLASS = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
+const DANGER_BUTTON = "ci-btn ci-btn-danger ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
 
 export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDrawerProps) {
   const records = useLiveQuery(() => queries.listTombstones(), []);

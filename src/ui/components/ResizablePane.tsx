@@ -182,7 +182,7 @@ export function ResizablePane({
           className={`group absolute inset-y-0 z-20 w-1 cursor-col-resize ${handlePosition}`}
         >
           <span className={`ci-divider-v absolute inset-y-0 w-px ${linePosition} ${dragging ? "ci-dragging" : ""}`} />
-          <span className={`absolute top-1/2 h-8 w-0.5 -translate-y-1/2 bg-[var(--ci-border-hover)] opacity-0 transition-opacity group-hover:opacity-100 ${dragging ? "opacity-100" : ""} ${linePosition}`} />
+          <span className={`absolute top-1/2 h-8 w-0.5 -translate-y-1/2 bg-[var(--accent-primary)] opacity-0 transition-opacity group-hover:opacity-100 ${dragging ? "opacity-100" : ""} ${linePosition}`} />
         </div>
       )}
     </div>

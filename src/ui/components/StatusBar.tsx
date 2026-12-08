@@ -33,9 +33,9 @@ function errorReason(locale: LocaleCode, email: StoredEmail): string {
   }
 }
 
-const stopClass = "flex shrink-0 items-center gap-1 rounded-sm border border-[var(--ci-danger-border)]/70 px-1.5 py-0.5 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)] ";
-const retryClass = "flex shrink-0 items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const iconClass = "rounded-sm border border-[var(--ci-border-default)] p-1 text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const stopClass = "ci-btn ci-btn-danger ci-btn-xs";
+const retryClass = "ci-btn ci-btn-xs shrink-0 disabled:cursor-not-allowed disabled:opacity-50";
+const iconClass = "ci-btn ci-btn-icon-xs";
 
 export function StatusBar({ locale }: StatusBarProps) {
   const jobState = useJobState();
@@ -85,7 +85,7 @@ export function StatusBar({ locale }: StatusBarProps) {
   }
 
   return (
-    <footer className="relative flex h-8 shrink-0 items-center justify-between gap-3 border-t border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 text-[11px] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-secondary)]">
+    <footer className="relative flex h-8 shrink-0 items-center justify-between gap-3 border-t border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-2 text-[11px] text-[var(--ci-text-secondary)]">
       {drawerOpen ? (
         <div className="absolute bottom-full left-0 right-0 border border-b-0 border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)]">
           <div className="flex items-center justify-between border-b border-[var(--ci-border-default)] px-3 py-1.5 dark:border-[var(--ci-border-default)]">
@@ -167,7 +167,7 @@ export function StatusBar({ locale }: StatusBarProps) {
           <button
             type="button"
             onClick={() => uiActions.setFailedDrawerOpen(!drawerOpen)}
-            className="flex items-center gap-1 rounded-sm border border-[var(--ci-warn-border)] px-1.5 py-0.5 text-[var(--ci-warn-text)] hover:bg-[var(--ci-warn-bg)]  dark:hover:bg-[var(--ci-warn-bg)]"
+            className="ci-btn ci-btn-xs ci-badge-warn"
           >
             <TriangleExclamationPoint size={12} />
             {uiT(locale, "status.failed", { count: failed.length })}

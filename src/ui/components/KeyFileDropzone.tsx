@@ -63,7 +63,7 @@ export function KeyFileDropzone({ locale, onImported }: KeyFileDropzoneProps) {
         <button
           type="button"
           onClick={downloadTemplate}
-          className="flex items-center gap-1 rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] "
+          className="ci-btn ci-btn-sm"
         >
           <Download size={12} />
           {uiT(locale, "keyfile.download")}

@@ -2,7 +2,7 @@
 
 [简体中文](./README.zh-CN.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md) | [UI Contract](./UI_CONTRACT.md)
 
-**Version:** v0.1.4 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
+**Version:** v0.1.5 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
 
 ## Overview
 
@@ -10,7 +10,7 @@
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
 
-## What changed from v0.1.1 to v0.1.4
+## What changed from v0.1.1 to v0.1.5
 
 | Version | Milestone |
 | --- | --- |
@@ -18,6 +18,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 | v0.1.2 | Full email-ingestion overhaul: extended body store v2, compact semantic HTML distillation, BLUF telegraph summaries, deterministic micro summaries, safer original-mail rendering. |
 | v0.1.3 | Four-stage local cleanup engine, duplicate-prevention ledger, sync rewinds, Copilot cleanup tool, usage banner reset, cursor hardening, packaging tests. |
 | v0.1.4 | **Milestone 2:** bilingual manuals rewritten, repository documentation refreshed, `docs/AI_INTERFACE_SPEC.md` added, Copilot tool registry unified as one source of truth, tool protocol generated from specs, `read_manual` AI-spec retrieval, `organize_project_table` set support, and Tier 3 briefing hygiene rules. |
+| v0.1.5 | **Phase 5.4.1:** dual-mode adaptive accent theme with eight presets, a custom picker, a contrast-safe accent hierarchy, and compact unified buttons across briefing and detail panes. |
 
 ## Workspace & Copilot Capabilities
 
@@ -33,7 +34,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 
 ## Carbon Visual Tokens & Layout
 
-The v0.1.4 theme keeps a sharp editorial workspace with a neutral Carbon base:
+The v0.1.5 theme keeps a sharp editorial workspace with a neutral Carbon base:
 
 | Token | Light | Carbon dark |
 | --- | --- | --- |
@@ -49,7 +50,7 @@ The v0.1.4 theme keeps a sharp editorial workspace with a neutral Carbon base:
 - The platform stays monochrome. Category colors come from user configuration; only verified, mismatch, and urgent states use semantic colors.
 - Appearance supports Light, Carbon dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
 
-## Real Source Tree (v0.1.4)
+## Real Source Tree (v0.1.5)
 
 ```text
 clever-inbox/
@@ -59,7 +60,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 manifest
 ├── scripts/
 │   ├── smoke.ts                      # Offline/live CLI smoke run
-│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.4.xpi
+│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.5.xpi
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 entry, binds store, adapter, engine, queries
@@ -112,11 +113,11 @@ Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offl
 npm run package:xpi
 ```
 
-This builds `dist/` and writes `clever-inbox-v0.1.4.xpi` to the project root. Install it in Thunderbird:
+This builds `dist/` and writes `clever-inbox-v0.1.5.xpi` to the project root. Install it in Thunderbird:
 
 1. Open **Add-ons and Themes**.
 2. Open the gear menu and choose **Install Add-on From File...**.
-3. Select `clever-inbox-v0.1.4.xpi`.
+3. Select `clever-inbox-v0.1.5.xpi`.
 4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
 
 Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
@@ -213,7 +214,7 @@ npm run smoke
 - `npm run typecheck` enforces strict TypeScript with zero errors.
 - `npm test` runs the full Vitest suite, including UI static compliance, cleanup, pipeline, Copilot, and `.xpi` packaging checks.
 - `npm run build` emits a clean MV3 `dist/` directory.
-- `npm run package:xpi` builds and writes `clever-inbox-v0.1.4.xpi` to the project root.
+- `npm run package:xpi` builds and writes `clever-inbox-v0.1.5.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock responder by default.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint:
@@ -227,8 +228,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## Documentation Index
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) — AI tool, data, pipeline, and export contract.
-- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.4 update notes.
+- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.5 update notes.
 - [UI_SPEC.md](./UI_SPEC.md) — workspace, Carbon tokens, pages, onboarding, and phases.
-- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract and v0.1.4 addendum.
+- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract and v0.1.5 addendum.
 - [HANDOVER.md](./HANDOVER.md) — maintainer handover and freeze notes.
 - [AGENTS.md](./AGENTS.md) — engineering red lines and documentation index.

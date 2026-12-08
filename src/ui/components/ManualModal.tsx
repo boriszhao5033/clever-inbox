@@ -29,9 +29,9 @@ export function ManualModal({ open, locale, onClose }: ManualModalProps) {
 
   if (!open) return null;
 
-  const languageBase = "rounded-sm border px-2 py-1 text-[11px]";
-  const activeLanguage = "ci-active";
-  const idleLanguage = "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+  const languageBase = "ci-seg-btn";
+  const activeLanguage = "ci-seg-btn-active";
+  const idleLanguage = "";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,0,0,0.45)] p-4">
@@ -47,18 +47,20 @@ export function ManualModal({ open, locale, onClose }: ManualModalProps) {
             {uiT(locale, "manual.title")}
           </div>
           <div className="flex items-center gap-1">
-            <button type="button" onClick={() => setPreviewLocale("zh-CN")} className={`${languageBase} ${chinese ? activeLanguage : idleLanguage}`}>
-              {uiT(locale, "manual.langZh")}
-            </button>
-            <button type="button" onClick={() => setPreviewLocale("en-US")} className={`${languageBase} ${!chinese ? activeLanguage : idleLanguage}`}>
-              {uiT(locale, "manual.langEn")}
-            </button>
+            <div className="ci-seg-group" role="group">
+              <button type="button" onClick={() => setPreviewLocale("zh-CN")} className={`${languageBase} ${chinese ? activeLanguage : idleLanguage}`}>
+                {uiT(locale, "manual.langZh")}
+              </button>
+              <button type="button" onClick={() => setPreviewLocale("en-US")} className={`${languageBase} ${!chinese ? activeLanguage : idleLanguage}`}>
+                {uiT(locale, "manual.langEn")}
+              </button>
+            </div>
             <button
               type="button"
               onClick={onClose}
               aria-label={uiT(locale, "common.close")}
               title={uiT(locale, "common.close")}
-              className="rounded-sm border border-[var(--ci-border-default)] p-1 text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] "
+              className="ci-btn ci-btn-icon"
             >
               <X size={14} />
             </button>

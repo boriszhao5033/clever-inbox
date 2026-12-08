@@ -23,7 +23,7 @@ type ScopeMode = "all" | "since" | "range";
 
 const INPUT_CLASS = "ci-input px-1.5 py-1 text-xs";
 const LABEL_CLASS = "text-[11px] text-[var(--ci-text-muted)]";
-const BUTTON_CLASS = "ci-btn px-2 py-1 text-[11px]";
+const BUTTON_CLASS = "ci-btn ci-btn-sm";
 const SECTION_CLASS = "ci-card mt-4 overflow-hidden";
 const GRID_KINDS = [
   { kind: "cleaned_md", title: "data.kindCleanedTitle", desc: "data.kindCleanedDesc" },
@@ -145,13 +145,13 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
       </header>
       <section className="mt-3">
         <div className="grid grid-cols-2 divide-x divide-y divide-[var(--ci-border-subtle)] border border-[var(--ci-border-default)]  dark:border-[var(--ci-border-default)] sm:grid-cols-4">
-          {stats.map((stat) => <div key={stat.key} className="px-3 py-2 text-xs text-[var(--ci-text-secondary)]">{uiT(locale, stat.key, { count: stat.count })}</div>)}
+          {stats.map((stat) => <div key={stat.key} className="px-3 py-2 text-xs"><span className="ci-stat-accent">{uiT(locale, stat.key, { count: stat.count })}</span></div>)}
         </div>
         <p className="mt-2 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "data.statsApproxSize", { size: formatSize(totalBytes) })}</p>
       </section>
 
       <section className={SECTION_CLASS}>
-        <div className="border-b border-[var(--ci-border-default)] px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-[var(--ci-border-default)]">{uiT(locale, "data.sliceTitle")}</div>
+        <div className="border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-3 py-2 text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.sliceTitle")}</div>
         <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "data.sliceTitle")}</span><select value={scopeMode} onChange={(event) => setScopeMode(event.target.value as ScopeMode)} className={INPUT_CLASS}><option value="all">{uiT(locale, "data.scopeAll")}</option><option value="since">{uiT(locale, "data.scopeSinceReport")}</option><option value="range">{uiT(locale, "data.scopeDateRange")}</option></select></label>
           <label className="space-y-1"><span className={LABEL_CLASS}>{uiT(locale, "inbox.allAccounts")}</span><select value={account} onChange={(event) => setAccount(event.target.value)} className={INPUT_CLASS}><option value="">{uiT(locale, "inbox.allAccounts")}</option>{[...accounts.entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
@@ -166,10 +166,10 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
       <section className={SECTION_CLASS}>
         <div className="border-b border-[var(--ci-border-default)] px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-[var(--ci-border-default)]">{uiT(locale, "data.exportTitle")}</div>
         <div className="space-y-3 p-3">
-          <div className="border border-[var(--ci-border-focus)] p-3 dark:border-[var(--ci-border-focus)]">
+          <div className="rounded border border-[var(--accent-border)] bg-[var(--accent-subtle-bg)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold">{uiT(locale, "data.kindKnowledgeTitle")}</h3>
-              <span className="border border-[var(--ci-border-focus)] px-1.5 py-0.5 text-[10px] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-focus)] dark:text-[var(--ci-text-secondary)]">{uiT(locale, "data.exportFeaturedBadge")}</span>
+              <span className="rounded border border-[var(--accent-border)] bg-[var(--accent-subtle-bg)] px-1.5 py-0.5 text-[10px] text-[var(--accent-text)]">{uiT(locale, "data.exportFeaturedBadge")}</span>
             </div>
             <p className="mt-1 text-[11px] leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "data.kindKnowledgeDesc")}</p>
             <div className="mt-2 flex flex-wrap gap-1">

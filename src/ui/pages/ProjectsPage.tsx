@@ -14,9 +14,9 @@ import { uiActions, useUiState } from "../state/uiStore";
 
 type ProjectView = "timeline" | "comparison";
 export interface ProjectsPageProps { locale: LocaleCode; }
-const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-1 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const BUTTON = "ci-btn ci-btn-xs";
 const FIELD = "border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
-const TAB = "rounded-sm border px-3 py-1 text-xs";
+const TAB = "ci-seg-btn";
 
 export function ProjectsPage({ locale }: ProjectsPageProps) {
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
@@ -70,7 +70,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   }
 
   return (
-    <main className="flex h-full min-h-0 bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
+    <main className="flex h-full min-h-0 bg-[var(--ci-bg-app)] text-[var(--ci-text-primary)]">
       <ResizablePane storageKey="ci.pane.projects" side="left" defaultWidth={240} minWidth={200} maxWidth={360} locale={locale} title={uiT(locale, "projects.listTitle")}>
         <ProjectSetSidebar projects={projects} activeId={activeId} rules={rules} locale={locale} onSelect={setActiveId} />
       </ResizablePane>
@@ -79,15 +79,17 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
           <div className="p-6 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyProjects")}</div>
         ) : (
           <>
-            <header className="flex shrink-0 flex-col gap-2 border-b border-[var(--ci-border-default)] px-4 py-2 dark:border-[var(--ci-border-default)]">
+            <header className="flex shrink-0 flex-col gap-2 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-4 py-2">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h1 className="truncate text-sm font-semibold tracking-tight">{project.name}</h1>
                   <p className="mt-0.5 truncate text-[11px] text-[var(--ci-text-muted)]">{project.description || uiT(locale, "projects.descPlaceholder")}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
-                  <button type="button" onClick={() => setView("timeline")} className={`${TAB} ${view === "timeline" ? "ci-active" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]"}`}>{uiT(locale, "projects.timeline")}</button>
-                  <button type="button" onClick={() => setView("comparison")} className={`${TAB} ${view === "comparison" ? "ci-active" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]"}`}>{uiT(locale, "projects.comparison")}</button>
+                  <div className="ci-seg-group" role="group">
+                  <button type="button" onClick={() => setView("timeline")} className={`${TAB} ${view === "timeline" ? "ci-seg-btn-active" : ""}`}>{uiT(locale, "projects.timeline")}</button>
+                  <button type="button" onClick={() => setView("comparison")} className={`${TAB} ${view === "comparison" ? "ci-seg-btn-active" : ""}`}>{uiT(locale, "projects.comparison")}</button>
+                  </div>
                   <button type="button" onClick={openCopilotTable} className={BUTTON}>{uiT(locale, "projects.askCopilotTable")}</button>
                   <button type="button" onClick={() => setShowAdjust((value) => !value)} aria-pressed={showAdjust} className={BUTTON}>{uiT(locale, "projects.manualAdjust")}</button>
                 </div>

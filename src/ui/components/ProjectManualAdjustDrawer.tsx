@@ -11,7 +11,7 @@ export interface ProjectManualAdjustDrawerProps {
   open: boolean;
 }
 
-const BUTTON = "rounded-sm border border-[var(--ci-border-default)] px-2 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const BUTTON = "ci-btn ci-btn-xs";
 const FIELD = "border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)] dark:focus:border-[var(--ci-border-focus)]";
 
 export function ProjectManualAdjustDrawer({ project, emails, linkedEmails, locale, open }: ProjectManualAdjustDrawerProps) {
@@ -35,7 +35,7 @@ export function ProjectManualAdjustDrawer({ project, emails, linkedEmails, local
   }
 
   return (
-    <section className="border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] px-4 py-3 dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)]">
+    <section className="border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-4 py-3">
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-2">
           <h3 className="text-xs font-semibold">{uiT(locale, "projects.addMailLabel")}</h3>

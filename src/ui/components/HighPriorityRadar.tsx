@@ -13,8 +13,7 @@ export interface HighPriorityRadarProps {
 
 const CODE_KEYS = ["otp_or_ref", "assignment_code", "reference", "query_code"] as const;
 const DUE_KEYS = ["due_date", "deadline"] as const;
-const BUTTON_CLASS =
-  "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
+const BUTTON_CLASS = "ci-btn ci-btn-xs";
 
 function textOf(value: unknown): string {
   if (typeof value === "string") return value.trim();
@@ -75,9 +74,9 @@ function RadarCard({ item, email, otp, code, due, locale, onSelectEmail, onOpenC
   }
   const badge = otp ? uiT(locale, "radar.otpBadge") : uiT(locale, "radar.urgentBadge");
   return (
-    <li className="flex flex-col gap-1 border border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
+    <li className="ci-card flex flex-col gap-1 px-2 py-1.5">
       <div className="flex items-center justify-between gap-1">
-        <span className="border border-[var(--ci-border-default)] px-1 py-0.5 text-[10px] uppercase tracking-wide text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]">{badge}</span>
+        <span className="ci-badge-neutral px-1 py-0.5 text-[10px] uppercase tracking-wide">{badge}</span>
         {due.length > 0 ? (
           <span className="border border-[var(--ci-warn-border)] px-1 py-0.5 text-[10px] text-[var(--ci-warn-text)] ">{uiT(locale, "radar.due", { date: due })}</span>
         ) : null}
@@ -87,13 +86,13 @@ function RadarCard({ item, email, otp, code, due, locale, onSelectEmail, onOpenC
       </button>
       <div className="flex flex-wrap items-center gap-1">
         {code.length > 0 ? (
-          <button type="button" onClick={() => void copy()} className={`flex items-center gap-1 ${BUTTON_CLASS} font-mono`}>
-            {copied ? <Check size={11} /> : <Copy size={11} />}
+          <button type="button" onClick={() => void copy()} className={`${BUTTON_CLASS} font-mono`}>
+            {copied ? <Check size={12} /> : <Copy size={12} />}
             {code}
           </button>
         ) : (
-          <button type="button" onClick={() => void copy()} className={`flex items-center gap-1 ${BUTTON_CLASS}`}>
-            {copied ? <Check size={11} /> : <Copy size={11} />}
+          <button type="button" onClick={() => void copy()} className={BUTTON_CLASS}>
+            {copied ? <Check size={12} /> : <Copy size={12} />}
             {copied ? uiT(locale, "radar.copied") : uiT(locale, "radar.copy")}
           </button>
         )}
@@ -125,8 +124,8 @@ export function HighPriorityRadar({ emails, effectiveItems, rules, locale, onSel
   const visible = entries.slice(0, 6);
 
   return (
-    <section className="border border-[var(--ci-border-default)]">
-      <div className="border-b border-[var(--ci-border-default)] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]">
+    <section className="ci-card overflow-hidden">
+      <div className="border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide ci-text-secondary">
         {uiT(locale, "radar.title")}
       </div>
       {visible.length === 0 ? (

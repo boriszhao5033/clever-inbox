@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { t, uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
 import { backfillSingleEmailBody } from "../services/runtime";
 import { getEmailBodyExt, needsLegacyBodyBackfill } from "../services/emailBodyStore";
@@ -43,8 +44,8 @@ const attemptedBackfillIds = new Set<string>();
 
 const EXT_LOADING = "loading" as const;
 
-const BUTTON_CLASS = "ci-btn px-1.5 py-0.5 text-[11px]";
-const ACTIVE_CLASS = "ci-seg-btn ci-seg-btn-active";
+const SEG_BASE = "ci-seg-btn";
+const SEG_ACTIVE = "ci-seg-btn ci-seg-btn-active";
 const LABEL_CLASS = "text-[11px] font-semibold uppercase tracking-wide ci-text-secondary";
 
 function clampRatio(value: number): number {
@@ -227,8 +228,8 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
         onDoubleClick={resetSplit}
         className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center"
       >
-        <span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--ci-border-default)] transition-colors group-hover:bg-[#525c6b] ${leftDragging ? "bg-[#525c6b]" : ""}`} />
-        <span className={`relative h-8 w-0.5 bg-[var(--ci-border-default)] transition-colors group-hover:bg-[#525c6b] ${leftDragging ? "bg-[#525c6b]" : ""}`} />
+        <span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors group-hover:bg-[var(--accent-primary)] ${leftDragging ? "bg-[var(--accent-primary)]" : "bg-[var(--ci-border-default)]"}`} />
+        <span className={`relative h-8 w-0.5 transition-colors group-hover:bg-[var(--accent-primary)] ${leftDragging ? "bg-[var(--accent-primary)]" : "bg-[var(--ci-border-default)]"}`} />
       </div>
       <section ref={rightPaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div
@@ -271,19 +272,21 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
             onDoubleClick={resetRightRatio}
             className={`group relative flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center ci-divider-h ${rightDragging ? "ci-dragging" : ""}`}
           >
-            <span className="h-0.5 w-10 bg-[var(--ci-border-default)] transition-colors group-hover:bg-[var(--ci-border-hover)]" />
+            <span className={`h-0.5 w-10 transition-colors group-hover:bg-[var(--accent-primary)] ${rightDragging ? "bg-[var(--accent-primary)]" : "bg-[var(--ci-border-default)]"}`} />
           </div>
         )}
         <div className={relatedCollapsed ? "shrink-0" : "flex min-h-0 flex-1 flex-col"}>
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-2 py-1.5">
             <p className={LABEL_CLASS}>{uiT(locale, "detail.relatedTitle")}</p>
             <div className="flex items-center gap-1">
-              <button type="button" onClick={() => setRelatedMode("contact")} className={relatedMode === "contact" ? ACTIVE_CLASS : BUTTON_CLASS}>
-                {uiT(locale, "detail.relatedByContact")}
-              </button>
-              <button type="button" onClick={() => setRelatedMode("rule")} className={relatedMode === "rule" ? ACTIVE_CLASS : BUTTON_CLASS}>
-                {uiT(locale, "detail.relatedByRule")}
-              </button>
+              <div className="ci-seg-group" role="group" aria-label={uiT(locale, "detail.relatedTitle")}>
+                <button type="button" onClick={() => setRelatedMode("contact")} className={relatedMode === "contact" ? SEG_ACTIVE : SEG_BASE}>
+                  {uiT(locale, "detail.relatedByContact")}
+                </button>
+                <button type="button" onClick={() => setRelatedMode("rule")} className={relatedMode === "rule" ? SEG_ACTIVE : SEG_BASE}>
+                  {uiT(locale, "detail.relatedByRule")}
+                </button>
+              </div>
               <button
                 type="button"
                 data-testid="detail-related-toggle"
@@ -291,9 +294,10 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
                 aria-label={uiT(locale, relatedCollapsed ? "detail.relatedExpand" : "detail.relatedCollapse")}
                 title={uiT(locale, relatedCollapsed ? "detail.relatedExpand" : "detail.relatedCollapse")}
                 onClick={() => setRelatedCollapsed((value) => !value)}
-                className={BUTTON_CLASS}
+                className="ci-seg-btn"
               >
-                {relatedCollapsed ? "＋" : "－"}
+                {relatedCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                {uiT(locale, relatedCollapsed ? "briefing.expand" : "briefing.collapse")}
               </button>
             </div>
           </div>

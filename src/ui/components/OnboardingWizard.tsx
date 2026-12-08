@@ -18,9 +18,9 @@ type TestStatus = "idle" | "testing" | "success" | "failed";
 const STEP_TITLES = ["onboarding.step0.title", "onboarding.step1.title", "onboarding.step2.title", "onboarding.step3.title"] as const;
 const inputClass = "ci-input px-2 py-1.5 text-xs";
 const labelClass = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
-const primaryClass = "ci-btn ci-btn-primary flex items-center gap-1 px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50";
-const secondaryClass = "ci-btn flex items-center gap-1 px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50";
-const stopClass = "ci-btn ci-btn-danger flex items-center gap-1 px-3 py-1.5 text-xs";
+const primaryClass = "ci-btn ci-btn-primary ci-btn-md disabled:cursor-not-allowed disabled:opacity-50";
+const secondaryClass = "ci-btn ci-btn-md disabled:cursor-not-allowed disabled:opacity-50";
+const stopClass = "ci-btn ci-btn-danger ci-btn-md";
 
 export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
   const [step, setStep] = useState(0);
@@ -163,7 +163,7 @@ export function OnboardingWizard({ locale, config }: OnboardingWizardProps) {
                 </label>
               </div>
               <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
-                <input type="checkbox" checked={reuseAll} onChange={(event) => setReuseAll(event.target.checked)} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-100" />
+                <input type="checkbox" checked={reuseAll} onChange={(event) => setReuseAll(event.target.checked)} className="h-4 w-4" />
                 {uiT(locale, "onboarding.step1.reuseForAll")}
               </label>
               <KeyFileDropzone locale={locale} onImported={(info) => setTransientPrimary(info.transientPrimary)} />

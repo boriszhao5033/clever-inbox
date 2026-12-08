@@ -19,10 +19,8 @@ export interface InboxListPaneProps {
   locale: LocaleCode;
 }
 
-const BUTTON_CLASS =
-  "rounded-sm border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-secondary)] hover:bg-[var(--ci-bg-hover)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)] ";
-const ACTIVE_CLASS =
-  "rounded-sm border border-[var(--ci-border-focus)] bg-[var(--ci-cta-bg)] px-1.5 py-0.5 text-[11px] text-[var(--ci-cta-text)] ci-active";
+const BUTTON_CLASS = "ci-seg-btn";
+const ACTIVE_CLASS = "ci-seg-btn ci-seg-btn-active";
 
 function viewportFilters(filters: InboxFilterState): Record<string, string | boolean | null> {
   return {
@@ -73,7 +71,7 @@ export function InboxListPane({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-col gap-1 border-b border-[var(--ci-border-default)] p-1.5 dark:border-[var(--ci-border-default)]">
+      <div className="flex shrink-0 flex-col gap-1 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] p-1.5">
         <div className="flex items-center gap-1">
           <input
             value={search}

@@ -8,7 +8,7 @@ export interface AccountAiDateSectionProps {
 }
 
 const FIELD = "ci-input px-2 py-1 text-xs";
-const BUTTON = "ci-btn px-2 py-1 text-[11px]";
+const BUTTON = "ci-btn ci-btn-xs";
 const LABEL = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-text-muted)]";
 
 export function AccountAiDateSection({ locale }: AccountAiDateSectionProps) {

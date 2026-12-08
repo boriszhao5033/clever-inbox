@@ -15,8 +15,8 @@ export interface HomePageProps {
   locale: LocaleCode;
 }
 
-const BUTTON_CLASS = "ci-btn px-2 py-1 text-[11px]";
-const PRIMARY_CLASS = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
+const BUTTON_CLASS = "ci-btn ci-btn-sm";
+const PRIMARY_CLASS = "ci-btn ci-btn-primary ci-btn-sm";
 
 export function HomePage({ locale }: HomePageProps) {
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
@@ -89,13 +89,13 @@ export function HomePage({ locale }: HomePageProps) {
   }
 
   return (
-    <main data-testid="home-scroll-canvas" className="ci-canvas flex h-full min-h-0 flex-col overflow-y-auto ci-scroll">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-4 py-2">
+    <main data-testid="home-scroll-canvas" className="ci-app flex h-full min-h-0 flex-col overflow-y-auto ci-scroll">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-4 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h1 className="text-sm font-semibold tracking-tight">{uiT(locale, "nav.home")}</h1>
-          <span className="text-[11px] ci-text-muted">{uiT(locale, "home.statsEmails", { count: emailCount })}</span>
-          <span className="text-[11px] ci-text-muted">{uiT(locale, "home.statsItems", { count: items.length })}</span>
-          <span className="text-[11px] ci-text-muted">{uiT(locale, "home.statsReports", { count: reportCount })}</span>
+          <span className="ci-badge-neutral px-1.5 py-0.5 text-[11px]">{uiT(locale, "home.statsEmails", { count: emailCount })}</span>
+          <span className="ci-badge-neutral px-1.5 py-0.5 text-[11px]">{uiT(locale, "home.statsItems", { count: items.length })}</span>
+          <span className="ci-badge-neutral px-1.5 py-0.5 text-[11px]">{uiT(locale, "home.statsReports", { count: reportCount })}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {!isMailClientEnv && emailCount === 0 ? (
@@ -113,7 +113,7 @@ export function HomePage({ locale }: HomePageProps) {
       {clientWarning ? (
         <div className="ci-badge-warn flex shrink-0 items-center justify-between gap-2 px-4 py-1 text-[11px]">
           <span>{uiT(locale, "inbox.clientUnavailable")}</span>
-          <button type="button" onClick={() => setClientWarning(false)} className="ci-btn px-1.5 py-0.5">
+          <button type="button" onClick={() => setClientWarning(false)} className="ci-btn ci-btn-xs">
             {uiT(locale, "common.close")}
           </button>
         </div>
@@ -149,7 +149,7 @@ export function HomePage({ locale }: HomePageProps) {
             </div>
           </section>
         ) : (
-          <div className="flex min-h-0 flex-1 overflow-hidden border border-[var(--ci-border-default)]">
+          <div className="flex min-h-0 flex-1 overflow-hidden rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)]">
             <ResizablePane
               storageKey="ci.pane.inboxList"
               side="left"

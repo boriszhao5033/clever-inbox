@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { getRegisteredLocales, uiT, type GlobalConfig, type LocaleCode, type UiKey } from "../../index";
 import { queries, updateGlobalPreferences } from "../services/runtime";
+import { AccentColorPickerCard } from "./AccentColorPickerCard";
 import { uiActions, useUiState, type UiTheme } from "../state/uiStore";
 
 export interface GeneralPrefsSectionProps {
@@ -27,8 +28,8 @@ const THEME_OPTIONS: readonly { id: UiTheme; key: UiKey }[] = [
 ];
 const inputClass = "ci-input px-2 py-1 text-xs";
 const labelClass = "text-[11px] font-medium uppercase tracking-wide ci-text-muted";
-const smallButtonClass = "ci-btn px-2 py-1 text-[11px]";
-const primaryButtonClass = "ci-btn ci-btn-primary px-2 py-1 text-[11px]";
+const smallButtonClass = "ci-btn ci-btn-xs";
+const primaryButtonClass = "ci-btn ci-btn-primary ci-btn-sm";
 
 function localeLabel(code: string): string {
   if (code === "zh-CN") return "简体中文 (zh-CN)";
@@ -98,7 +99,7 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
             <p className={labelClass}>{uiT(locale, "pref.appearance")}</p>
             <p className="mt-0.5 text-[11px] ci-text-muted">{uiT(locale, "pref.appearanceHint")}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={uiT(locale, "pref.appearance")}>
+          <div className="ci-seg-group" role="group" aria-label={uiT(locale, "pref.appearance")}>
             {THEME_OPTIONS.map((option) => (
               <button
                 key={option.id}
@@ -106,13 +107,14 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
                 data-testid={`theme-${option.id}`}
                 aria-pressed={uiState.theme === option.id}
                 onClick={() => uiActions.setTheme(option.id)}
-                className={`ci-seg-btn text-[11px] ${uiState.theme === option.id ? "ci-seg-btn-active" : ""}`}
+                className={`ci-seg-btn ${uiState.theme === option.id ? "ci-seg-btn-active" : ""}`}
               >
                 {uiT(locale, option.key)}
               </button>
             ))}
           </div>
         </div>
+        <AccentColorPickerCard locale={locale} />
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <label className="flex flex-col gap-1">
             <span className={labelClass}>{uiT(locale, "pref.uiLanguage")}</span>
