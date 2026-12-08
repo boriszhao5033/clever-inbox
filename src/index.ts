@@ -33,6 +33,28 @@ export {
 } from "./core/llmClient";
 export type { ChatMessage, LLMClientOptions } from "./core/llmClient";
 
+export {
+  DEFAULT_STAGE_DIRECTIVES,
+  MINIMAL_FALLBACK_DIRECTIVES,
+  LOCKED_PROTOCOL_SUMMARY,
+  SIMPLE_INSTRUCTION,
+  sanitizeEditableDirective,
+  resolveEffectiveDirective,
+  buildTier1Messages,
+  buildTier2Messages,
+  buildTier3Messages,
+  buildVisionMessages,
+} from "./core/prompts";
+export type { PromptBuildOptions, Tier3Options, Tier1AtomicEvent, Tier2Output } from "./core/prompts";
+export {
+  MAX_TAGS_PER_EMAIL,
+  MAX_TAG_LENGTH,
+  sanitizeSingleTag,
+  sanitizeEmailTags,
+  sanitizeExtractedItemsForEmail,
+  inspectAndCleanStoreTags,
+} from "./core/tagHygiene";
+export type { DirtyTagAuditReport } from "./core/tagHygiene";
 export { CoreEngineError, selectScopedData } from "./core/scopeFilter";
 export { exportData } from "./core/exporter";
 export { MockAdapter, DEFAULT_MOCK_EMAILS } from "./adapters/mock";

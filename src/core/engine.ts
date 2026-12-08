@@ -27,6 +27,7 @@ export interface CoreEngineDeps {
   adapter: MailAdapter;
   llmOptions?: LLMClientOptions;
   initialLocale?: LocaleCode;
+  getBootstrapPrompt?: () => string | undefined;
 }
 
 export function createCoreEngine(deps: CoreEngineDeps): CoreEngineAPI {

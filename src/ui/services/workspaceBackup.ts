@@ -1,6 +1,6 @@
-import { RulesConfigSchema } from "../../index";
+import { PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
 import { getOverridesSnapshot, replaceAllOverrides, type ManualOverrideMap } from "../state/manualOverrideStore";
-import { engine, queries } from "./runtime";
+import { engine, queries, store } from "./runtime";
 
 const MEMORIES_KEY = "ci.memories";
 const PROJECTS_KEY = "ci.projects";
@@ -51,11 +51,13 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
 
 export async function exportWorkspaceProfileJson(): Promise<string> {
   const rulesConfig = await queries.getConfig();
+  const promptPolicies = await store.listPromptPolicies();
   return JSON.stringify(
     {
       profile_version: 1,
       exportedAt: new Date().toISOString(),
       rulesConfig,
+      promptPolicies,
       manualOverrides: getOverridesSnapshot(),
       memories: readArray(MEMORIES_KEY),
       projects: readArray(PROJECTS_KEY),
@@ -92,6 +94,18 @@ export async function importWorkspaceProfileJson(rawText: string): Promise<void>
   await engine.applyPatch(patch);
   const overrides = parsed["manualOverrides"];
   if (isRecord(overrides)) replaceAllOverrides(overrides as unknown as ManualOverrideMap);
+  const promptPolicies = parsed["promptPolicies"];
+  if (isRecord(promptPolicies)) {
+    for (const stage of PROMPT_STAGE_IDS) {
+      const record = promptPolicies[stage];
+      if (!isRecord(record)) continue;
+      const directive = record["directive"];
+      if (typeof directive !== "string") continue;
+      const source = record["source"];
+      const safeSource = source === "copilot" || source === "rollback" || source === "manual" ? source : "manual";
+      await store.savePromptPolicy(stage, directive, safeSource);
+    }
+  }
   writeArray(MEMORIES_KEY, parsed["memories"]);
   writeArray(PROJECTS_KEY, parsed["projects"]);
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {

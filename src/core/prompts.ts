@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Rule, RulesConfig } from "../types/config";
+import type { PromptStageId, Rule, RulesConfig } from "../types/config";
 import type { StoredEmail, StoredReport } from "../types/email";
 import type { ChatContentPart, ChatMessage } from "./llmClient";
 
@@ -28,6 +28,76 @@ const SUMMARY_TELEGRAPH_GUIDE = [
   "- When the output language is English, apply the same telegraph pattern in English.",
 ].join("\n");
 
+export const SIMPLE_INSTRUCTION = "For simple non-spam messages without deadlines or tasks, still emit at least 1 atomic_event: its excerpt MUST be a BLUF telegraph-style single sentence (15-35 characters in Chinese, fact first, no meta-narration), and its temp_title MUST carry a short category tag.";
+
+const STAGE1_SCREENING_POLICY = [
+  "Screening and extraction policy:",
+  "- Decide whether the email is pure spam or meaningful mail worth tracking. Pure advertising, phishing, and duplicate bulk noise should be marked spam.",
+  "- Meaningful mail includes notices, bills, deadlines, replies, forum threads, logistics, and any mail that matches the user's interests, rules, or feedback.",
+  "- Split multi-topic mail into separate atomic events; each event must stand on its own with a distinct temp_title.",
+  "- For promotional or commerce mail that matches the user's interests or rules, extract the brand/sender and the concrete offer or discount facts (amount, product, validity window) instead of parroting marketing slogans.",
+  "- Preserve link_keys from the provided link map; never invent URLs.",
+].join("\n");
+
+const STAGE2_EXTRACTION_POLICY = [
+  "Deep extraction role and promotional fact extraction:",
+  "- Extract exactly one structured item for the atomic event, using the matched rule fields when present.",
+  "- For promotional mail, extract the brand and concrete offer details (discount, price, product, expiry) rather than copying ad slogans.",
+  "- Report facts the reader can act on: dates, amounts, reference codes, required actions, and deadlines.",
+  "- Write the reason as one concise sentence that explains why the item matters.",
+].join("\n");
+
+const TAGGING_STRATEGY = "Tagging rules: generate 0-5 concise, high-signal semantic tags in 'tags' when helpful (e.g. brand, topic, action state); avoid generic noise, duplicates, or long phrases.";
+
+const STAGE3_BRIEFING_POLICY = "Highlight urgent deadlines, schedule conflicts, superseding updates, and batch-over-batch deltas. Group items clearly by priority and category, put concrete deadlines and actions first, and keep wording crisp and executive-ready.";
+
+export const DEFAULT_STAGE_DIRECTIVES: Readonly<Record<PromptStageId, string>> = {
+  stage1_screening: [STAGE1_SCREENING_POLICY, SUMMARY_TELEGRAPH_GUIDE, SIMPLE_INSTRUCTION].join("\n\n"),
+  stage2_extraction: [STAGE2_EXTRACTION_POLICY, SUMMARY_TELEGRAPH_GUIDE, TAGGING_STRATEGY].join("\n\n"),
+  stage3_briefing: STAGE3_BRIEFING_POLICY,
+};
+
+export const MINIMAL_FALLBACK_DIRECTIVES: Readonly<Record<PromptStageId, string>> = {
+  stage1_screening: "Screen out pure spam, split meaningful mail into atomic events, and keep each excerpt a fact-first BLUF sentence.",
+  stage2_extraction: "Extract one structured item with concrete facts, a one-sentence reason, and 0-5 concise semantic tags.",
+  stage3_briefing: "Write a crisp executive briefing that leads with concrete deadlines and actions.",
+};
+
+export const LOCKED_PROTOCOL_SUMMARY: Readonly<Record<PromptStageId, readonly string[]>> = {
+  stage1_screening: [
+    "Screening role header and runtime bindings (rules catalog, user context, feedback, language).",
+    "Untrusted email fence with a per-call token and injection notice.",
+    "Link key preservation and the strict JSON output contract.",
+  ],
+  stage2_extraction: [
+    "Extraction role header and runtime bindings (language, timezone, current time, matched rule, custom fields).",
+    "Untrusted email fence with a per-call token and injection notice.",
+    "Link key preservation and the strict JSON output contract.",
+  ],
+  stage3_briefing: [
+    "Executive report role header and runtime bindings (language, timezone, user context).",
+    "Report body hygiene fence that forbids leaking internal developer field names.",
+    "Compact-item-only input rule that never assumes raw HTML.",
+  ],
+};
+
+const MAX_DIRECTIVE_CHARS = 24_000;
+
+export function sanitizeEditableDirective(raw: string): string {
+  if (typeof raw !== "string") return "";
+  const stripped = raw
+    .replace(/<<<END_UNTRUSTED_EMAIL_[^>\n]*>>>/g, " ")
+    .replace(/<<<UNTRUSTED_EMAIL_[^>\n]*>>>/g, " ")
+    .replace(/\s+$/, "");
+  return stripped.slice(0, MAX_DIRECTIVE_CHARS);
+}
+
+export function resolveEffectiveDirective(stage: PromptStageId, customDirective?: string): string {
+  if (customDirective === undefined) return DEFAULT_STAGE_DIRECTIVES[stage];
+  const sanitized = sanitizeEditableDirective(customDirective);
+  return sanitized.trim().length > 0 ? sanitized : MINIMAL_FALLBACK_DIRECTIVES[stage];
+}
+
 export const Tier1AtomicEventSchema = z.object({
   temp_title: z.string(),
   excerpt: z.string(),
@@ -50,6 +120,7 @@ export const Tier2OutputSchema = z.object({
   deadline: z.string().nullable().optional(),
   action_url: z.string().nullable().optional(),
   fields: z.record(z.unknown()).default({}),
+  tags: z.array(z.string()).optional().default([]),
 });
 export type Tier2Output = z.infer<typeof Tier2OutputSchema>;
 
@@ -81,25 +152,42 @@ function injectionNotice(token: string): string {
   ].join(" ");
 }
 
-export function buildTier1Messages(email: StoredEmail, config: RulesConfig): ChatMessage[] {
+export interface PromptBuildOptions {
+  directive?: string;
+  bootstrapPrompt?: string;
+}
+
+export function buildTier1Messages(
+  email: StoredEmail,
+  config: RulesConfig,
+  opts?: PromptBuildOptions,
+): ChatMessage[] {
   const catalog = config.rules
     .filter((rule) => rule.enabled)
     .map((rule) => ({ id: rule.id, name: rule.name, override_spam: rule.override_spam, match_hint: rule.match_hint }));
   const { token, block } = makeUntrustedBlock(
     `Subject: ${email.subject}\nFrom: ${email.sender}\n\n${email.cleanMarkdown}`,
   );
-  const system = [
+  const header = [
     "You are the Tier 1 catalog router. Decide whether this email is pure spam and split it into atomic events.",
     `Enabled rules catalog: ${JSON.stringify(catalog)}`,
     `User context: ${config.global.user_context || "(none)"}`,
     `Positive feedback: ${JSON.stringify(config.global.positive_feedback)}`,
     `Negative feedback: ${JSON.stringify(config.global.negative_feedback)}`,
     `Output language: ${config.global.output_language}.`,
+  ];
+  const bootstrapPrompt = opts?.bootstrapPrompt ?? "";
+  if (bootstrapPrompt.trim().length > 0) {
+    header.push(`Initial user organization guidance:\n${sanitizeEditableDirective(bootstrapPrompt)}`);
+  }
+  const directive = resolveEffectiveDirective("stage1_screening", opts?.directive);
+  const envelope = [
     PREPROCESS_INPUT_GUIDE,
-    SUMMARY_TELEGRAPH_GUIDE,
+    "Preserve LINK_n keys in link_keys verbatim; never invent URLs or link keys.",
     injectionNotice(token),
     'Return ONLY JSON: {"is_pure_spam": boolean, "atomic_events": [{"temp_title": string, "excerpt": string, "importance_score": 1-10, "matched_rule_id": string|null, "link_keys": string[]}]}.',
-  ].join("\n\n");
+  ];
+  const system = [...header, directive, ...envelope].join("\n\n");
   return [
     { role: "system", content: system },
     { role: "user", content: block },
@@ -112,6 +200,7 @@ export function buildTier2Messages(
   rule: Rule | undefined,
   config: RulesConfig,
   nowIso: string,
+  opts?: PromptBuildOptions,
 ): ChatMessage[] {
   const { token, block } = makeUntrustedBlock(`Event excerpt:\n${event.excerpt}\n\nEmail:\n${email.cleanMarkdown}`);
   const customFields = rule?.custom_fields ?? [];
@@ -122,19 +211,27 @@ export function buildTier2Messages(
     deadline: "string or null",
     action_url: "LINK_n token or URL or null",
     fields: "object keyed by custom field key",
+    tags: "optional string[] of concise semantic tags",
   });
-  const system = [
+  const header = [
     "You are the Tier 2 field extractor. Extract exactly one structured item from the atomic event.",
     `Output language: ${config.global.output_language}. Timezone: ${config.global.timezone}. Current time: ${nowIso}.`,
     rule ? `Matched rule: ${rule.name} (${rule.id}).` : "No matched rule; use a default summary schema.",
     `Extract ONLY these custom fields: ${JSON.stringify(customFields)}`,
     `Write title and summary in ${config.global.output_language}. Write reason as one concise sentence in ${config.global.output_language}.`,
+  ];
+  const bootstrapPrompt = opts?.bootstrapPrompt ?? "";
+  if (bootstrapPrompt.trim().length > 0) {
+    header.push(`Initial user organization guidance:\n${sanitizeEditableDirective(bootstrapPrompt)}`);
+  }
+  const directive = resolveEffectiveDirective("stage2_extraction", opts?.directive);
+  const envelope = [
     PREPROCESS_INPUT_GUIDE,
-    SUMMARY_TELEGRAPH_GUIDE,
     "Preserve LINK_n keys for URLs verbatim; never invent URLs or fields.",
     injectionNotice(token),
     `Return ONLY JSON matching: ${schema}.`,
-  ].join("\n\n");
+  ];
+  const system = [...header, directive, ...envelope].join("\n\n");
   return [
     { role: "system", content: system },
     { role: "user", content: block },
@@ -159,6 +256,8 @@ export interface Tier3Options {
   previousReport?: StoredReport;
   customInstruction?: string;
   truncatedCount: number;
+  directive?: string;
+  bootstrapPrompt?: string;
 }
 
 export function buildTier3Messages(
@@ -166,14 +265,17 @@ export function buildTier3Messages(
   config: RulesConfig,
   opts: Tier3Options,
 ): ChatMessage[] {
-  const system = [
+  const header = [
     "You are the Tier 3 executive report writer for Clever Inbox.",
     `Write a structured Markdown executive report in ${config.global.output_language}. Anchor all times to ${config.global.timezone}.`,
-    "Highlight urgent deadlines, schedule conflicts, superseding updates, and batch-over-batch deltas.",
+    config.global.user_context ? `User context: ${config.global.user_context}` : "",
+  ].filter((line) => line.length > 0);
+  const directive = resolveEffectiveDirective("stage3_briefing", opts.directive);
+  const envelope = [
     "Report body hygiene: never expose internal development field names in the generated Markdown. Do not write ruleId, itemId, emailId, importanceScore, verifyMap, Tier 1, Tier 2, Tier 3, JSON, or Schema. Use category names and natural language instead.",
     "Use only the provided compact JSON items. Never request or assume raw HTML.",
-    config.global.user_context ? `User context: ${config.global.user_context}` : "",
-  ].filter((line) => line.length > 0).join("\n\n");
+  ];
+  const system = [...header, directive, ...envelope].join("\n\n");
   const sections = [`Compact items JSON:\n${compactItemsJson}`];
   if (opts.previousReport !== undefined) sections.push(`Previous report (for deltas):\n${opts.previousReport.markdown}`);
   if (opts.truncatedCount > 0) sections.push(`Note: ${opts.truncatedCount} lower-priority item(s) were omitted to fit the input budget.`);

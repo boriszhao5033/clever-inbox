@@ -14,6 +14,7 @@ import { getAccountAiMinTimestamps, getSavedReportCheckpointTs, saveReportCheckp
 import { WindowedAdapter } from "./windowedAdapter";
 import { createPipelineFetch } from "./aiPipelineBridge";
 import { createPipelineEngine } from "./pipelineEngine";
+import { getEffectiveBootstrapGuidance } from "./promptPolicyStore";
 import {
   backfillLegacyBodies as runBackfillLegacy,
   backfillSingleEmailBody as runBackfillSingle,
@@ -71,6 +72,7 @@ const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, mon
 Object.defineProperty(llmOptions, "signal", { enumerable: true, get: () => activeController?.signal });
 const rawEngine: CoreEngineAPI = createCoreEngine({
   store, adapter: windowedAdapter, llmOptions, initialLocale: DETECTED_BROWSER_LOCALE,
+  getBootstrapPrompt: () => getEffectiveBootstrapGuidance(),
 });
 export const engine: CoreEngineAPI = createPipelineEngine({
   rawEngine, store, adapter: windowedAdapter, locale: DETECTED_BROWSER_LOCALE,

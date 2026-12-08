@@ -38,7 +38,7 @@ export function hasManualReprocessContext(emailId: string): boolean {
   return manualReprocessContexts.has(emailId);
 }
 
-export const SIMPLE_INSTRUCTION = "For simple non-spam messages without deadlines or tasks, still emit at least 1 atomic_event: its excerpt MUST be a BLUF telegraph-style single sentence (15-35 characters in Chinese, fact first, no meta-narration), and its temp_title MUST carry a short category tag.";
+export { SIMPLE_INSTRUCTION } from "../../index";
 
 export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof fetch): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -73,9 +73,7 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
       if (messageRole(message) === "user" && messageContent(message).includes("<<<UNTRUSTED_EMAIL_")) {
         return isRecord(message) ? { ...message, content: buildInjectedBlock(messageContent(message), match.ext, compactHtml, match.email) } : message;
       }
-      if (isTier1 && messageRole(message) === "system" && isRecord(message)) {
-        return { ...message, content: `${messageContent(message)}\n\n${SIMPLE_INSTRUCTION}` };
-      }
+
       return message;
     });
     const modifiedInit: RequestInit = { ...(init ?? {}), body: JSON.stringify({ ...parsed, messages: modifiedMessages }) };

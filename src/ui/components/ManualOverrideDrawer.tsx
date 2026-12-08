@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Lock } from "lucide-react";
-import { uiT, type ExtractedItem, type LocaleCode, type Rule, type RulePriority, type StoredEmail } from "../../index";
+import { sanitizeEmailTags, uiT, type ExtractedItem, type LocaleCode, type Rule, type RulePriority, type StoredEmail } from "../../index";
 import { engine, queries, updateGlobalPreferences } from "../services/runtime";
 import { memoryActions } from "../state/memoryStore";
 import { getEmailOverride, saveEmailOverride, unlockEmailOverride, type EmailManualOverride } from "../state/manualOverrideStore";
@@ -101,7 +101,7 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
       emailId: email.id,
       user_locked: true,
       ruleId,
-      extraTags: extraTags.split(",").map((tag) => tag.trim()).filter((tag) => tag.length > 0),
+      extraTags: sanitizeEmailTags(extraTags, { reservedKeys: ruleId === null ? [] : [ruleId] }),
       priority,
       importanceScore: score,
       title: title.trim(),

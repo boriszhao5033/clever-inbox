@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { ExtractedItem, RulePriority, StoredEmail, VerifyStatus } from "../../index";
+import { sanitizeEmailTags, type ExtractedItem, type RulePriority, type StoredEmail, type VerifyStatus } from "../../index";
 
 export interface EmailManualOverride {
   emailId: string;
@@ -24,6 +24,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function sanitizeOverride(record: EmailManualOverride): EmailManualOverride {
+  if (record.extraTags === undefined) return record;
+  const reserved = typeof record.ruleId === "string" && record.ruleId.trim().length > 0 ? [record.ruleId] : [];
+  return { ...record, extraTags: sanitizeEmailTags(record.extraTags, { reservedKeys: reserved }) };
+}
+
 function readOverrides(): ManualOverrideMap {
   try {
     if (typeof localStorage === "undefined") return {};
@@ -34,7 +40,7 @@ function readOverrides(): ManualOverrideMap {
     const result: ManualOverrideMap = {};
     for (const [emailId, value] of Object.entries(parsed)) {
       if (isRecord(value) && value["user_locked"] === true && typeof value["emailId"] === "string") {
-        result[emailId] = value as unknown as EmailManualOverride;
+        result[emailId] = sanitizeOverride(value as unknown as EmailManualOverride);
       }
     }
     return result;
@@ -78,10 +84,11 @@ export function getEmailOverride(emailId: string): EmailManualOverride | undefin
 }
 
 export function saveEmailOverride(override: EmailManualOverride): void {
-  commit({
-    ...overrides,
-    [override.emailId]: { ...override, updatedAt: override.updatedAt > 0 ? override.updatedAt : Date.now() },
+  const next = sanitizeOverride({
+    ...override,
+    updatedAt: override.updatedAt > 0 ? override.updatedAt : Date.now(),
   });
+  commit({ ...overrides, [override.emailId]: next });
 }
 
 export function unlockEmailOverride(emailId: string): void {
@@ -112,9 +119,21 @@ export function replaceAllOverrides(map: ManualOverrideMap): void {
     const emailId = record["emailId"].trim();
     if (emailId.length === 0) continue;
     if (record["user_locked"] !== true) continue;
-    next[emailId.length > 0 ? emailId : key] = { ...(record as unknown as EmailManualOverride), emailId };
+    next[emailId] = sanitizeOverride({ ...(record as unknown as EmailManualOverride), emailId });
   }
   commit(next);
+}
+
+export function pruneOrphanOverrides(validEmailIds: ReadonlySet<string>): string[] {
+  const removed: string[] = [];
+  const next: ManualOverrideMap = { ...overrides };
+  for (const emailId of Object.keys(next)) {
+    if (validEmailIds.has(emailId)) continue;
+    delete next[emailId];
+    removed.push(emailId);
+  }
+  if (removed.length > 0) commit(next);
+  return removed;
 }
 
 export function useManualOverrides(): ManualOverrideMap {
@@ -134,7 +153,8 @@ export function mergeEmailItemsWithOverride(
   const candidate = override as unknown;
   if (candidate === null || typeof candidate !== "object") return [...items];
   const safe = candidate as EmailManualOverride;
-  const extra = safe.extraTags ?? [];
+  const reserved = typeof safe.ruleId === "string" && safe.ruleId.trim().length > 0 ? [safe.ruleId] : [];
+  const extra = sanitizeEmailTags(safe.extraTags ?? [], { reservedKeys: reserved });
   const lockedExt = { user_locked: true, extra_tags: extra };
   const overrideFields = safe.fields ?? {};
   if (items.length === 0) {

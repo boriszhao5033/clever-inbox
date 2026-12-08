@@ -28,6 +28,8 @@ export const uiSettingsEn = {
   "slot.config_optimize.desc": "Condenses long instructions and frees up context.",
   "slot.chat.label": "Sidebar Assistant",
   "slot.chat.desc": "Powers the right-hand assistant for questions and guided actions.",
+  "slot.data_repair.label": "Data Audit & Repair",
+  "slot.data_repair.desc": "Checks processed mail and clears messy tags and leftover records.",
   "settings.reuseAll.label": "Use the primary model for every task",
   "settings.reuseAll.desc": "One connection and one key apply to all task slots.",
   "settings.reusePrimary.label": "Reuse primary credentials",

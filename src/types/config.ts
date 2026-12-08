@@ -100,8 +100,71 @@ export const SlotNameSchema = z.enum([
   "rule_plan",
   "config_optimize",
   "chat",
+  "data_repair",
 ]);
 export type SlotName = z.infer<typeof SlotNameSchema>;
+
+export const PROMPT_STAGE_IDS = [
+  "stage1_screening",
+  "stage2_extraction",
+  "stage3_briefing",
+] as const;
+export const PromptStageIdSchema = z.enum(PROMPT_STAGE_IDS);
+export type PromptStageId = z.infer<typeof PromptStageIdSchema>;
+
+export const PromptUpdateSourceSchema = z.enum(["default", "manual", "copilot", "rollback"]);
+export type PromptUpdateSource = z.infer<typeof PromptUpdateSourceSchema>;
+
+export interface PromptPolicyRecord {
+  stage: PromptStageId;
+  directive: string;
+  version: number;
+  updatedAt: number;
+  source: PromptUpdateSource;
+}
+
+export interface GlobalCheckpointRecord {
+  id: string;
+  createdAt: number;
+  note: string;
+  prompts: Record<PromptStageId, PromptPolicyRecord>;
+  bootstrapPrompt: string;
+  rulesConfig: RulesConfig;
+  memoriesJson: string;
+  projectsJson: string;
+  accountAiMinDates: Record<string, string>;
+}
+
+export interface ChatEmailDeltaSnapshot {
+  emailId: string;
+  prevEmailMeta: {
+    status: "fetched" | "tier1_done" | "tier2_done" | "failed";
+    isIgnored: boolean;
+    errorCode?: string;
+    errorMsg?: string;
+    syncBatchId: string;
+  } | null;
+  prevItemsJson: string;
+  prevOverrideJson?: string | null;
+}
+
+export interface ChatDeltaRecord {
+  id: string;
+  seq: number;
+  sessionId: string;
+  userTurnId: string;
+  assistantTurnId: string;
+  createdAt: number;
+  label: string;
+  prevPrompts?: Partial<Record<PromptStageId, PromptPolicyRecord>>;
+  prevBootstrapPrompt?: string;
+  prevRulesConfig?: RulesConfig;
+  prevMemoriesJson?: string;
+  prevProjectsJson?: string;
+  prevAccountAiMinDates?: Record<string, string>;
+  affectedEmails?: ChatEmailDeltaSnapshot[];
+  createdReportId?: string;
+}
 
 export const ModelSlotConfigSchema = z.object({
   slot: SlotNameSchema,

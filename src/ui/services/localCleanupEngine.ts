@@ -1,4 +1,4 @@
-import { computeEmailId } from "../../index";
+import { computeEmailId, inspectAndCleanStoreTags } from "../../index";
 import type {
   CleanupTombstoneRecord, CleanupTombstoneSource, CleverInboxStore, ExtractedItem,
   Rule, RulePriority, StoredEmail, StoredReport,
@@ -471,6 +471,13 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
       if (selectedEmailId !== null && idsSet.has(selectedEmailId)) {
         uiActions.setViewportContext({ selected_email_id: null });
       }
+    }
+
+    const audit = await inspectAndCleanStoreTags(targetStore, {
+      overridesMap: usingDefaultStore ? getOverridesSnapshot() : undefined,
+    });
+    if (usingDefaultStore && audit.orphanOverrideEmailIds.length > 0) {
+      removeEmailOverrides(audit.orphanOverrideEmailIds);
     }
 
     evictStructuredCache(ids);

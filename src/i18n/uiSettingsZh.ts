@@ -28,6 +28,8 @@ export const uiSettingsZh = {
   "slot.config_optimize.desc": "压缩冗长说明并释放上下文空间。",
   "slot.chat.label": "侧边栏智能助手",
   "slot.chat.desc": "驱动右侧助手进行问答与引导操作。",
+  "slot.data_repair.label": "数据查验与修复",
+  "slot.data_repair.desc": "检查已处理的邮件，并清理混乱的标签与残留记录。",
   "settings.reuseAll.label": "一键全部复用主模型",
   "settings.reuseAll.desc": "所有任务槽位共用同一连接与密钥。",
   "settings.reusePrimary.label": "复用主模型凭证",

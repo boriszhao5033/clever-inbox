@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { CircleStop, Loader } from "lucide-react";
 import { getBootstrapPrompt, uiT, type LocaleCode, type MailAccountInfo, type RulesConfig } from "../../index";
 import { estimateHistoryScope, type HistoryEstimateResult } from "../services/historyEstimator";
+import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
 import { adapter, listAvailableAccounts, runSyncJob, stopActiveJob, store, useJobState } from "../services/runtime";
 import { uiActions, useUiState } from "../state/uiStore";
 import { SyncScopeControls } from "./SyncScopeControls";
@@ -80,6 +81,7 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
   }
   function startOrganize(): void {
     if (estimate === null || estimate.total === 0 || selectedAccountIds.length === 0) return;
+    markBootstrapGuidanceCustomized(prompt);
     setStarted(true);
     void runSyncJob({ manualOverride: true, minTimestampFloor: estimate.cutoffTs, accountIds: selectedAccountIds });
   }
@@ -99,7 +101,7 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
           <textarea
             value={prompt}
             rows={7}
-            onChange={(event) => { setPrompt(event.target.value); uiActions.setBootstrapPrompt(event.target.value); }}
+            onChange={(event) => { setPrompt(event.target.value); uiActions.setBootstrapPrompt(event.target.value); markBootstrapGuidanceCustomized(event.target.value); }}
             className="ci-input"
           />
         </div>

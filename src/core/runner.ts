@@ -8,6 +8,7 @@ import { StructuredParseError, callStructuredLLM, callTextLLM } from "./llmClien
 import { cleanEmail, computeEmailId, isSenderBlocked } from "./cleaner";
 import { restoreLinksInText, verifyAndRestoreExtraction, verifyFieldValue } from "./verifier";
 import { Tier1OutputSchema, Tier2OutputSchema, buildTier1Messages, buildTier2Messages, buildTier3Messages, buildVisionMessages, type Tier1AtomicEvent } from "./prompts";
+import { sanitizeEmailTags } from "./tagHygiene";
 import { CoreEngineError, advancesGlobalCheckpoint, selectScopedData } from "./scopeFilter";
 import { markFailure, withVision, type RerunSnapshot } from "./runnerState";
 import { t } from "../i18n";
@@ -18,7 +19,7 @@ function randomHex(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 function makeBatchId(): string { return `batch_${Date.now()}_${randomHex()}`; }
-export interface RunnerDeps { store: CleverInboxStore; adapter: MailAdapter; llmOptions?: LLMClientOptions; initialLocale?: LocaleCode; }
+export interface RunnerDeps { store: CleverInboxStore; adapter: MailAdapter; llmOptions?: LLMClientOptions; initialLocale?: LocaleCode; getBootstrapPrompt?: () => string | undefined; }
 export interface RunnerRunOptions { onProgress?: (event: SyncProgressEvent) => void; limitPerAccount?: number; }
 export interface RunResult { batchId: string; processedCount: number; failedCount: number; }
 export async function resolveRequiredSlot(store: CleverInboxStore, slot: SlotName, allowPrimaryFallback: boolean): Promise<ModelSlotConfig> {
@@ -62,7 +63,11 @@ async function runPool<T>(items: readonly T[], worker: (item: T) => Promise<void
 }
 async function runTier1(deps: RunnerDeps, config: RulesConfig, batchId: string, email: StoredEmail, preserveExistingItems = false): Promise<Tier1AtomicEvent[]> {
   const slot = await resolveRequiredSlot(deps.store, "tier1", false);
-  const output = await callStructuredLLM(slot, buildTier1Messages(email, config), Tier1OutputSchema, deps.llmOptions);
+  const policies = await deps.store.listPromptPolicies();
+  const output = await callStructuredLLM(slot, buildTier1Messages(email, config, {
+    directive: policies.stage1_screening.source === "default" ? undefined : policies.stage1_screening.directive,
+    bootstrapPrompt: deps.getBootstrapPrompt?.(),
+  }), Tier1OutputSchema, deps.llmOptions);
   const kept = output.atomic_events.filter((event) => {
     const rule = findRule(config, event.matched_rule_id);
     return !output.is_pure_spam || (rule?.enabled === true && rule.override_spam === true);
@@ -135,17 +140,25 @@ async function processEmail(deps: RunnerDeps, config: RulesConfig, batchId: stri
     return;
   }
   const tier2Slot = await resolveRequiredSlot(store, "tier2", true);
+  const policies = await store.listPromptPolicies();
   const finalItems: ExtractedItem[] = [];
   for (let index = 0; index < eligible.length; index += 1) {
     const entry = eligible[index];
     if (entry === undefined) continue;
-    const output = await callStructuredLLM(tier2Slot, buildTier2Messages(aiEmail, entry.event, entry.rule, config, nowIso), Tier2OutputSchema, deps.llmOptions);
+    const output = await callStructuredLLM(tier2Slot, buildTier2Messages(aiEmail, entry.event, entry.rule, config, nowIso, {
+      directive: policies.stage2_extraction.source === "default" ? undefined : policies.stage2_extraction.directive,
+      bootstrapPrompt: deps.getBootstrapPrompt?.(),
+    }), Tier2OutputSchema, deps.llmOptions);
     const restored = verifyAndRestoreExtraction({ summary: output.summary, actionUrl: output.action_url ?? null, fields: output.fields ?? {},
       customFields: entry.rule?.custom_fields ?? [], rawPlainText: aiEmail.rawPlainText, linkMap: aiEmail.linkMap });
+    const sanitizedTags = sanitizeEmailTags(output.tags, {
+      reservedKeys: entry.event.matched_rule_id === null ? [] : [entry.event.matched_rule_id],
+    });
     finalItems.push(makeItem(email, batchId, `item_${index}`, {
       ruleId: entry.event.matched_rule_id, title: output.title, summary: restored.summary, reason: output.reason,
       importanceScore: entry.event.importance_score, deadline: output.deadline ?? null, actionUrl: restored.actionUrl,
-      fields: restored.fields, verifyMap: restored.verifyMap }));
+      fields: restored.fields, verifyMap: restored.verifyMap,
+      ext: sanitizedTags.length > 0 ? { extra_tags: sanitizedTags } : {} }));
   }
   if (!(await shouldSkipWrite(deps, email.id))) {
     await store.saveEmailItems(email.id, finalItems);
@@ -289,8 +302,10 @@ export async function runGenerateReport(deps: RunnerDeps, params: GenerateReport
   const compact = sorted.map((item) => compactItem(item, selection.emailMap.get(item.emailId)?.sender ?? ""));
   const truncatedCount = fitBudget(compact, params.maxInputChars ?? MAX_INPUT_CHARS);
   const tier3Slot = await resolveRequiredSlot(store, "tier3", true);
+  const policies = await store.listPromptPolicies();
   const markdown = await callTextLLM(tier3Slot, buildTier3Messages(JSON.stringify(compact), config, {
-    previousReport: selection.latestPreviousReport, customInstruction: params.customInstruction, truncatedCount }), deps.llmOptions);
+    previousReport: selection.latestPreviousReport, customInstruction: params.customInstruction, truncatedCount,
+    directive: policies.stage3_briefing.source === "default" ? undefined : policies.stage3_briefing.directive }), deps.llmOptions);
   const createdAt = Date.now();
   const report: StoredReport = { id: `report_${createdAt}_${randomHex()}`, createdAt,
     batchId: params.timeScope.mode === "batch" ? params.timeScope.batchId : undefined, markdown,

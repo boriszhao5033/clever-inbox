@@ -1,13 +1,17 @@
 import Dexie, { type Table } from "dexie";
 import {
-  ModelSlotConfigSchema, RulesConfigSchema,
-  type ConfigSnapshot, type ModelSlotConfig, type NamedKeyMeta, type NamedKeySecretRow,
-  type NamedKeySummary, type RulePriority, type RulesConfig, type SlotBinding, type SlotName,
+  ModelSlotConfigSchema, PROMPT_STAGE_IDS, RulesConfigSchema,
+  type ChatDeltaRecord, type ConfigSnapshot, type GlobalCheckpointRecord, type ModelSlotConfig,
+  type NamedKeyMeta, type NamedKeySecretRow, type NamedKeySummary, type PromptPolicyRecord,
+  type PromptStageId, type PromptUpdateSource, type RulePriority, type RulesConfig, type SlotBinding,
+  type SlotName,
 } from "../types/config";
 import type { EmailCursor } from "../types/adapter";
 import type { ExtractedItem, StoredEmail, StoredReport } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
+import { DEFAULT_STAGE_DIRECTIVES, sanitizeEditableDirective } from "./prompts";
+import { sanitizeExtractedItemsForEmail } from "./tagHygiene";
 import {
   deleteNamedKeyImpl, deleteSlotBindingImpl, listMaskedSlotsImpl, listNamedKeysImpl,
   resolveSlotConfigImpl, saveNamedKeyImpl, saveSlotBindingImpl, type SaveNamedKeyInput,
@@ -65,6 +69,9 @@ export class CleverInboxStore extends Dexie {
   slot_bindings!: Table<SlotBinding, SlotName>;
   tombstones!: Table<CleanupTombstoneRecord, string>;
   sync_rewinds!: Table<SyncRewindRecord, string>;
+  prompt_policies!: Table<PromptPolicyRecord, PromptStageId>;
+  checkpoints!: Table<GlobalCheckpointRecord, string>;
+  chat_deltas!: Table<ChatDeltaRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -111,6 +118,22 @@ export class CleverInboxStore extends Dexie {
       slot_bindings: "&slot, keyId",
       tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
       sync_rewinds: "&accountId",
+    });
+    this.version(5).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
     });
   }
   async saveSecret(slotConfig: ModelSlotConfig): Promise<void> {
@@ -181,6 +204,65 @@ export class CleverInboxStore extends Dexie {
       return restored;
     });
   }
+  async getPromptPolicy(stage: PromptStageId): Promise<PromptPolicyRecord> {
+    const row = await this.prompt_policies.get(stage);
+    if (row !== undefined) return row;
+    return { stage, directive: DEFAULT_STAGE_DIRECTIVES[stage], version: 1, updatedAt: 0, source: "default" };
+  }
+  async listPromptPolicies(): Promise<Record<PromptStageId, PromptPolicyRecord>> {
+    const rows = await this.prompt_policies.toArray();
+    const byStage = new Map<PromptStageId, PromptPolicyRecord>(rows.map((row) => [row.stage, row] as const));
+    const result = {} as Record<PromptStageId, PromptPolicyRecord>;
+    for (const stage of PROMPT_STAGE_IDS) {
+      const stored = byStage.get(stage);
+      result[stage] = stored ?? { stage, directive: DEFAULT_STAGE_DIRECTIVES[stage], version: 1, updatedAt: 0, source: "default" };
+    }
+    return result;
+  }
+  async getPromptDirectives(): Promise<Record<PromptStageId, string>> {
+    const policies = await this.listPromptPolicies();
+    const result = {} as Record<PromptStageId, string>;
+    for (const stage of PROMPT_STAGE_IDS) {
+      const record = policies[stage];
+      result[stage] = record.source === "default" ? DEFAULT_STAGE_DIRECTIVES[stage] : record.directive;
+    }
+    return result;
+  }
+  async savePromptPolicy(
+    stage: PromptStageId,
+    directive: string,
+    source: Exclude<PromptUpdateSource, "default"> = "manual",
+  ): Promise<PromptPolicyRecord> {
+    const existing = await this.prompt_policies.get(stage);
+    const record: PromptPolicyRecord = {
+      stage,
+      directive: sanitizeEditableDirective(directive),
+      version: (existing?.version ?? 1) + 1,
+      updatedAt: Date.now(),
+      source,
+    };
+    await this.prompt_policies.put(record);
+    return record;
+  }
+  async resetPromptPolicy(stage: PromptStageId, source: PromptUpdateSource = "default"): Promise<PromptPolicyRecord> {
+    const existing = await this.prompt_policies.get(stage);
+    const record: PromptPolicyRecord = {
+      stage,
+      directive: DEFAULT_STAGE_DIRECTIVES[stage],
+      version: (existing?.version ?? 1) + 1,
+      updatedAt: Date.now(),
+      source,
+    };
+    await this.prompt_policies.put(record);
+    return record;
+  }
+  async resetAllPromptPolicies(): Promise<Record<PromptStageId, PromptPolicyRecord>> {
+    const result = {} as Record<PromptStageId, PromptPolicyRecord>;
+    for (const stage of PROMPT_STAGE_IDS) {
+      result[stage] = await this.resetPromptPolicy(stage);
+    }
+    return result;
+  }
   async listAccountCursors(): Promise<EmailCursor[]> {
     const cursors = new Map<string, EmailCursor>();
     for (const email of await this.emails.toArray()) {
@@ -195,13 +277,23 @@ export class CleverInboxStore extends Dexie {
       (a.folderId ?? a.folderName ?? "").localeCompare(b.folderId ?? b.folderName ?? ""));
   }
   async saveEmailItems(emailId: string, newItems: readonly ExtractedItem[]): Promise<void> {
+    const sanitized = sanitizeExtractedItemsForEmail(newItems);
     await this.transaction("rw", this.items, async () => {
       await this.items.where("emailId").equals(emailId).delete();
-      if (newItems.length > 0) await this.items.bulkPut([...newItems]);
+      if (sanitized.length > 0) await this.items.bulkPut(sanitized);
     });
   }
   async putEmailItems(newItems: readonly ExtractedItem[]): Promise<void> {
-    if (newItems.length > 0) await this.items.bulkPut([...newItems]);
+    if (newItems.length === 0) return;
+    const groups = new Map<string, ExtractedItem[]>();
+    for (const item of newItems) {
+      const bucket = groups.get(item.emailId);
+      if (bucket === undefined) groups.set(item.emailId, [item]);
+      else bucket.push(item);
+    }
+    const sanitized: ExtractedItem[] = [];
+    for (const group of groups.values()) sanitized.push(...sanitizeExtractedItemsForEmail(group));
+    await this.items.bulkPut(sanitized);
   }
   async setIgnored(
     target: { emailIds?: readonly string[]; itemIds?: readonly string[] },
