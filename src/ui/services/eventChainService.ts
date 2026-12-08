@@ -160,7 +160,22 @@ function nodeIdForEmail(emailId: string, itemId: string): string {
   return `node_${emailId}_${itemId}`;
 }
 
-export async function reconcileEventChains(
+const reconcileQueues = new WeakMap<CleverInboxStore, Promise<void>>();
+
+export function reconcileEventChains(
+  store: CleverInboxStore,
+  opts?: ReconcileEventChainsOptions,
+): Promise<ReconcileEventChainsResult> {
+  const previous = reconcileQueues.get(store) ?? Promise.resolve();
+  const task = previous.then(
+    () => reconcileEventChainsBody(store, opts),
+    () => reconcileEventChainsBody(store, opts),
+  );
+  reconcileQueues.set(store, task.then(() => undefined, () => undefined));
+  return task;
+}
+
+async function reconcileEventChainsBody(
   store: CleverInboxStore,
   opts?: ReconcileEventChainsOptions,
 ): Promise<ReconcileEventChainsResult> {
@@ -344,7 +359,9 @@ export async function addStandaloneEventNode(
   if (chain === undefined && input.topicKey !== undefined && input.topicKey.trim().length > 0) {
     const normalized = normalizeTopicKey(input.topicKey);
     const all = await store.listEventChains({ includeArchived: true });
-    chain = all.find((entry) => entry.topicKey === normalized && (input.projectId === undefined || entry.projectId === (input.projectId ?? null)));
+    const matches = all.filter((entry) => entry.topicKey === normalized
+      && (input.projectId === undefined || entry.projectId === (input.projectId ?? null)));
+    chain = matches.find((entry) => entry.isArchived !== true) ?? matches[0];
   }
   const now = Date.now();
   if (chain === undefined) {
@@ -380,6 +397,7 @@ export async function addStandaloneEventNode(
   };
   await store.putEventNode(node);
   chain.lastActivityAt = Math.max(chain.lastActivityAt, occurredAt);
+  chain.isArchived = false;
   if (input.stageAfter !== undefined || input.statusLabelAfter !== undefined) {
     const stage = input.stageAfter ?? chain.canonicalStage;
     chain.canonicalStage = stage;
@@ -417,13 +435,28 @@ export async function updateChainStatus(
   return chain;
 }
 
+function normalizeProjectColor(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toUpperCase() : undefined;
+}
+
 export async function updateProjectStatus(
   projectId: string,
   stage: CanonicalEventStage | "auto",
   statusLabel?: string,
+  color?: string,
 ): Promise<TrackedProject | null> {
-  if (stage === "auto") return projectActions.updateProject(projectId, { manualStage: null, manualStatusLabel: "" });
-  return projectActions.setProjectStatus(projectId, stage, statusLabel);
+  const changes: Partial<Omit<TrackedProject, "id">> = {};
+  if (stage === "auto") {
+    changes.manualStage = null;
+    changes.manualStatusLabel = "";
+  } else {
+    changes.manualStage = stage;
+    changes.manualStatusLabel = (statusLabel ?? "").trim();
+  }
+  if (color !== undefined) changes.color = normalizeProjectColor(color);
+  return projectActions.updateProject(projectId, changes);
 }
 
 export interface CreateEventChainInput {

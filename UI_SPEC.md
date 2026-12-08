@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.6.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.7.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -188,7 +188,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 
 ## 8. v0.1.6 Implementation Update / v0.1.6 实现更新
 
-**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 adds the Phase 5.5 surfaces in §8.6. Where the earlier phase text differs, the current code and this section win.
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 adds the Phase 5.6 surfaces in §8.7. Where the earlier phase text differs, the current code and this section win.
 
 ### 8.1 Carbon Theme and Layout / Carbon 主题与布局
 
@@ -237,12 +237,21 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - `read_pipeline_prompts`: active editable directives, factory-default diffs, workspace settings, tag overview, projects, checkpoints, and account dates.
 - `propose_prompt_update`: visual per-stage diff, section/replace/append/reset modes, locked protocol envelope, instant rerun or Data Repair follow-up.
 - `propose_data_repair`: smart layered audit or full re-clean, ignore and lock exclusions, no briefing changes, no original-mail changes.
+- `read_event_chains`: tracked progress timelines with project aggregation, 14-day inactivity, and recent nodes.
+- `propose_event_chain_update`: pending proposal for offline progress, status changes, project colors, create/rename/archive/merge, bind/unbind, and move/reorder.
 
 ### 8.5 Documentation Index / 文档索引
 
 - [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
-- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 and v0.1.6 addenda.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, and v0.1.7 addenda.
 - `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.
+### 8.7 v0.1.7 Phase 5.6 Surfaces / v0.1.7 阶段 5.6 接口面
+
+- **Event chains.** Project Tracking and the Copilot expose tracked event chains with mail-derived and standalone progress nodes, project aggregation, canonical status badges, 14-day inactivity flags, manual ordering, and bound/unbound message ids. `read_event_chains` is read-only; `propose_event_chain_update` is propose-then-confirm.
+- **Colors and briefing tags.** Rules support a hex color and `fixed_briefing_prefix`; projects support a hex color. Briefing tags resolve rule, project, and linked-rule inheritance into contrast-safe colored pills.
+- **Radar and translation.** The priority radar auto-collapses when empty, supports drag resizing and dismissed-item memory. Clean Layout translates on demand through the `email_translate` slot and caches the result locally.
+- **Audit hardening.** Local cleanup prunes event nodes and empty chains for deleted mail, chat rollback captures event chains for data repair and reruns, workspace backup round-trips initial guidance plus event chains, and Copilot output neutralizes forged fence markers in project names, chain titles, and search results.
+
 ### 8.6 v0.1.6 Phase 5.5 Surfaces / v0.1.6 阶段 5.5 接口面
 
 - **Prompt instructions.** Settings adds a seventh module, Cleaning & Briefing Instructions. It edits three stages (screening, extraction, briefing), shows factory-default differences, restores defaults, folds the initial setup preference into screening, and keeps image transcription fixed. The editable directive is stored in `prompt_policies`; the runtime safety envelope stays locked.

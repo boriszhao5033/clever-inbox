@@ -1,5 +1,5 @@
 import type { ExtractedItem, LocaleCode, Rule, RulePriority, StoredEmail } from "../../index";
-import { uiT } from "../../index";
+import { neutralizeFenceMarkers, uiT } from "../../index";
 import { fieldValueText, getExtraTags } from "../components/emailDetailHelpers";
 import { queries } from "./runtime";
 
@@ -156,7 +156,7 @@ export async function runLocalEmailSearchTool(args: Record<string, unknown>, loc
   const lines = results.map((email, index) => {
     const primary = (itemsByEmail.get(email.id) ?? [])[0];
     const excerpt = safeExcerpt(primary?.summary || primary?.reason || email.cleanMarkdown || email.rawPlainText);
-    return `${index + 1}. ${email.subject} 鈥?${email.sender} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${excerpt}`;
+    return `${index + 1}. ${neutralizeFenceMarkers(email.subject)} — ${neutralizeFenceMarkers(email.sender)} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${neutralizeFenceMarkers(excerpt)}`;
   });
   return { content: `${uiT(locale, "tool.searchEmailsHeader", { count: results.length })}\n${lines.join("\n")}`, count: results.length };
 }

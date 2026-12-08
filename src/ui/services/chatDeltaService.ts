@@ -511,6 +511,7 @@ export async function captureUiDataRepairSnapshot(
   await store.clearSessionChatDeltas(UI_DATA_REPAIR_SESSION_ID);
   const uniqueIds = uniqueEmailIds(emailIds);
   if (uniqueIds.length === 0) return 0;
+  const [prevChains, prevNodes] = await Promise.all([store.event_chains.toArray(), store.event_nodes.toArray()]);
   const record: ChatDeltaRecord = {
     id: UI_DATA_REPAIR_DELTA_ID,
     seq: nextDeltaSeq(),
@@ -519,6 +520,8 @@ export async function captureUiDataRepairSnapshot(
     assistantTurnId: "ui_repair",
     createdAt: Date.now(),
     label: "UI data repair",
+    prevEventChainsJson: JSON.stringify(prevChains),
+    prevEventNodesJson: JSON.stringify(prevNodes),
     chunkedEmails: true,
   };
   const count = await streamCaptureEmailDeltaChunks({
@@ -542,6 +545,7 @@ export async function canUndoLastUiDataRepair(targetStore?: CleverInboxStore): P
 }
 
 export async function undoLastUiDataRepair(targetStore?: CleverInboxStore): Promise<number> {
+  if (targetStore === undefined) await stopAndDrainActiveJob();
   const store = resolveStore(targetStore);
   const delta = await store.chat_deltas.get(UI_DATA_REPAIR_DELTA_ID);
   if (delta === undefined) return 0;

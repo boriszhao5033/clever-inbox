@@ -72,7 +72,7 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
     permission: "read-only",
     args: "{\"stages?\":[\"stage1_screening\"|\"stage2_extraction\"|\"stage3_briefing\"],\"includeDefaultDiff?\":boolean,\"includeWorkspaceSettings?\":boolean}",
     summary: "Read active editable pipeline prompts (stage1_screening, stage2_extraction, stage3_briefing), factory-default diffs, rules summary, global preferences, tag health, projects, checkpoints, and account earliest AI dates",
-    returns: "Current editable directives, version/source metadata, default diff status, rules & global preferences, tag overview, projects, checkpoints, and account AI dates (never exposes API keys or editable access to the locked protocol envelope)",
+    returns: "Current editable directives, version/source metadata, default diff status, rules (including color and fixed_briefing_prefix) & global preferences, tag overview, projects (including color), checkpoints, and account AI dates (never exposes API keys or editable access to the locked protocol envelope)",
   },
   {
     name: "propose_prompt_update",
@@ -92,7 +92,7 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
     name: "propose_event_chain_update",
     permission: "propose-then-confirm",
     args: "{ rationale?: string; operations: ({ action: \"add_standalone_event\"|\"update_chain_status\"|\"update_project_status\"|\"create_chain\"|\"rename_chain\"|\"archive_chain\"|\"merge_chains\"|\"bind_emails\"|\"unbind_emails\"|\"move_and_reorder\"; ... })[] } (a single flat action object is also accepted)",
-    summary: "Prepare event chain changes: log offline progress, update chain or project status, create, rename, archive, merge, bind or unbind messages, and move chains between projects with ordering.",
+    summary: "Prepare event chain changes: log offline progress, update chain or project status (optionally setting a project color as hex #RRGGBB or an empty string to clear it), create, rename, archive, merge, bind or unbind messages, and move chains between projects with ordering.",
     returns: "A localized confirmation card listing every operation. On confirm the changes are written and a one-click undo plus conversation rollback snapshot are retained. Original mail is never deleted.",
   },
   {

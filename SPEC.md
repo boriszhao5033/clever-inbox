@@ -1,12 +1,12 @@
-## 0. v0.1.6 Update / v0.1.6 更新说明（Current，覆盖下文历史内容）
+## 0. v0.1.7 Update / v0.1.7 更新说明（Current，覆盖下文历史内容）
 
-**Status / 状态：** v0.1.6 Phase 5.5 complete. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
+**Status / 状态：** v0.1.7 Phase 5.6 complete. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
 
 **EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the eight model slots, the local database schema, and the `MailAdapter` contract remain compatible.
 
 **ZH：** 当前产品已是运行在 Thunderbird 128+ 扩展内的完整 Carbon 工作区与全局 Copilot。下文“仅核心、无 UI”的早期表述与第 3 节旧目录树属于历史。冻结的六命令门面、九模型槽位、本地数据库结构与 `MailAdapter` 契约保持兼容。
 
-### 0.1 v0.1.1 → v0.1.6 Evolution / 演进记录
+### 0.1 v0.1.1 → v0.1.7 Evolution / 演进记录
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -16,6 +16,7 @@
 | v0.1.4 | Bilingual manual rewrite, repository doc refresh, `docs/AI_INTERFACE_SPEC.md`, Copilot tool registry single source of truth, generated tool protocol, `read_manual` AI-spec retrieval, `organize_project_table` set support, Tier 3 briefing hygiene. |
 | v0.1.5 | Phase 5.4.1: dual-mode adaptive accent theme with eight presets and a custom picker, contrast-safe accent hierarchy, and compact unified buttons across briefing and detail panes. |
 | v0.1.6 | Phase 5.5: dual-layer editable pipeline instructions with a locked protocol envelope, Copilot prompt diagnosis/update and data repair tools, named checkpoints with LIFO chat-turn rollback, a 100-tag guardrail with tag hygiene, and smart layered Data Repair. |
+| v0.1.7 | Phase 5.6: tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening across cleanup, rollback, workspace backup, and Copilot output. |
 
 ### 0.2 Current Source Tree / 当前真实源码目录树
 
@@ -59,7 +60,7 @@ Radius is `0–4px`; separation uses 1px hairlines; the base is monochrome; sema
 - Authoritative contract: [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md)
 - Runtime registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`)
 - Generated protocol: `buildToolProtocolSection()` in `src/ui/copilot/copilotContext.ts`
-- Eight tools: `read_manual`, `read_memory`, `search_local_emails`, `propose_rule_patch`, `write_memory`, `organize_project_table`, `generate_custom_report`, `propose_local_cleanup`.
+- Thirteen tools: `read_manual`, `read_memory`, `search_local_emails`, `propose_rule_patch`, `write_memory`, `organize_project_table`, `generate_custom_report`, `propose_local_cleanup`, `read_pipeline_prompts`, `propose_prompt_update`, `read_event_chains`, `propose_event_chain_update`, `propose_data_repair`.
 
 ---
 

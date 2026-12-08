@@ -342,7 +342,9 @@ async function applyEventChainUpdate(
       const rawStage = operation["canonicalStage"];
       const stage: CanonicalEventStage | "auto" | null = rawStage === "auto" ? "auto" : (service.isEventChainStage(rawStage) ? rawStage : null);
       if (stage === null) continue;
-      await service.updateProjectStatus(projectId, stage, asString(operation["statusLabel"]).trim() || undefined);
+      const rawColor = operation["color"];
+      const color = typeof rawColor === "string" ? rawColor : undefined;
+      await service.updateProjectStatus(projectId, stage, asString(operation["statusLabel"]).trim() || undefined, color);
       applied += 1;
       continue;
     }
@@ -490,6 +492,7 @@ async function applyDataRepair(
       sessionId: options.sessionId,
       turnId: options.turnId,
       label: "Apply data repair",
+      captureEventChains: true,
       ...(proposal.accountMinDates !== undefined ? { captureAccountDates: true } : {}),
       ...(plan.candidates.length > 0 ? { affectedEmailIds: plan.candidates.map((email) => email.id) } : {}),
     });
@@ -536,6 +539,7 @@ export async function rerunSelectedEmailAfterPromptUpdate(params: {
       sessionId: params.sessionId,
       turnId: params.turnId,
       label: "Rerun selected email with updated prompt",
+      captureEventChains: true,
       affectedEmailIds: [params.emailId],
     });
   }
@@ -574,7 +578,7 @@ export async function applyProposal(
           turnId: turnId as string,
           label: "Apply rule patch",
           captureRulesConfig: true,
-          ...(rerunIds.length > 0 ? { affectedEmailIds: rerunIds } : {}),
+          ...(rerunIds.length > 0 ? { affectedEmailIds: rerunIds, captureEventChains: true } : {}),
         });
       }
       const applied = await applyRulePatch(proposal, selectedIndices, options.rerun);

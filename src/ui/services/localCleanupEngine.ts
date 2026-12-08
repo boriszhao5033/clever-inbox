@@ -421,10 +421,7 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
 
     await targetStore.transaction(
       "rw",
-      targetStore.emails,
-      targetStore.items,
-      targetStore.reports,
-      targetStore.tombstones,
+      [targetStore.emails, targetStore.items, targetStore.reports, targetStore.tombstones, targetStore.event_chains, targetStore.event_nodes],
       async () => {
         if (params.mode === "tombstone_clear" && tombstones.length > 0) {
           await targetStore.tombstones.bulkPut(tombstones);
@@ -449,6 +446,35 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
         const existingEmails = await targetStore.emails.bulkGet(ids);
         deletedEmails = existingEmails.filter((email) => email !== undefined).length;
         await targetStore.emails.bulkDelete(ids);
+
+        const affectedChainIds = new Set<string>();
+        for (const node of await targetStore.event_nodes.toArray()) {
+          if (node.emailId !== null && idsSet.has(node.emailId)) {
+            affectedChainIds.add(node.chainId);
+            await targetStore.event_nodes.delete(node.id);
+          }
+        }
+        for (const chain of await targetStore.event_chains.toArray()) {
+          const touched = affectedChainIds.has(chain.id)
+            || chain.boundEmailIds.some((id) => idsSet.has(id))
+            || chain.unboundEmailIds.some((id) => idsSet.has(id));
+          if (!touched) continue;
+          const remaining = await targetStore.event_nodes.where("chainId").equals(chain.id).toArray();
+          const boundEmailIds = chain.boundEmailIds.filter((id) => !idsSet.has(id));
+          const unboundEmailIds = chain.unboundEmailIds.filter((id) => !idsSet.has(id));
+          if (remaining.length === 0 && boundEmailIds.length === 0) {
+            await targetStore.event_chains.delete(chain.id);
+            continue;
+          }
+          const lastActivityAt = remaining.reduce((max, node) => Math.max(max, node.occurredAt), 0);
+          await targetStore.event_chains.put({
+            ...chain,
+            boundEmailIds,
+            unboundEmailIds,
+            lastActivityAt: lastActivityAt > 0 ? lastActivityAt : chain.lastActivityAt,
+            updatedAt: Date.now(),
+          });
+        }
       },
     );
 

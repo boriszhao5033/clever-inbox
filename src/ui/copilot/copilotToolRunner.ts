@@ -242,7 +242,7 @@ function formatRuleSummary(rule: RulesConfig["rules"][number]): string {
   const fields = rule.custom_fields
     .map((field) => `${field.key}:${field.label}:${field.required ? "required" : "optional"}`)
     .join(", ");
-  return `- id=${rule.id} name=${rule.name} enabled=${rule.enabled} priority=${rule.priority} override_spam=${rule.override_spam} match_hint=${rule.match_hint} custom_fields=[${fields}]`;
+  return `- id=${rule.id} name=${rule.name} enabled=${rule.enabled} priority=${rule.priority} override_spam=${rule.override_spam} match_hint=${rule.match_hint} color=${rule.color ?? "(none)"} fixed_briefing_prefix=${rule.fixed_briefing_prefix === true} custom_fields=[${fields}]`;
 }
 
 async function buildPipelinePromptsReport(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
@@ -308,7 +308,7 @@ async function buildPipelinePromptsReport(args: Record<string, unknown>, locale:
     lines.push("");
     lines.push(`Projects (${projects.length}):`);
     for (const project of projects) {
-      lines.push(`- id=${project.id} name=${project.name} setName=${project.setName ?? ""} isIgnored=${project.isIgnored === true} linkedRuleIds=${JSON.stringify(project.linkedRuleIds)} keywordFilters=${JSON.stringify(project.keywordFilters)}`);
+      lines.push(`- id=${project.id} name=${neutralizeFenceMarkers(project.name)} color=${project.color ?? "(none)"} setName=${project.setName ?? ""} isIgnored=${project.isIgnored === true} linkedRuleIds=${JSON.stringify(project.linkedRuleIds)} keywordFilters=${JSON.stringify(project.keywordFilters)}`);
     }
     lines.push("");
     lines.push("Account earliest AI dates:");
@@ -667,7 +667,7 @@ async function buildEventChainsReadReport(args: Record<string, unknown>, locale:
     const projectStatus = project === undefined ? null : computeProjectEffectiveStatus(project, allChains.filter((entry) => entry.projectId === project.id), locale);
     const inactive = isChainInactive14Days(chain) ? " inactive14d" : "";
     const residual = chain.residualNote !== undefined && chain.residualNote.trim().length > 0 ? ` residual=${neutralizeFenceMarkers(chain.residualNote.trim())}` : "";
-    lines.push(`- ${neutralizeFenceMarkers(chain.title)} [stage=${chain.canonicalStage} badge=${neutralizeFenceMarkers(chain.statusLabel)}] topic=${chain.topicKey} project=${project?.name ?? "Free Event Chains"} last=${new Date(chain.lastActivityAt).toISOString()}${inactive}${residual}`);
+    lines.push(`- ${neutralizeFenceMarkers(chain.title)} [stage=${chain.canonicalStage} badge=${neutralizeFenceMarkers(chain.statusLabel)}] topic=${chain.topicKey} project=${project === undefined ? "Free Event Chains" : neutralizeFenceMarkers(project.name)} last=${new Date(chain.lastActivityAt).toISOString()}${inactive}${residual}`);
     if (projectStatus !== null) {
       lines.push(`  projectStatus=${projectStatus.stage} label=${neutralizeFenceMarkers(projectStatus.label)} manual=${projectStatus.isManual}`);
     }

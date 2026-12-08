@@ -1,5 +1,8 @@
-import { DEFAULT_STAGE_DIRECTIVES, PROMPT_STAGE_IDS, RulesConfigSchema, sanitizeEditableDirective } from "../../index";
+import { isStockFactoryDirective, PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
+import type { EventChainRecord, EventNodeRecord } from "../../index";
 import { getOverridesSnapshot, replaceAllOverrides, type ManualOverrideMap } from "../state/manualOverrideStore";
+import { getUiSnapshot, uiActions } from "../state/uiStore";
+import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
 import { engine, queries, store } from "./runtime";
 
 const MEMORIES_KEY = "ci.memories";
@@ -52,15 +55,19 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
 export async function exportWorkspaceProfileJson(): Promise<string> {
   const rulesConfig = await queries.getConfig();
   const promptPolicies = await store.listPromptPolicies();
+  const [eventChains, eventNodes] = await Promise.all([store.event_chains.toArray(), store.event_nodes.toArray()]);
   return JSON.stringify(
     {
       profile_version: 1,
       exportedAt: new Date().toISOString(),
       rulesConfig,
       promptPolicies,
+      bootstrapPrompt: getUiSnapshot().bootstrapPrompt,
       manualOverrides: getOverridesSnapshot(),
       memories: readArray(MEMORIES_KEY),
       projects: readArray(PROJECTS_KEY),
+      eventChains,
+      eventNodes,
     },
     null,
     2,
@@ -103,14 +110,26 @@ export async function importWorkspaceProfileJson(rawText: string): Promise<void>
       if (typeof directive !== "string") continue;
       const source = record["source"];
       const safeSource = source === "copilot" || source === "rollback" || source === "manual" ? source : "manual";
-      const matchesFactoryDefault = sanitizeEditableDirective(directive).trim()
-        === sanitizeEditableDirective(DEFAULT_STAGE_DIRECTIVES[stage]).trim();
+      const matchesFactoryDefault = isStockFactoryDirective(stage, directive);
       if (source === "default" && matchesFactoryDefault) {
         await store.resetPromptPolicy(stage, "default");
       } else {
         await store.savePromptPolicy(stage, directive, safeSource);
       }
     }
+  }
+  const bootstrapPrompt = parsed["bootstrapPrompt"];
+  if (typeof bootstrapPrompt === "string") {
+    uiActions.setBootstrapPrompt(bootstrapPrompt);
+    markBootstrapGuidanceCustomized(bootstrapPrompt);
+  }
+  const eventChains = parsed["eventChains"];
+  const eventNodes = parsed["eventNodes"];
+  if (Array.isArray(eventChains) && Array.isArray(eventNodes)) {
+    await store.replaceAllEventChainsAndNodes(
+      eventChains as EventChainRecord[],
+      eventNodes as EventNodeRecord[],
+    );
   }
   writeArray(MEMORIES_KEY, parsed["memories"]);
   writeArray(PROJECTS_KEY, parsed["projects"]);

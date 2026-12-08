@@ -1,9 +1,9 @@
-# Clever Inbox — v0.1.6 Handover Update / v0.1.6 交接更新
+# Clever Inbox — v0.1.7 Handover Update / v0.1.7 交接更新
 
-> **v0.1.6 update / v0.1.6 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.6 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and smart layered Data Repair. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.6，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及逐层智能数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.7 update / v0.1.7 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.7 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and smart layered Data Repair. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.7，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及逐层智能数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
 
-## v0.1.6 Delta / v0.1.6 增量说明
+## v0.1.7 Delta / v0.1.7 增量说明
 
 ### Current Documentation / 当前文档
 
@@ -12,7 +12,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.6 Evolution / 演进
+### v0.1.1 → v0.1.7 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -22,6 +22,7 @@
 | v0.1.4 | Bilingual manual rewrite, repository docs refresh, `AI_INTERFACE_SPEC.md`, Copilot tool registry single source of truth, generated protocol, AI-spec retrieval, project-set table support, Tier 3 hygiene rules. |
 | v0.1.5 | Phase 5.4.1: adaptive accent theme with eight presets, custom picker, contrast-safe hierarchy, and compact unified buttons. |
 | v0.1.6 | Phase 5.5: dual-layer editable pipeline instructions with a locked safety envelope, Copilot prompt diagnosis/update and Data Repair tools, named checkpoints with LIFO chat-turn rollback, a 100-tag guardrail with tag hygiene, and smart layered Data Repair. |
+| v0.1.7 | Phase 5.6: event timelines with offline progress and project colors, adaptive colored briefing tags with fixed prefixes, radar/translation polish, and Milestone 5 audit hardening across cleanup, rollback, backup, and Copilot output. |
 
 ### Current Source Tree / 当前源码目录树
 
@@ -73,6 +74,8 @@ Radius `0–4px`, 1px hairlines, monochrome base, semantic color only for verifi
 - `checkpoints` / `chat_deltas` — named global checkpoints (max 50) with diff preview, and LIFO per-turn rollback of prompts, rules, memory, projects, account dates, reports, and extraction snapshots.
 - `tagHygiene.ts` — `MAX_TAGS_PER_EMAIL = 100`, tag sanitizer, and `inspectAndCleanStoreTags` orphan/dirty cleanup.
 - `dataRepairEngine.ts` — `data_repair` slot, `smart_layered_audit` vs `full_reclean`, stop-keeps-work, and the invariant that `store.reports` is never modified.
+- `event_chains` / `event_nodes` — project-linked progress timelines, standalone offline nodes, status badges, 14-day inactivity, and serialized reconciliation; chat rollback now captures them.
+- `email_translations` — cleaned-view translation cache with the `email_translate` slot and chat/tier1 fallbacks.
 - Copilot context — selected-message diagnostics plus workspace snapshot in `buildCopilotContext`; `read_pipeline_prompts`, `propose_prompt_update`, and `propose_data_repair` tools.
 
 ---

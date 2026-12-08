@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.6 verified / 核心已冻结，v0.1.6 已验证** · Target: **v0.1.6 workspace and Copilot / v0.1.6 工作区与 Copilot**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.7 verified / 核心已冻结，v0.1.7 已验证** · Target: **v0.1.7 workspace and Copilot / v0.1.7 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -541,9 +541,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 ﻿
 ## 7. v0.1.5 Addendum (Historical) / v0.1.5 补充契约（历史）
 
-**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.6 additions are recorded in §8.
+**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.7 additions are recorded in §9.
 
-**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.6 的新增内容记录在第 8 节。
+**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.7 的新增内容记录在第 9 节。
 
 ### 7.1 Documentation Index / 文档索引
 
@@ -556,7 +556,7 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 
 **EN:** `src/ui/copilot/copilotToolSpecs.ts` exports `COPILOT_TOOL_SPECS`, the single source of truth for the registered tools (eight at v0.1.5, eleven at v0.1.6, thirteen at v0.1.7). `buildToolProtocolSection()` in `copilotContext.ts` generates the system-prompt list, and `copilotTools.ts` derives `TOOL_NAMES` from the registry. The UI must not hardcode a separate tool list.
 
-**ZH：** `src/ui/copilot/copilotToolSpecs.ts` 导出 `COPILOT_TOOL_SPECS`，是已注册工具的单一事实源（v0.1.5 为八个，v0.1.6 为十一个）。`copilotContext.ts` 的 `buildToolProtocolSection()` 生成系统提示词工具列表，`copilotTools.ts` 从注册表派生 `TOOL_NAMES`。UI 不得再维护另一份硬编码工具列表。
+**ZH：** `src/ui/copilot/copilotToolSpecs.ts` 导出 `COPILOT_TOOL_SPECS`，是已注册工具的单一事实源（v0.1.5 为八个，v0.1.6 为十一个，v0.1.7 为十三个）。`copilotContext.ts` 的 `buildToolProtocolSection()` 生成系统提示词工具列表，`copilotTools.ts` 从注册表派生 `TOOL_NAMES`。UI 不得再维护另一份硬编码工具列表。
 
 | Tool | Permission | Contract notes |
 | --- | --- | --- |
@@ -651,3 +651,11 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 - [ ] 存档与对话回滚只恢复本地配置、记忆、专项与提取快照。
 - [ ] 每份标签列表都遵守 100 标签上限与标签清洗规则。
 - [ ] 数据修复绝不修改 `store.reports` 或原始邮件。
+
+---
+
+## 9. v0.1.7 Addendum / v0.1.7 补充契约
+
+**EN:** v0.1.7 keeps the frozen core contract and adds event-chain tracking on top of the existing local stores. `event_chains` and `event_nodes` hold mail-derived and standalone progress with project links, canonical stages, status labels, manual ranks, 14-day inactivity metadata, and bound/unbound message ids. `read_event_chains` is read-only; `propose_event_chain_update` is propose-then-confirm and records `captureEventChains` plus `captureProjects` deltas for both card Undo and chat rollback. Project status updates may carry a hex color, and rule summaries expose `color` and `fixed_briefing_prefix`. Local cleanup prunes nodes and chains that belong only to deleted mail, workspace backup round-trips initial guidance with event chains and nodes, and cleaned-view translation uses the `email_translate` slot with a local cache. Original mail remains read-only throughout.
+
+**ZH：** v0.1.7 保持冻结的核心契约，并在既有本地存储之上加入事项进展追踪。`event_chains` 与 `event_nodes` 保存来自邮件或人工记录的进展，包含专项关联、标准阶段、状态徽标、手动排序、14 天无动态标记以及已绑定与已解绑邮件编号。`read_event_chains` 为只读；`propose_event_chain_update` 先提议后确认，并在写入前记录 `captureEventChains` 与 `captureProjects` 增量，确保卡片撤销与对话回滚都能忠实恢复。专项状态更新可携带十六进制颜色，分类摘要会显示 `color` 与 `fixed_briefing_prefix`。本地清理会移除仅属于已删除邮件的节点与空链条；工作区备份会连同初始整理偏好与事项进展一起导出和恢复；精简视图翻译使用 `email_translate` 槽位并在本地缓存。原始邮件全程只读。

@@ -1,6 +1,14 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.6. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.7. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+
+## What's New in v0.1.7
+
+- **Ongoing matters:** Project Tracking now shows each matter as a progress timeline. You can log offline progress, see a clear status badge, spot matters with no activity for 14 days, and give each project its own color.
+- **Colored briefing tags:** Briefing tags can inherit a rule or project color as a readable colored pill. A rule can also keep its tag wording fixed before the title.
+- **Calmer priority radar:** The priority radar collapses to one line when nothing urgent is waiting, can be resized, and remembers items you dismiss.
+- **Read mail in another language:** Clean Layout can translate a message on demand. The result is cached locally, so reopening it does not call AI again.
+- **Safer rollback and cleanup:** Conversation rollback now restores event progress and project colors too, local cleanup removes only progress that belongs to deleted mail, and workspace backup includes initial guidance and event progress.
 
 ## 1. Quick Start and the Four-Step First-Run Guide
 
@@ -68,6 +76,9 @@ Common shortcuts:
 - When the briefing is expanded or taller, scroll down the whole Home page to browse and operate the three-pane mail workspace below.
 - The mail list and mail detail are never squeezed, and scrolling stays smooth.
 
+- The priority radar collapses to a single line when nothing urgent needs attention, expands when urgent mail arrives, and can be resized with the drag handle.
+- Dismissed radar items stay hidden on the next visit until you clear the dismissed list.
+
 ### 2.3 Mail Detail Split View and Right-Side Vertical Split
 
 - In mail detail, the left side is the body and the right side is the information panel; drag left and right to adjust widths.
@@ -99,6 +110,9 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - shows a calendar invite card with time, location, and organizer;
 - shows an attachment list;
 - folds quoted history and reports how much was folded.
+
+- Click Translate in Clean Layout to read the message in your chosen language.
+- Switch between Original, Translated, and Bilingual views; the translation is cached locally for later reading.
 
 ### 3.2 Original Mail Safe Sandbox View
 
@@ -149,6 +163,9 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - Before changing rules, preview the historical impact to see how many old messages are involved and the rough usage range.
 - Roll back the previous rule change when needed.
 
+- Briefing tags can display in a rule or project color as a readable colored pill.
+- Turn on the fixed briefing prefix for a rule when its tag should always appear before the title.
+
 ## 7. Project Tracking and Project-Set Tree Grouping
 
 - Manage multiple projects in a collapsible project-set tree.
@@ -158,6 +175,10 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
   - the table is best for comparing deadlines, amounts, status, and other key facts side by side.
 - Table cells support inline editing; manual edits are protected from AI refresh.
 - Add or remove columns, hide or order columns, and add or remove linked mail manually.
+
+- Each tracked matter can show a progress timeline that combines mail updates with offline progress.
+- Use clear status badges to see what is urgent, active, mostly done, or completed; matters with no activity for 14 days are marked.
+- Give each project its own color so it is easy to recognize across the workspace.
 
 ## 8. Per-Account Earliest AI Date and Automatic Ignore Skips
 
@@ -233,6 +254,8 @@ Download a backup before cleaning when needed. Cleanup offers two modes:
 - Export the workspace configuration for backup or migration.
 - Import restores rules, memory, projects, and related content.
 - The workspace configuration never contains keys.
+
+- Workspace export also includes your initial organization guidance and tracked event progress, so a backup or migration keeps the full picture.
 
 ### 10.7 Data Repair
 

@@ -2,7 +2,7 @@
 
 [简体中文](./README.zh-CN.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md) | [UI Contract](./UI_CONTRACT.md)
 
-**Version:** v0.1.6 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
+**Version:** v0.1.7 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
 
 ## Overview
 
@@ -10,7 +10,7 @@
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
 
-## What changed from v0.1.1 to v0.1.6
+## What changed from v0.1.1 to v0.1.7
 
 | Version | Milestone |
 | --- | --- |
@@ -20,22 +20,23 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 | v0.1.4 | **Milestone 2:** bilingual manuals rewritten, repository documentation refreshed, `docs/AI_INTERFACE_SPEC.md` added, Copilot tool registry unified as one source of truth, tool protocol generated from specs, `read_manual` AI-spec retrieval, `organize_project_table` set support, and Tier 3 briefing hygiene rules. |
 | v0.1.5 | **Phase 5.4.1:** dual-mode adaptive accent theme with eight presets, a custom picker, a contrast-safe accent hierarchy, and compact unified buttons across briefing and detail panes. |
 | v0.1.6 | **Phase 5.5:** dual-layer editable pipeline instructions with a locked safety envelope, Copilot prompt diagnosis and update tools, named global checkpoints with chat-turn rollback, a 100-tag per-message guardrail with tag cleanup, and smart layered Data Repair. |
+| v0.1.7 | **Phase 5.6:** tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening for cleanup, rollback, backup, and Copilot output. |
 
 ## Workspace & Copilot Capabilities
 
-- **Home** — Adjustable Today Briefing with collapse, fit-content, and drag-to-resize; smooth whole-page scrolling; three-pane mail workspace; split mail detail with left/right and top/bottom resizing.
-- **Reading** — Clean Layout with tables, calendar invites, attachments, and folded quotes; Original Mail safe sandbox with remote images blocked by default and a plain-text fallback.
+- **Home** — Adjustable Today Briefing with collapse, fit-content, and drag-to-resize; smooth whole-page scrolling; three-pane mail workspace; split mail detail with left/right and top/bottom resizing. A calmer priority radar auto-collapses when nothing urgent is waiting and remembers dismissed items.
+- **Reading** — Clean Layout with tables, calendar invites, attachments, and folded quotes; Original Mail safe sandbox with remote images blocked by default and a plain-text fallback. Cleaned-view translation is available on demand and cached locally.
 - **Items** — BLUF summaries, verified/mismatch field pills with copy, micro summaries for ordinary notices, and manual correction with user locks.
 - **Search & Filters** — Local multi-word fuzzy search plus combined rule, category, priority, sender, date, attachment, and manual-lock filters.
-- **Rules** — Form-based rule CRUD, colors, priorities, display modes, extraction fields, historical impact preview, and one-step rollback.
-- **Projects** — Project-set tree grouping, ignored-project folding, timeline and comparison-table views, protected inline edits, and manual column/email management.
+- **Rules** — Form-based rule CRUD, colors, priorities, display modes, extraction fields, historical impact preview, and one-step rollback. Briefing tags use adaptive rule or project colors, with an optional fixed prefix.
+- **Projects** — Project-set tree grouping, ignored-project folding, timeline and comparison-table views, protected inline edits, and manual column/email management. Event timelines combine mail updates with offline progress, status badges, and project colors.
 - **Data Center** — Secret-free exports, body backfill, briefing history, four-stage local cleanup, duplicate-prevention records, workspace backup, smart layered or full Data Repair, and one-click tag cleanup.
 - **Settings** — Kilo-style two-column searchable settings across seven modules: keys, models, appearance, account AI scope, usage guard, local rerun maintenance, and Cleaning & Briefing Instructions.
 - **Global Copilot** — Multi-session chat, context watermark and compression, scoped long-term memory, thirteen registered tools, instruction diagnosis with visual diffs, configuration checkpoints, chat-turn rollback, confirmation cards, and undo.
 
 ## Carbon Visual Tokens & Layout
 
-The v0.1.6 theme keeps a sharp editorial workspace with a neutral Carbon base:
+The v0.1.7 theme keeps a sharp editorial workspace with a neutral Carbon base:
 
 | Token | Light | Carbon dark |
 | --- | --- | --- |
@@ -51,7 +52,7 @@ The v0.1.6 theme keeps a sharp editorial workspace with a neutral Carbon base:
 - The platform stays monochrome. Category colors come from user configuration; only verified, mismatch, and urgent states use semantic colors.
 - Appearance supports Light, Carbon dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
 
-## Real Source Tree (v0.1.6)
+## Real Source Tree (v0.1.7)
 
 ```text
 clever-inbox/
@@ -61,7 +62,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 manifest
 ├── scripts/
 │   ├── smoke.ts                      # Offline/live CLI smoke run
-│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.6.xpi
+│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.7.xpi
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 entry, binds store, adapter, engine, queries
@@ -115,11 +116,11 @@ Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offl
 npm run package:xpi
 ```
 
-This builds `dist/` and writes `clever-inbox-v0.1.6.xpi` to the project root. Install it in Thunderbird:
+This builds `dist/` and writes `clever-inbox-v0.1.7.xpi` to the project root. Install it in Thunderbird:
 
 1. Open **Add-ons and Themes**.
 2. Open the gear menu and choose **Install Add-on From File...**.
-3. Select `clever-inbox-v0.1.6.xpi`.
+3. Select `clever-inbox-v0.1.7.xpi`.
 4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
 
 Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
@@ -216,7 +217,7 @@ npm run smoke
 - `npm run typecheck` enforces strict TypeScript with zero errors.
 - `npm test` runs the full Vitest suite, including UI static compliance, cleanup, pipeline, Copilot, and `.xpi` packaging checks.
 - `npm run build` emits a clean MV3 `dist/` directory.
-- `npm run package:xpi` builds and writes `clever-inbox-v0.1.6.xpi` to the project root.
+- `npm run package:xpi` builds and writes `clever-inbox-v0.1.7.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock responder by default.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint:
@@ -230,8 +231,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## Documentation Index
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) — AI tool, data, pipeline, and export contract.
-- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.6 update notes.
+- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.7 update notes.
 - [UI_SPEC.md](./UI_SPEC.md) — workspace, Carbon tokens, pages, onboarding, and phases.
-- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 and v0.1.6 addenda.
+- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, and v0.1.7 addenda.
 - [HANDOVER.md](./HANDOVER.md) — maintainer handover and freeze notes.
 - [AGENTS.md](./AGENTS.md) — engineering red lines and documentation index.
