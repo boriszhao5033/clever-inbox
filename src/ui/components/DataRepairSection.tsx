@@ -2,17 +2,24 @@ import { useEffect, useMemo, useState } from "react";
 import {
   inspectAndCleanStoreTags,
   uiT,
+  type DataRepairCheckpointRecord,
   type DirtyTagAuditReport,
   type ExtractedItem,
   type LocaleCode,
   type Rule,
+  type SlotName,
   type StoredEmail,
   type UiKey,
 } from "../../index";
 import {
   canUndoLastUiDataRepair,
   captureUiDataRepairSnapshot,
+  computeRepairPromptSignature,
+  discardDataRepairCheckpoint,
+  hydrateDataRepairCheckpoint,
   planDataRepairCandidates,
+  resolveEffectiveRepairModels,
+  resumeDataRepairJob,
   runDataRepairJob,
   stopDataRepairJob,
   undoLastUiDataRepair,
@@ -22,6 +29,7 @@ import {
   type DataRepairRange,
   type DataRepairScope,
 } from "../services/dataRepairEngine";
+import { getEffectiveBootstrapGuidance } from "../services/promptPolicyStore";
 import { getOverridesSnapshot, pruneOrphanOverrides } from "../state/manualOverrideStore";
 import { store, useCleanupRunning, useJobState } from "../services/runtime";
 import { uiActions, useUiState } from "../state/uiStore";
@@ -35,6 +43,13 @@ export interface DataRepairSectionProps {
 }
 
 type RepairRangeChoice = DataRepairRange | "filtered";
+
+interface ActiveRepairModels {
+  auditModel: string | null;
+  auditFallbackSlot: SlotName | null;
+  stage1Model: string | null;
+  stage2Model: string | null;
+}
 
 const RANGE_OPTIONS: readonly { id: DataRepairRange; key: UiKey }[] = [
   { id: "7d", key: "data.repairRange7" },
@@ -70,6 +85,9 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const [tagNotice, setTagNotice] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  const [checkpoint, setCheckpoint] = useState<DataRepairCheckpointRecord | null>(null);
+  const [currentPromptSignature, setCurrentPromptSignature] = useState<string | null>(null);
+  const [activeModels, setActiveModels] = useState<ActiveRepairModels | null>(null);
 
   const filters = useMemo<MailFilterState>(() => {
     const raw = viewport.active_filters;
@@ -94,8 +112,14 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     const selected = viewport.selected_email_id;
     if (typeof selected === "string" && selected.trim().length > 0) return [selected];
     if (!hasActiveFilters) return [];
+    const itemsByEmail = new Map<string, ExtractedItem[]>();
+    for (const item of items) {
+      const bucket = itemsByEmail.get(item.emailId);
+      if (bucket === undefined) itemsByEmail.set(item.emailId, [item]);
+      else bucket.push(item);
+    }
     return emails
-      .filter((email) => matchesMailFilters(email, items.filter((item) => item.emailId === email.id), filters, rules, undefined))
+      .filter((email) => matchesMailFilters(email, itemsByEmail.get(email.id) ?? [], filters, rules, undefined))
       .map((email) => email.id);
   }, [viewport.selected_email_id, hasActiveFilters, filters, emails, items, rules]);
 
@@ -106,7 +130,62 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     return [...map.entries()];
   }, [emails]);
 
+  const running = repairState.running;
+  const otherJobRunning = jobState.running && jobState.jobKind !== "repair";
+
   useEffect(() => {
+    let cancelled = false;
+    void hydrateDataRepairCheckpoint(store)
+      .then((record) => { if (!cancelled) setCheckpoint(record); })
+      .catch(() => { if (!cancelled) setCheckpoint(null); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (running) return;
+    let cancelled = false;
+    void store.getRepairCheckpoint()
+      .then((record) => { if (!cancelled) setCheckpoint(record ?? null); })
+      .catch(() => { if (!cancelled) setCheckpoint(null); });
+    return () => { cancelled = true; };
+  }, [running, repairState.paused, repairState.lastCompletedAt]);
+
+  useEffect(() => {
+    const scope = repairState.activeScope;
+    if (scope !== null) {
+      if (scope.isFilteredSelection === true && (scope.explicitEmailIds?.length ?? 0) > 0) setRange("filtered");
+      else setRange(scope.range);
+      setAccountId(scope.accountId ?? "");
+      setOverwriteLocked(scope.overwriteManualLocks);
+    }
+    if (repairState.mode !== null) setMode(repairState.mode);
+  }, [repairState.activeScope, repairState.mode]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const config = await store.getConfig(locale);
+        const directives = await store.getPromptDirectives();
+        const signature = computeRepairPromptSignature(config, directives, getEffectiveBootstrapGuidance(locale));
+        if (!cancelled) setCurrentPromptSignature(signature);
+      } catch {
+        if (!cancelled) setCurrentPromptSignature(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [locale, checkpoint?.promptSignature, repairState.lastCompletedAt]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void resolveEffectiveRepairModels(store)
+      .then((models) => { if (!cancelled) setActiveModels(models); })
+      .catch(() => { if (!cancelled) setActiveModels(null); });
+    return () => { cancelled = true; };
+  }, [checkpoint?.promptSignature, repairState.lastCompletedAt]);
+
+  useEffect(() => {
+    if (running) return;
     let cancelled = false;
     if (range === "filtered" && currentFilteredIds.length === 0) {
       setPlan(null);
@@ -127,7 +206,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .catch(() => { if (!cancelled) setPlan(null); })
       .finally(() => { if (!cancelled) setPlanBusy(false); });
     return () => { cancelled = true; };
-  }, [range, accountId, filteredKey, emails.length, items.length, overwriteLocked]);
+  }, [range, accountId, filteredKey, emails.length, items.length, overwriteLocked, running, repairState.paused, repairState.lastCompletedAt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,6 +217,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   }, [repairState.lastCompletedAt]);
 
   useEffect(() => {
+    if (running) return;
     let cancelled = false;
     void inspectAndCleanStoreTags(store, {
       dryRun: true,
@@ -147,20 +227,37 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .then((report) => { if (!cancelled) setTagReport(report); })
       .catch(() => { if (!cancelled) setTagReport(null); });
     return () => { cancelled = true; };
-  }, [emails.length, items.length, rules]);
+  }, [emails.length, items.length, rules, running, repairState.lastCompletedAt, repairState.paused]);
 
+  const checkpointActive = checkpoint !== null && checkpoint.pendingEmailIds.length > 0 && !running;
+  const liveTotals = running || (repairState.paused && checkpointActive);
   const candidates = plan === null ? 0 : plan.candidates.length;
+  const displayCandidates = liveTotals && repairState.totalCandidates > 0 ? repairState.totalCandidates : candidates;
   const excludedIgnored = plan === null ? 0 : plan.excludedIgnoredCount;
   const excludedLocked = plan === null ? 0 : plan.excludedLockedCount;
   const includedLocked = plan === null ? 0 : plan.includedLockedCount;
   const activeTagCount = tagReport === null ? 0 : tagReport.activeTags.length;
   const abnormalTagCount = tagReport === null ? 0 : tagReport.removedTagCount + tagReport.orphanOverrideEmailIds.length;
-  const running = repairState.running;
-  const otherJobRunning = jobState.running && jobState.jobKind !== "repair";
-  const total = repairState.totalCandidates > 0 ? repairState.totalCandidates : candidates;
-  const percent = total > 0 ? Math.min(100, Math.round((repairState.auditedCount / total) * 100)) : 0;
-  const showProgress = started || running || repairState.lastCompletedAt !== null
+  const total = liveTotals ? repairState.totalCandidates : candidates;
+  const processed = Math.min(total, repairState.auditedCount + repairState.failedCount);
+  const percent = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  const fillWidth = total > 0 && processed > 0
+    ? Math.max(2, Math.min(100, Number(((processed / total) * 100).toFixed(1))))
+    : 0;
+  const showProgress = started || running || repairState.lastCompletedAt !== null || repairState.paused
     || repairState.auditedCount > 0 || repairState.repairedCount > 0;
+
+  const checkpointScopeChanged = checkpoint !== null && (
+    mode !== checkpoint.mode
+    || (range === "filtered"
+      ? checkpoint.scope.isFilteredSelection !== true
+      : range !== checkpoint.scope.range)
+    || (accountId.length > 0 ? accountId : "") !== (checkpoint.scope.accountId ?? "")
+  );
+  const checkpointPromptChanged = checkpoint !== null
+    && currentPromptSignature !== null
+    && currentPromptSignature !== checkpoint.promptSignature;
+  const checkpointChanged = checkpointScopeChanged || checkpointPromptChanged;
 
   function buildScope(): DataRepairScope {
     if (range === "filtered") {
@@ -172,6 +269,11 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       };
     }
     return { range, accountId: accountId.length > 0 ? accountId : null, overwriteManualLocks: overwriteLocked };
+  }
+
+  async function refreshCheckpoint(): Promise<void> {
+    const record = await store.getRepairCheckpoint();
+    setCheckpoint(record ?? null);
   }
 
   async function handleStart(): Promise<void> {
@@ -186,8 +288,35 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       const progress = await runDataRepairJob({ mode, scope: buildScope(), locale });
       if (progress.errorMessage !== null) setRunError(progress.errorMessage);
       setHasUndo(await canUndoLastUiDataRepair());
+      await refreshCheckpoint();
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleResume(): Promise<void> {
+    if (running) return;
+    setStarted(true);
+    setRunError(null);
+    setUndoNotice(null);
+    try {
+      const progress = await resumeDataRepairJob({ locale });
+      if (progress.errorMessage !== null) setRunError(progress.errorMessage);
+      setHasUndo(await canUndoLastUiDataRepair());
+      await refreshCheckpoint();
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleDiscard(): Promise<void> {
+    if (running) return;
+    try {
+      await discardDataRepairCheckpoint();
+      await refreshCheckpoint();
+      setPlan(await planDataRepairCandidates(buildScope()));
+    } catch {
+      setRunError(null);
     }
   }
 
@@ -204,6 +333,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
         activeRuleNames: rules.map((rule) => rule.name),
       });
       setTagReport(fresh);
+      await refreshCheckpoint();
     } catch {
       setUndoNotice(uiT(locale, "data.repairUndoFailed"));
     }
@@ -241,11 +371,21 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     uiActions.openSettingsTab("models");
   }
 
+  const activeModelsText = activeModels !== null && activeModels.auditModel !== null
+    ? uiT(locale, "data.repairActiveModels", {
+      audit: activeModels.auditModel,
+      stage2: activeModels.stage2Model ?? activeModels.auditModel,
+    })
+    : uiT(locale, "data.repairActiveModelsUnset");
+
   return (
     <section className={SECTION_CLASS}>
       <div className="border-b border-[var(--ci-border-default)] px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "data.repairTitle")}</h2>
         <p className="mt-1 text-[11px] leading-5 ci-text-muted">{uiT(locale, "data.repairDesc")}</p>
+        <p className="mt-1 text-[11px] leading-5 ci-text-muted" data-testid="data-repair-active-models">
+          {activeModelsText}
+        </p>
       </div>
 
       <div className="space-y-3 p-3">
@@ -262,9 +402,10 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   key={option.id}
                   type="button"
                   aria-pressed={range === option.id}
-                  data-testid={`repair-range-${option.id}`}
+                  data-testid={"repair-range-" + option.id}
+                  disabled={running}
                   onClick={() => setRange(option.id)}
-                  className={`ci-seg-btn ${range === option.id ? "ci-seg-btn-active" : ""}`}
+                  className={"ci-seg-btn " + (range === option.id ? "ci-seg-btn-active" : "")}
                 >
                   {uiT(locale, option.key)}
                 </button>
@@ -274,8 +415,9 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   type="button"
                   aria-pressed={range === "filtered"}
                   data-testid="repair-range-filtered"
+                  disabled={running}
                   onClick={() => setRange("filtered")}
-                  className={`ci-seg-btn ${range === "filtered" ? "ci-seg-btn-active" : ""}`}
+                  className={"ci-seg-btn " + (range === "filtered" ? "ci-seg-btn-active" : "")}
                 >
                   {uiT(locale, "data.repairRangeFiltered", { count: currentFilteredIds.length })}
                 </button>
@@ -286,18 +428,18 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex flex-wrap items-center gap-1">
               <span className={LABEL_CLASS}>{uiT(locale, "data.repairAccount")}</span>
-              <select data-testid="repair-account-select" value={accountId} onChange={(event) => setAccountId(event.target.value)} className="ci-input px-1.5 py-1 text-xs">
+              <select data-testid="repair-account-select" value={accountId} disabled={running} onChange={(event) => setAccountId(event.target.value)} className="ci-input px-1.5 py-1 text-xs">
                 <option value="">{uiT(locale, "inbox.allAccounts")}</option>
                 {accounts.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
             </label>
-            <span className="ci-badge-neutral px-2 py-0.5 text-[11px]">{uiT(locale, "data.repairCandidates", { count: candidates })}</span>
+            <span className="ci-badge-neutral px-2 py-0.5 text-[11px]">{uiT(locale, "data.repairCandidates", { count: displayCandidates })}</span>
             {excludedIgnored > 0 || excludedLocked > 0 ? (
               <span className="ci-badge-warn px-2 py-0.5 text-[11px]">
                 {uiT(locale, "data.repairExcluded", { ignored: excludedIgnored, locked: excludedLocked })}
               </span>
             ) : null}
-            <button type="button" data-testid="repair-configure-model-btn" onClick={configureModel} className="ci-btn ci-btn-sm">
+            <button type="button" data-testid="repair-configure-model-btn" disabled={running} onClick={configureModel} className="ci-btn ci-btn-sm">
               {uiT(locale, "data.repairConfigureModel")}
             </button>
           </div>
@@ -337,8 +479,9 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   type="button"
                   aria-pressed={active}
                   data-testid={option.id === "smart_layered_audit" ? "repair-mode-smart" : "repair-mode-full"}
+                  disabled={running}
                   onClick={() => setMode(option.id)}
-                  className={`rounded border p-3 text-left ${tone}`}
+                  className={"rounded border p-3 text-left disabled:cursor-not-allowed disabled:opacity-55 " + tone}
                 >
                   <span className="block text-xs font-semibold">{uiT(locale, option.labelKey)}</span>
                   <span className="mt-1 block text-[11px] leading-5 ci-text-muted">{uiT(locale, option.descKey)}</span>
@@ -364,12 +507,40 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
           </button>
         </div>
 
+        {checkpointActive && checkpoint !== null ? (
+          <div className="space-y-2 rounded border border-[var(--accent-border)] bg-[var(--accent-subtle-bg)] px-3 py-2">
+            {checkpointChanged ? (
+              <p className="text-[11px] leading-5" data-testid="data-repair-checkpoint-changed">
+                {uiT(locale, "data.repairCheckpointChanged")}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="data-repair-resume-btn"
+                onClick={() => { void handleResume(); }}
+                className="ci-btn ci-btn-primary ci-btn-sm"
+              >
+                {uiT(locale, "data.repairResume", { count: checkpoint.pendingEmailIds.length })}
+              </button>
+              <button
+                type="button"
+                data-testid="data-repair-discard-btn"
+                onClick={() => { void handleDiscard(); }}
+                className="ci-btn ci-btn-sm"
+              >
+                {uiT(locale, "data.repairDiscard")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="rounded border border-[var(--ci-border-default)] px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {running ? (
                 <button type="button" data-testid="data-repair-stop-btn" onClick={stopDataRepairJob} className="ci-btn ci-btn-danger ci-btn-sm">
-                  {uiT(locale, "data.repairStop")}
+                  {uiT(locale, "data.repairPause")}
                 </button>
               ) : (
                 <button
@@ -393,7 +564,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   {uiT(locale, "data.repairUndoLast")}
                 </button>
               ) : null}
-              {candidates === 0 && !planBusy ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairNoCandidates")}</span> : null}
+              {candidates === 0 && !planBusy && !running ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairNoCandidates")}</span> : null}
               {otherJobRunning ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairBusy")}</span> : null}
             </div>
             {showProgress ? (
@@ -417,17 +588,25 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                 aria-label={uiT(locale, "data.repairProgressLabel")}
                 aria-valuemin={0}
                 aria-valuemax={total}
-                aria-valuenow={repairState.auditedCount}
+                aria-valuenow={processed}
                 data-testid="data-repair-progress"
               >
-                <div className="h-full bg-[var(--accent-primary)]" style={{ width: `${percent}%` }} />
+                <div className="h-full bg-[var(--accent-primary)]" style={{ width: fillWidth + "%" }} />
               </div>
+              <p className="text-[11px] tabular-nums ci-text-secondary" data-testid="data-repair-progress-fraction">
+                {uiT(locale, "data.repairProgressFraction", { processed, total, percent })}
+              </p>
               {repairState.failedCount > 0 ? <p className="text-[11px] text-[var(--ci-danger-text)]">{uiT(locale, "data.repairFailedCount", { count: repairState.failedCount })}</p> : null}
+              {repairState.paused && repairState.pauseReason !== null ? (
+                <p className="text-[11px] ci-text-secondary" data-testid="data-repair-paused">
+                  {uiT(locale, "data.repairPaused", { count: repairState.remainingCount })}
+                </p>
+              ) : null}
               {repairState.cancelled ? <p className="text-[11px] ci-text-secondary">{uiT(locale, "data.repairStopped")}</p> : null}
               {repairState.stoppedBySoftCap ? <p className="text-[11px] text-[var(--ci-warn-text)]">{uiT(locale, "data.repairSoftCap")}</p> : null}
               {runError !== null ? (
                 <p className="text-[11px] text-[var(--ci-danger-text)]">{uiT(locale, "data.repairFailed", { reason: runError })}</p>
-              ) : !running && repairState.lastCompletedAt !== null && !repairState.cancelled && !repairState.stoppedBySoftCap ? (
+              ) : !running && repairState.lastCompletedAt !== null && !repairState.cancelled && !repairState.stoppedBySoftCap && !repairState.paused ? (
                 <p className="text-[11px] text-[var(--ci-success-text)]">{uiT(locale, "data.repairDone")}</p>
               ) : null}
               {undoNotice !== null ? <p className="text-[11px] ci-text-secondary">{undoNotice}</p> : null}

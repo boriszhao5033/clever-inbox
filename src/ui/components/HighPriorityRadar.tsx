@@ -196,13 +196,24 @@ interface RadarCardProps extends RadarEntry {
 
 function RadarCard({ item, email, otp, code, due, locale, onSelectEmail, onOpenClient, onDismiss }: RadarCardProps) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
   async function copy(): Promise<void> {
     const payload = code.length > 0 ? code : (item.title + "\n" + item.summary).trim();
     try {
       if (typeof navigator === "undefined" || navigator.clipboard === undefined) return;
       await navigator.clipboard.writeText(payload);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1200);
     } catch {
       return;
     }

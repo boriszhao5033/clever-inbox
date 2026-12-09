@@ -348,5 +348,13 @@ export const uiWorkspaceEn = {
   "data.repairNoCandidates": "No candidates in this scope.",
   "data.repairBusy": "Another task is running. Stop it or wait before starting data repair.",
   "data.repairPlanning": "Calculating candidates…",
-  "data.repairTagsFailed": "Could not clean tags. Please try again."
+  "data.repairTagsFailed": "Could not clean tags. Please try again.",
+  "data.repairPause": "Pause Repair",
+  "data.repairPaused": "Paused with {count} messages remaining.",
+  "data.repairResume": "Resume Last Repair ({count} remaining)",
+  "data.repairDiscard": "Discard Progress & Restart",
+  "data.repairCheckpointChanged": "Your instructions or scope changed while paused. Resume the saved progress, or discard it and start fresh.",
+  "data.repairProgressFraction": "{processed} / {total} ({percent}%)",
+  "data.repairActiveModels": "Audit model: {audit} · Extraction model: {stage2}",
+  "data.repairActiveModelsUnset": "No audit model configured yet. Configure one before starting."
 } as const;

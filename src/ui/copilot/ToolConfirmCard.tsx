@@ -74,6 +74,7 @@ const MODE_KEYS: Record<NonNullable<ToolProposal["mode"]>, UiKey> = {
   full_reclean: "tool.dataRepairModeFull",
   clean_tags_only: "tool.dataRepairModeTags",
   config_checkpoint_only: "tool.dataRepairModeConfig",
+  resume_paused: "tool.dataRepairModeResume",
 };
 
 interface RenderDiffLine {
@@ -432,7 +433,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     || (proposal.tool === "propose_rule_patch" && selected.length === 0)
     || (isCleanup && emailCount === 0)
     || (isPromptUpdate && updates.length === 0 && proposal.bootstrapUpdate === undefined)
-    || (isEventChainUpdate && listOf(payload["operations"]).length === 0);
+    || (isEventChainUpdate && listOf(payload["operations"]).length === 0)
+    || (isDataRepair && proposal.mode !== "config_checkpoint_only" && (proposal.candidateCount ?? 0) <= 0);
   return (
     <div className="mt-2 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">

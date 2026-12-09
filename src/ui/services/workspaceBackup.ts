@@ -1,9 +1,9 @@
 import { isStockFactoryDirective, PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
-import type { EventChainRecord, EventNodeRecord } from "../../index";
 import { getOverridesSnapshot, replaceAllOverrides, type ManualOverrideMap } from "../state/manualOverrideStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
-import { engine, queries, store } from "./runtime";
+import { engine, queries, store, stopAndDrainActiveJob } from "./runtime";
+import { normalizeEventChainRecords } from "./eventChainService";
 
 const MEMORIES_KEY = "ci.memories";
 const PROJECTS_KEY = "ci.projects";
@@ -49,7 +49,9 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  if (url.startsWith("blob:") && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+  if (url.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
+    setTimeout(() => URL.revokeObjectURL(url), 100);
+  }
 }
 
 export async function exportWorkspaceProfileJson(): Promise<string> {
@@ -75,6 +77,7 @@ export async function exportWorkspaceProfileJson(): Promise<string> {
 }
 
 export async function importWorkspaceProfileJson(rawText: string): Promise<void> {
+  await stopAndDrainActiveJob();
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -126,10 +129,8 @@ export async function importWorkspaceProfileJson(rawText: string): Promise<void>
   const eventChains = parsed["eventChains"];
   const eventNodes = parsed["eventNodes"];
   if (Array.isArray(eventChains) && Array.isArray(eventNodes)) {
-    await store.replaceAllEventChainsAndNodes(
-      eventChains as EventChainRecord[],
-      eventNodes as EventNodeRecord[],
-    );
+    const normalized = normalizeEventChainRecords(eventChains, eventNodes);
+    await store.replaceAllEventChainsAndNodes(normalized.chains, normalized.nodes);
   }
   writeArray(MEMORIES_KEY, parsed["memories"]);
   writeArray(PROJECTS_KEY, parsed["projects"]);

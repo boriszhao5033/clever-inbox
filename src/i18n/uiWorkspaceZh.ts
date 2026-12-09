@@ -348,5 +348,13 @@ export const uiWorkspaceZh = {
   "data.repairNoCandidates": "此范围内没有候选邮件。",
   "data.repairBusy": "另一个任务正在运行，请先停止或等待后再开始数据修复。",
   "data.repairPlanning": "正在计算候选范围…",
-  "data.repairTagsFailed": "标签清理失败，请重试。"
+  "data.repairTagsFailed": "标签清理失败，请重试。",
+  "data.repairPause": "暂停修复",
+  "data.repairPaused": "已暂停，剩余 {count} 封待处理。",
+  "data.repairResume": "继续上次修复（剩余 {count} 封）",
+  "data.repairDiscard": "放弃进度重新开始",
+  "data.repairCheckpointChanged": "暂停期间指令或范围已改变，可继续上次进度，或放弃进度重新开始。",
+  "data.repairProgressFraction": "{processed} / {total}（{percent}%）",
+  "data.repairActiveModels": "查验模型：{audit} · 提取模型：{stage2}",
+  "data.repairActiveModelsUnset": "尚未配置查验模型，开始前请先配置。"
 } as const;

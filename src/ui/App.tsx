@@ -100,6 +100,9 @@ export default function App() {
           setSyncModalOpen(false);
           return;
         }
+        if (document.querySelector("[role='dialog'], [aria-modal='true']") !== null) {
+          return;
+        }
         if (snapshot.activePage === "home" && snapshot.viewportContext.selected_email_id !== null) {
           uiActions.setViewportContext({ selected_email_id: null });
         }

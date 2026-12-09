@@ -10,7 +10,7 @@ import { evaluateIgnoreGate } from "./ignoreGate";
 import { getCleanupEpoch, getLlmSuccessCount } from "./runtimeSupport";
 import {
   adapter, beginJob, DETECTED_BROWSER_LOCALE, engine, formatCoreError, getJobState,
-  handleProgress, isCleanupRunning, releaseJobController, setJobState, store,
+  handleProgress, isCleanupRunning, releaseJobController, setJobState, store, trackActiveJobPromise,
 } from "./runtime";
 
 
@@ -169,6 +169,14 @@ async function readRaw(email: StoredEmail): Promise<RawEmail | null> {
 }
 
 export async function forceReprocessEmails(
+  emailIds: readonly string[],
+  locale?: LocaleCode,
+  opts?: ReprocessOptions,
+): Promise<ReprocessResult> {
+  return trackActiveJobPromise(forceReprocessEmailsBody(emailIds, locale, opts));
+}
+
+async function forceReprocessEmailsBody(
   emailIds: readonly string[],
   locale?: LocaleCode,
   opts?: ReprocessOptions,

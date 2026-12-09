@@ -1,14 +1,14 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.7. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.8. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.7
+## What's New in v0.1.8
 
-- **Ongoing matters:** Project Tracking now shows each matter as a progress timeline. You can log offline progress, see a clear status badge, spot matters with no activity for 14 days, and give each project its own color.
-- **Colored briefing tags:** Briefing tags can inherit a rule or project color as a readable colored pill. A rule can also keep its tag wording fixed before the title.
-- **Calmer priority radar:** The priority radar collapses to one line when nothing urgent is waiting, can be resized, and remembers items you dismiss.
-- **Read mail in another language:** Clean Layout can translate a message on demand. The result is cached locally, so reopening it does not call AI again.
-- **Safer rollback and cleanup:** Conversation rollback now restores event progress and project colors too, local cleanup removes only progress that belongs to deleted mail, and workspace backup includes initial guidance and event progress.
+- **Much faster data repair:** A repair now checks many messages in parallel and skips anything that already meets your current instructions, so it finishes far sooner and uses less of your daily allowance.
+- **Accurate progress:** The progress bar shows exactly how many messages are done out of the real current scope, with a precise percentage, even after you change a filter partway through.
+- **No accidental changes while repairing:** While a repair is running or paused, the scope, account, mode, and manual-lock switch lock automatically so you cannot misfire.
+- **See the model in use:** The Data Repair area clearly shows which model is actually handling the audit and deep extraction right now.
+- **Save and resume:** Switching pages, reaching the daily usage reminder, or pressing pause saves your progress automatically. You can continue later in one click or discard it. The right-hand AI assistant can continue the last unfinished repair too.
 
 ## 1. Quick Start and the Four-Step First-Run Guide
 
@@ -269,7 +269,7 @@ You can stop at any time and every completed repair is kept. **Data Repair only 
 ### 10.8 Tag Cleanup
 
 - Tags are deduplicated, cleaned, and normalized automatically for every message.
-- Each message keeps at most 100 tags; anything beyond the cap is safely trimmed.
+- Each message keeps at most 25 tags by default (adjustable between 10 and 60); anything beyond the cap is safely trimmed.
 - A one-click cleanup removes orphaned, abnormal, or stale tags while keeping valid tags and your manual edits.
 ## 11. Built-In AI Assistant (Copilot)
 

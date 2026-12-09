@@ -197,10 +197,18 @@ input[type="radio"] {
   color: var(--ci-text-muted);
 }
 
-.ci-input:hover,
-.ci-select:hover,
-.ci-textarea:hover {
+.ci-input:hover:not(:disabled),
+.ci-select:hover:not(:disabled),
+.ci-textarea:hover:not(:disabled) {
   border-color: var(--ci-border-hover);
+}
+
+.ci-input:disabled,
+.ci-select:disabled,
+.ci-textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  background-color: var(--ci-bg-elevated);
 }
 
 .ci-input:focus,
@@ -357,9 +365,15 @@ button:focus-visible {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.ci-seg-btn:hover {
+.ci-seg-btn:hover:not(:disabled) {
   background-color: var(--ci-bg-hover);
   color: var(--ci-text-primary);
+}
+
+.ci-seg-btn:disabled,
+.ci-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .ci-seg-group .ci-seg-btn:not(.ci-seg-btn-active):not(.ci-active) {
@@ -376,9 +390,9 @@ button:focus-visible {
   box-shadow: inset 0 -2px 0 var(--accent-primary);
 }
 
-.ci-seg-btn-active:hover,
-.ci-chip-active:hover,
-.ci-active:hover {
+.ci-seg-btn-active:hover:not(:disabled),
+.ci-chip-active:hover:not(:disabled),
+.ci-active:hover:not(:disabled) {
   background-color: var(--accent-subtle-hover);
   color: var(--accent-text);
 }
@@ -401,7 +415,7 @@ button:focus-visible {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.ci-chip:hover {
+.ci-chip:hover:not(:disabled) {
   background-color: var(--ci-bg-hover);
   color: var(--ci-text-primary);
 }

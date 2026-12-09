@@ -3,7 +3,7 @@ import { getAccountAiMinTimestamps } from "./runtimeSupport";
 import { distillCompactHtml, shouldTriggerCompactHtml } from "./compactHtmlDistiller";
 import { getCachedStructured } from "./bodyBackfillService";
 import { getEmailBodyExtMap, type StoredEmailBodyExt } from "./emailBodyStore";
-import { invalidateEmailIndex } from "./emailLookupIndex";
+import { invalidateEmailIndex, updateEmailInIndex } from "./emailLookupIndex";
 import { evaluateIgnoreGate, filterBriefingCandidates, type IgnoreGateContext } from "./ignoreGate";
 import { createMicroSummaryItem, type MicroSummaryTier1Event } from "./microSummaryService";
 import {
@@ -99,7 +99,7 @@ async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: S
   const structured = getCachedStructured(emailId);
   const latest = await store.emails.get(emailId);
   if (latest === undefined || (await store.hasTombstone(emailId))) return;
-  await store.emails.put({
+  const nextEmail: StoredEmail = {
     ...latest,
     cleanMarkdown: ext.cleanViewMarkdown.trim().length > 0 ? ext.cleanViewMarkdown : latest.cleanMarkdown,
     rawPlainText: structured?.rawPlainText ?? latest.rawPlainText,
@@ -108,8 +108,10 @@ async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: S
     specialType: structured?.specialType ?? latest.specialType,
     otpCode: structured?.otpCode ?? latest.otpCode,
     otpSentence: structured?.otpSentence ?? latest.otpSentence,
-  });
-  invalidateEmailIndex(store);
+  };
+  if (!projectionChanged(nextEmail, latest)) return;
+  await store.emails.put(nextEmail);
+  updateEmailInIndex(store, nextEmail);
 }
 
 export async function buildIgnoreContext(store: CleverInboxStore): Promise<IgnoreGateContext> {
@@ -172,6 +174,7 @@ export async function finalizePipelineBatch(
   locale: LocaleCode,
   targetIds?: readonly string[],
   signal?: AbortSignal,
+  opts?: { skipReconcile?: boolean },
 ): Promise<void> {
   if (signal?.aborted === true) return;
   const emails = targetIds === undefined
@@ -226,7 +229,9 @@ export async function finalizePipelineBatch(
     await store.saveEmailItems(current.id, [microItem]);
   }
   invalidateEmailIndex(store);
-  await reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: config.global.output_language });
+  if (opts?.skipReconcile !== true) {
+    await reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: config.global.output_language });
+  }
 }
 
 export async function applyIgnoreGateToReportParams(

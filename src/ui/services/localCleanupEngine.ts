@@ -12,7 +12,7 @@ import { evictStructuredCache } from "./bodyBackfillService";
 import { evictPipelineBridgeCache } from "./aiPipelineBridge";
 import { invalidateEmailIndex } from "./emailLookupIndex";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
-import { setCleanupRunning, stopAndDrainActiveJob, store as runtimeStore } from "./runtime";
+import { setCleanupRunning, stopActiveJob, store as runtimeStore } from "./runtime";
 import { bumpCleanupEpoch } from "./runtimeSupport";
 export { bumpCleanupEpoch, getCleanupEpoch } from "./runtimeSupport";
 
@@ -347,6 +347,10 @@ export interface LocalCleanupExecutionResult {
 
 let cleanupQueue: Promise<void> = Promise.resolve();
 
+export function drainLocalCleanup(): Promise<void> {
+  return cleanupQueue.catch(() => undefined);
+}
+
 async function withCleanupMutex<T>(operation: () => Promise<T>): Promise<T> {
   const previous = cleanupQueue;
   let release!: () => void;
@@ -361,7 +365,10 @@ async function withCleanupMutex<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
-export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<LocalCleanupExecutionResult> {
+export async function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<LocalCleanupExecutionResult> {
+  if (params.store === undefined && params.stopRunningJobs !== false) {
+    stopActiveJob();
+  }
   return withCleanupMutex(async () => {
     const targetStore = params.store ?? runtimeStore;
     const targetBodyDb = params.bodyDb ?? bodyStore;
@@ -370,9 +377,6 @@ export function executeLocalCleanup(params: ExecuteLocalCleanupParams): Promise<
     try {
       if (usingDefaultStore) setCleanupRunning(true);
       bumpCleanupEpoch();
-      if (usingDefaultStore && params.stopRunningJobs !== false) {
-        await stopAndDrainActiveJob();
-      }
 
       const [emails, items, config] = await Promise.all([
       targetStore.emails.toArray(),

@@ -7,6 +7,7 @@ export interface EmailIndex {
 }
 
 const emailCache = new Map<object, Promise<EmailIndex>>();
+const resolvedEmailCache = new Map<object, EmailIndex>();
 const itemCache = new Map<object, Promise<ExtractedItem[]>>();
 
 function metaKey(subject: string, sender: string): string {
@@ -30,12 +31,41 @@ async function buildEmailIndex(store: CleverInboxStore): Promise<EmailIndex> {
 export function getEmailIndex(store: CleverInboxStore): Promise<EmailIndex> {
   const cached = emailCache.get(store);
   if (cached !== undefined) return cached;
-  const pending = buildEmailIndex(store).catch((error: unknown) => {
-    emailCache.delete(store);
-    throw error;
-  });
+  const pending = buildEmailIndex(store)
+    .then((index) => {
+      resolvedEmailCache.set(store, index);
+      return index;
+    })
+    .catch((error: unknown) => {
+      emailCache.delete(store);
+      resolvedEmailCache.delete(store);
+      throw error;
+    });
   emailCache.set(store, pending);
   return pending;
+}
+
+export function updateEmailInIndex(store: CleverInboxStore, updated: StoredEmail): void {
+  const index = resolvedEmailCache.get(store);
+  if (index === undefined) return;
+  const previous = index.byId.get(updated.id);
+  if (previous !== undefined) {
+    const previousKey = metaKey(previous.subject, previous.sender);
+    const previousBucket = index.byMeta.get(previousKey);
+    if (previousBucket !== undefined) {
+      const at = previousBucket.findIndex((email) => email.id === updated.id);
+      if (at >= 0) previousBucket.splice(at, 1);
+      if (previousBucket.length === 0) index.byMeta.delete(previousKey);
+    }
+  }
+  index.byId.set(updated.id, updated);
+  const nextKey = metaKey(updated.subject, updated.sender);
+  const nextBucket = index.byMeta.get(nextKey);
+  if (nextBucket === undefined) index.byMeta.set(nextKey, [updated]);
+  else if (!nextBucket.some((email) => email.id === updated.id)) nextBucket.push(updated);
+  const at = index.all.findIndex((email) => email.id === updated.id);
+  if (at >= 0) index.all[at] = updated;
+  else index.all.push(updated);
 }
 
 async function buildItemIndex(store: CleverInboxStore): Promise<ExtractedItem[]> {
@@ -56,10 +86,12 @@ export function getItemIndex(store: CleverInboxStore): Promise<ExtractedItem[]> 
 export function invalidateEmailIndex(store?: CleverInboxStore): void {
   if (store === undefined) {
     emailCache.clear();
+    resolvedEmailCache.clear();
     itemCache.clear();
     return;
   }
   emailCache.delete(store);
+  resolvedEmailCache.delete(store);
   itemCache.delete(store);
 }
 

@@ -156,6 +156,8 @@ export const uiCopilotEn = {
   "tool.dataRepairStarted": "Data repair started",
   "tool.dataRepairModeTags": "Tag health cleanup only",
   "tool.dataRepairModeConfig": "Save checkpoint or earliest date only",
+  "tool.dataRepairModeResume": "Resume paused data repair",
+  "tool.dataRepairResumeMissing": "No paused data repair is available to resume.",
   "tool.dataRepairTagSummary": "Dirty tag groups: {items} · removable tags: {tags} · orphan preferences: {orphans}",
   "tool.dataRepairTagsApplied": "Tag cleanup finished: removed {tags} tag(s) and {orphans} orphan preference(s).",
   "tool.dataRepairCheckpointApplied": "Saved the requested checkpoint or earliest date.",

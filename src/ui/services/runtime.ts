@@ -22,6 +22,7 @@ import {
   type BackfillProgressOptions,
 } from "./bodyBackfillService";
 import { forceReprocessEmails } from "./reprocessService";
+import { drainLocalCleanup } from "./localCleanupEngine";
 import { cancelAllActiveTranslations } from "./emailTranslationService";
 import { isEmailPartialError } from "./emailBodyStore";
 import {
@@ -96,7 +97,7 @@ function subscribeJob(listener: () => void): () => void {
 }
 const cleanupListeners = new Set<() => void>();
 let cleanupRunning = false;
-let activeJobPromise: Promise<unknown> | null = null;
+const activeJobPromises = new Set<Promise<unknown>>();
 function cleanupSnapshot(): boolean { return cleanupRunning; }
 function subscribeCleanup(listener: () => void): () => void {
   cleanupListeners.add(listener);
@@ -181,11 +182,11 @@ async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise
       if (activeController === controller) { activeController = null; clearJobTimeout(); }
     }
   })();
-  activeJobPromise = task;
+  activeJobPromises.add(task);
   try {
     return await task;
   } finally {
-    if (activeJobPromise === task) activeJobPromise = null;
+    activeJobPromises.delete(task);
   }
 }
 export async function runSyncJob(opts: { manualOverride?: boolean; minTimestampFloor?: number; accountIds?: readonly string[] | null } = {}): Promise<boolean> {
@@ -213,18 +214,19 @@ export function stopActiveJob(): void {
   void cleanupAbortedEmails(store);
 }
 export function trackActiveJobPromise<T>(task: Promise<T>): Promise<T> {
-  activeJobPromise = task;
+  activeJobPromises.add(task);
   void task.then(
-    () => { if (activeJobPromise === task) activeJobPromise = null; },
-    () => { if (activeJobPromise === task) activeJobPromise = null; },
+    () => { activeJobPromises.delete(task); },
+    () => { activeJobPromises.delete(task); },
   );
   return task;
 }
 export async function stopAndDrainActiveJob(): Promise<void> {
   cancelAllActiveTranslations();
   stopActiveJob();
-  const pending = activeJobPromise;
-  if (pending !== null) await pending.catch(() => undefined);
+  const pending = [...activeJobPromises];
+  if (pending.length > 0) await Promise.allSettled(pending);
+  await drainLocalCleanup();
   await cleanupAbortedEmails(store);
   await awaitAllRawPersistence(adapter);
 }
@@ -257,6 +259,9 @@ export function useJobState(): JobState {
 }
 export async function runReportJob(params: GenerateReportParams): Promise<StoredReport | null> {
   if (jobState.running || isCleanupRunning()) return null;
+  return trackActiveJobPromise(runReportJobBody(params));
+}
+async function runReportJobBody(params: GenerateReportParams): Promise<StoredReport | null> {
   const controller = beginJob("report");
   try {
     const effective = await resolveReportScope(params, {

@@ -2,7 +2,7 @@
 
 [简体中文](./README.zh-CN.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md) | [UI Contract](./UI_CONTRACT.md)
 
-**Version:** v0.1.7 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
+**Version:** v0.1.8 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
 
 ## Overview
 
@@ -10,7 +10,7 @@
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
 
-## What changed from v0.1.1 to v0.1.7
+## What changed from v0.1.1 to v0.1.8
 
 | Version | Milestone |
 | --- | --- |
@@ -21,6 +21,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 | v0.1.5 | **Phase 5.4.1:** dual-mode adaptive accent theme with eight presets, a custom picker, a contrast-safe accent hierarchy, and compact unified buttons across briefing and detail panes. |
 | v0.1.6 | **Phase 5.5:** dual-layer editable pipeline instructions with a locked safety envelope, Copilot prompt diagnosis and update tools, named global checkpoints with chat-turn rollback, a 100-tag per-message guardrail with tag cleanup, and smart layered Data Repair. |
 | v0.1.7 | **Phase 5.6:** tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening for cleanup, rollback, backup, and Copilot output. |
+| v0.1.8 | **Phase 5.7:** parallel data repair with a three-worker pool and deterministic pre-check skip, Dexie v9 persistent resume checkpoints, precise scope-aligned progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, and the four-dimension v1.0 technical freeze audit across code, interaction, AI reachability, and docs. |
 
 ## Workspace & Copilot Capabilities
 
@@ -36,7 +37,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 
 ## Visual Tokens & Layout
 
-The v0.1.7 theme keeps a sharp editorial workspace with a neutral dark base:
+The v0.1.8 theme keeps a sharp editorial workspace with a neutral dark base:
 
 | Token | Light | Dark |
 | --- | --- | --- |
@@ -52,7 +53,7 @@ The v0.1.7 theme keeps a sharp editorial workspace with a neutral dark base:
 - The platform stays monochrome. Category colors come from user configuration; only verified, mismatch, and urgent states use semantic colors.
 - Appearance supports Light, Dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
 
-## Real Source Tree (v0.1.7)
+## Real Source Tree (v0.1.8)
 
 ```text
 clever-inbox/
@@ -62,7 +63,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 manifest
 ├── scripts/
 │   ├── smoke.ts                      # Offline/live CLI smoke run
-│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.7.xpi
+│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.8.xpi
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 entry, binds store, adapter, engine, queries
@@ -78,7 +79,7 @@ clever-inbox/
 │   │   ├── runnerState.ts            # Rerun snapshots and failure settlement
 │   │   ├── scopeFilter.ts            # Time/filter scoping and checkpoint eligibility
 │   │   ├── store.ts                  # Main local database + snapshots + cleanup ledger
-│   │   ├── tagHygiene.ts             # 100-tag ceiling, tag sanitizer, orphan/dirty tag cleanup
+│   │   ├── tagHygiene.ts             # 25-tag default ceiling (configurable 10..60), tag sanitizer, orphan/dirty tag cleanup
 │   │   └── verifier.ts               # exact_verify checks + link restoration
 │   ├── docs/
 │   │   ├── MANUAL.en-US.md           # Built-in English manual
@@ -116,11 +117,11 @@ Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offl
 npm run package:xpi
 ```
 
-This builds `dist/` and writes `clever-inbox-v0.1.7.xpi` to the project root. Install it in Thunderbird:
+This builds `dist/` and writes `clever-inbox-v0.1.8.xpi` to the project root. Install it in Thunderbird:
 
 1. Open **Add-ons and Themes**.
 2. Open the gear menu and choose **Install Add-on From File...**.
-3. Select `clever-inbox-v0.1.7.xpi`.
+3. Select `clever-inbox-v0.1.8.xpi`.
 4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
 
 Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
@@ -128,7 +129,7 @@ Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browse
 ## Non-Negotiable Architectural Guarantees
 
 1. **Original mail is never modified** — the extension never calls `messenger.messages.delete`, `move`, or `update`. All cleanup is limited to plugin-local storage.
-2. **Physical secret isolation across 9 model slots** — keys and base URLs live only in the local `secrets` table and never appear in config, snapshots, exports, reports, logs, or prompts. Slots: `tier1`, `tier2`, `tier3`, `vision`, `table_organize`, `rule_plan`, `config_optimize`, `chat`, `data_repair`.
+2. **Physical secret isolation across 10 model slots** — keys and base URLs live only in the local `secrets` table and never appear in config, snapshots, exports, reports, logs, or prompts. Slots: `tier1`, `tier2`, `tier3`, `vision`, `table_organize`, `rule_plan`, `config_optimize`, `chat`, `data_repair`, `email_translate`.
 3. **Deterministic cleaning with a `[LINK_n]` map** — models receive compact cleaned text, never noisy raw HTML; URLs are restored only after extraction.
 4. **Hard-fact `exact_verify`** — normalized substring checks return `verified`, `mismatch`, or `skipped`. Unsupported or tampered values are never silently trusted.
 5. **Prompt-injection delimiters** — every untrusted body is wrapped in fresh `<<<UNTRUSTED_EMAIL_<token>>>` fences, and tool calls triggered by fenced content are forbidden.
@@ -217,7 +218,7 @@ npm run smoke
 - `npm run typecheck` enforces strict TypeScript with zero errors.
 - `npm test` runs the full Vitest suite, including UI static compliance, cleanup, pipeline, Copilot, and `.xpi` packaging checks.
 - `npm run build` emits a clean MV3 `dist/` directory.
-- `npm run package:xpi` builds and writes `clever-inbox-v0.1.7.xpi` to the project root.
+- `npm run package:xpi` builds and writes `clever-inbox-v0.1.8.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock responder by default.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint:
@@ -231,8 +232,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## Documentation Index
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) — AI tool, data, pipeline, and export contract.
-- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.7 update notes.
+- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.8 update notes.
 - [UI_SPEC.md](./UI_SPEC.md) — workspace, dark tokens, pages, onboarding, and phases.
-- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, and v0.1.7 addenda.
+- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, v0.1.7, and v0.1.8 addenda.
 - [HANDOVER.md](./HANDOVER.md) — maintainer handover and freeze notes.
 - [AGENTS.md](./AGENTS.md) — engineering red lines and documentation index.

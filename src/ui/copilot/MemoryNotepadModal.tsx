@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type Rule } from "../../index";
 import { memoryActions, useMemoryState, type MemoryNote, type MemoryScope } from "../state/memoryStore";
@@ -53,6 +53,17 @@ export function MemoryNotepadModal({ open, locale, onClose }: MemoryNotepadModal
   const [filter, setFilter] = useState<ScopeFilter>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>({ ...EMPTY_DRAFT });
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.stopPropagation();
+      onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const visible = notes.filter((note) => filter === "all" || categoryOf(note.scope) === filter);

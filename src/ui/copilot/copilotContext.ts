@@ -5,7 +5,7 @@ import type {
 import { MEMORY_ATTRIBUTION_RULE } from "../services/copilotRuntime";
 import { buildChatMemoryCatalog, getMemorySnapshot } from "../state/memoryStore";
 import { getUiSnapshot, type ViewportContext } from "../state/uiStore";
-import { COPILOT_TOOL_SPECS } from "./copilotToolSpecs";
+import { buildCopilotToolProtocolSection } from "./copilotToolSpecs";
 
 export const MAX_SELECTED_BODY_CHARS = 4_000;
 
@@ -120,16 +120,7 @@ export function buildViewportBadge(locale: LocaleCode, viewport: ViewportContext
   return parts.join(" · ");
 }
 export function buildToolProtocolSection(): string {
-  const lines = [
-    "Tool protocol (single source of truth):",
-    "Call envelope: {\"tool_calls\":[{\"tool\":\"tool_name\",\"args\":{...}}],\"reply\":\"short text\"}.",
-    "Read-only tools run immediately. State-changing tools are propose-then-confirm and never write until the user confirms.",
-    "Registered tools:",
-  ];
-  for (const spec of COPILOT_TOOL_SPECS) {
-    lines.push(`- ${spec.name} [${spec.permission}] args ${spec.args} - ${spec.summary} Returns: ${spec.returns}`);
-  }
-  return lines.join("\n");
+  return buildCopilotToolProtocolSection();
 }
 function buildRuleLookup(rules: readonly Rule[] | undefined): Map<string, Rule> {
   const map = new Map<string, Rule>();
@@ -138,9 +129,9 @@ function buildRuleLookup(rules: readonly Rule[] | undefined): Map<string, Rule> 
 }
 
 function describeRule(rule: Rule): string {
-  const fields = rule.custom_fields.map((field) => `${field.key} (${field.label})${field.required ? " [required]" : ""}`).join(", ");
+  const fields = rule.custom_fields.map((field) => `${field.key} (${neutralizeFenceMarkers(field.label)})${field.required ? " [required]" : ""}`).join(", ");
   const color = rule.color ?? "(none)";
-  return `${rule.id}: ${rule.name} [priority ${rule.priority}${rule.enabled ? "" : ", disabled"}; color ${color}; fixed_briefing_prefix ${rule.fixed_briefing_prefix === true}; fields: ${fields.length > 0 ? fields : "none"}]`;
+  return `${rule.id}: ${neutralizeFenceMarkers(rule.name)} [priority ${rule.priority}${rule.enabled ? "" : ", disabled"}; color ${color}; fixed_briefing_prefix ${rule.fixed_briefing_prefix === true}; fields: ${fields.length > 0 ? fields : "none"}]`;
 }
 
 function collectItemTags(items: readonly ExtractedItem[], extraTags: readonly string[]): string[] {

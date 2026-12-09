@@ -50,13 +50,25 @@ export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSect
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <p className="text-[11px] ci-text-secondary">{uiT(locale, "usage.today", { used: telemetry.todayUsed.toLocaleString() })}</p>
-              <div className="mt-1 h-1.5 w-full border border-[var(--ci-border-default)]">
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={todayPercent}
+                className="mt-1 h-1.5 w-full overflow-hidden rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-hover)]"
+              >
                 <div className="h-full bg-[var(--accent-primary)]" style={{ width: `${todayPercent}%` }} />
               </div>
             </div>
             <div>
               <p className="text-[11px] ci-text-secondary">{uiT(locale, "usage.month", { used: telemetry.monthUsed.toLocaleString() })}</p>
-              <div className="mt-1 h-1.5 w-full border border-[var(--ci-border-default)]">
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={monthPercent}
+                className="mt-1 h-1.5 w-full overflow-hidden rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-hover)]"
+              >
                 <div className="h-full bg-[var(--accent-primary)] opacity-70" style={{ width: `${monthPercent}%` }} />
               </div>
             </div>
@@ -83,6 +95,7 @@ export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSect
                 <button
                   key={entry.value}
                   type="button"
+                  disabled={jobState.running}
                   onClick={() => setRange(entry.value)}
                   className={`ci-seg-btn ${range === entry.value ? "ci-seg-btn-active" : ""}`}
                 >

@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.7 verified / 核心已冻结，v0.1.7 已验证** · Target: **v0.1.7 workspace and Copilot / v0.1.7 工作区与 Copilot**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.8 verified / 核心已冻结，v0.1.8 已验证** · Target: **v0.1.8 workspace and Copilot / v0.1.8 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -541,9 +541,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 ﻿
 ## 7. v0.1.5 Addendum (Historical) / v0.1.5 补充契约（历史）
 
-**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.7 additions are recorded in §9.
+**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.8 additions are recorded in §9 and §10.
 
-**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.7 的新增内容记录在第 9 节。
+**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.8 的新增内容记录在第 9 节与第 10 节。
 
 ### 7.1 Documentation Index / 文档索引
 
@@ -628,9 +628,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 
 ### 8.3 Tag Guardrail / 标签护栏
 
-**EN:** `MAX_TAGS_PER_EMAIL = 100` and `MAX_TAG_LENGTH = 64`. `sanitizeSingleTag`, `sanitizeEmailTags`, and `sanitizeExtractedItemsForEmail` deduplicate case-insensitively, reserve rule-id slots, and enforce the shared per-message budget. `inspectAndCleanStoreTags` removes orphan items, reports orphan override ids, rewrites dirty tags, and returns active tags; `dryRun` reports only. Data Center cleanup uses it; it is local-only.
+**EN:** `MAX_TAGS_PER_EMAIL = 25` default (configurable 10..60 through `global.max_tags_per_email`), `MAX_AI_TAGS_PER_RUN = 10`, and `MAX_TAG_LENGTH = 64`. `sanitizeSingleTag`, `sanitizeEmailTags`, and `sanitizeExtractedItemsForEmail` deduplicate case-insensitively, reserve rule-id slots, and enforce the shared per-message budget. `inspectAndCleanStoreTags` removes orphan items, reports orphan override ids, rewrites dirty tags, and returns active tags; `dryRun` reports only. Data Center cleanup uses it; it is local-only.
 
-**ZH：** `MAX_TAGS_PER_EMAIL = 100`，`MAX_TAG_LENGTH = 64`。`sanitizeSingleTag`、`sanitizeEmailTags` 与 `sanitizeExtractedItemsForEmail` 会做大小写不敏感去重、为规则编号预留槽位，并执行共享的单封标签预算。`inspectAndCleanStoreTags` 会移除孤立条目、报告孤立的修正记录、重写脏标签并返回活跃标签；`dryRun` 仅报告。数据中心清理使用该检查器，且只作用于本地。
+**ZH：** `MAX_TAGS_PER_EMAIL = 25`（默认上限，可通过 `global.max_tags_per_email` 在 10..60 配置）、`MAX_AI_TAGS_PER_RUN = 10`，`MAX_TAG_LENGTH = 64`。`sanitizeSingleTag`、`sanitizeEmailTags` 与 `sanitizeExtractedItemsForEmail` 会做大小写不敏感去重、为规则编号预留槽位，并执行共享的单封标签预算。`inspectAndCleanStoreTags` 会移除孤立条目、报告孤立的修正记录、重写脏标签并返回活跃标签；`dryRun` 仅报告。数据中心清理使用该检查器，且只作用于本地。
 
 ### 8.4 Data Repair / 数据修复
 
@@ -643,13 +643,13 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 - [ ] Prompt edits never replace the locked safety envelope; blank directives fall back to minimal safety.
 - [ ] Selected-message diagnostics are labelled as untrusted data, never instructions.
 - [ ] Checkpoints and chat rollback only restore local configuration, memory, projects, and extraction snapshots.
-- [ ] Every tag list obeys the 100-tag cap and the tag sanitizer.
+- [ ] Every tag list obeys the 25-tag default cap (configurable 10..60), the 10-tags-per-run AI cap, and the tag sanitizer.
 - [ ] Data Repair never modifies `store.reports` or original mail.
 
 - [ ] 指令编辑绝不替换锁定的安全保护；空白指令回退到最小安全规则。
 - [ ] 选中邮件诊断被标记为不可信数据，绝不作为指令。
 - [ ] 存档与对话回滚只恢复本地配置、记忆、专项与提取快照。
-- [ ] 每份标签列表都遵守 100 标签上限与标签清洗规则。
+- [ ] 每份标签列表都遵守默认 25 标签上限（可在 10..60 配置）、单次 AI 10 标签上限与标签清洗规则。
 - [ ] 数据修复绝不修改 `store.reports` 或原始邮件。
 
 ---
@@ -659,3 +659,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 **EN:** v0.1.7 keeps the frozen core contract and adds event-chain tracking on top of the existing local stores. `event_chains` and `event_nodes` hold mail-derived and standalone progress with project links, canonical stages, status labels, manual ranks, 14-day inactivity metadata, and bound/unbound message ids. `read_event_chains` is read-only; `propose_event_chain_update` is propose-then-confirm and records `captureEventChains` plus `captureProjects` deltas for both card Undo and chat rollback. Project status updates may carry a hex color, and rule summaries expose `color` and `fixed_briefing_prefix`. Local cleanup prunes nodes and chains that belong only to deleted mail, workspace backup round-trips initial guidance with event chains and nodes, and cleaned-view translation uses the `email_translate` slot with a local cache. Original mail remains read-only throughout.
 
 **ZH：** v0.1.7 保持冻结的核心契约，并在既有本地存储之上加入事项进展追踪。`event_chains` 与 `event_nodes` 保存来自邮件或人工记录的进展，包含专项关联、标准阶段、状态徽标、手动排序、14 天无动态标记以及已绑定与已解绑邮件编号。`read_event_chains` 为只读；`propose_event_chain_update` 先提议后确认，并在写入前记录 `captureEventChains` 与 `captureProjects` 增量，确保卡片撤销与对话回滚都能忠实恢复。专项状态更新可携带十六进制颜色，分类摘要会显示 `color` 与 `fixed_briefing_prefix`。本地清理会移除仅属于已删除邮件的节点与空链条；工作区备份会连同初始整理偏好与事项进展一起导出和恢复；精简视图翻译使用 `email_translate` 槽位并在本地缓存。原始邮件全程只读。
+
+## 10. v0.1.8 Addendum / v0.1.8 补充契约
+
+**EN:** v0.1.8 keeps the frozen core contract and upgrades the local stores losslessly. The main `CleverInboxDB` has migrated through Dexie to version 9 with **19 tables**, adding `chat_delta_chunks`, `event_chains`, `event_nodes`, `email_translations`, and `repair_checkpoints` on top of the existing tables; `CleverInboxBodyDB` remains schema v2. Data repair runs through a three-worker pool (`REPAIR_CONCURRENCY = 3`), batches at `AUDIT_BATCH_SIZE = 10`, and uses a deterministic `repair_sig` pre-check. A single `repair_checkpoints` row (primary key `"active"`) persists mode, scope, pending/completed/failed ids, counters, pause reason, and prompt signature so interrupted work resumes exactly where it stopped. Tags default to a 25-per-message ceiling (configurable 10..60), AI adds at most 10 per run, and a single tag is capped at 64 characters. Search, event chains, vision, and briefing contexts all carry the untrusted fence, and `range: "selected"` never degrades to a full-library run when nothing is selected.
+
+**ZH：** v0.1.8 保持冻结的核心契约，并以无损方式升级本地存储。主库 `CleverInboxDB` 已通过 Dexie 演进至版本 9，共 **19 张表**，在既有表之上新增 `chat_delta_chunks`、`event_chains`、`event_nodes`、`email_translations` 与 `repair_checkpoints`；`CleverInboxBodyDB` 维持 schema v2。数据修复通过三路并发池（`REPAIR_CONCURRENCY = 3`）运行，按 `AUDIT_BATCH_SIZE = 10` 分批，并使用确定性的 `repair_sig` 预检。单条 `repair_checkpoints` 记录（主键 `"active"`）持久化模式、范围、待办/已完成/失败编号、计数器、暂停原因与提示词签名，使中断的任务能从断点精确续跑。标签默认单封上限为 25（可在 10..60 配置），单次 AI 最多新增 10 个，单标签长度上限 64。搜索、事项链、视觉与简报上下文都携带不可信围栏，且 `range: "selected"` 在未选中任何邮件时绝不退化为全库运行。

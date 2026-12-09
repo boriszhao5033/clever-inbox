@@ -225,7 +225,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
               className={`ci-seg-btn ${active ? "ci-seg-btn-active" : ""}`}
             >
               {uiT(locale, tab.labelKey)}
-              {tabCustomized ? <span className="ml-1 text-[var(--accent-primary)]" title={uiT(locale, "promptPolicy.customized")}>•</span> : null}
+              {tabCustomized ? <span className="ml-1 text-[var(--accent-text)]" title={uiT(locale, "promptPolicy.customized")}>•</span> : null}
             </button>
           );
         })}

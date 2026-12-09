@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import {
   sanitizeSingleTag,
   uiT,
@@ -82,6 +82,17 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
   const [error, setError] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmOpen || running) return;
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.stopPropagation();
+      setConfirmOpen(false);
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [confirmOpen, running]);
 
   const overrides = useManualOverrides();
   const accounts = useMemo(() => {

@@ -2,7 +2,7 @@
 
 [English](./README.md) | [AI 接口规范](./docs/AI_INTERFACE_SPEC.md) | [UI 接口契约](./UI_CONTRACT.md)
 
-**版本：** v0.1.7 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
+**版本：** v0.1.8 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
 
 ## 项目概览
 
@@ -10,7 +10,7 @@
 
 所有邮件均在本机完成获取、清洗、分类与抽取，模型请求由本地运行时直接发往用户自行配置的 OpenAI 兼容端点。没有自建后端、没有遥测链路、没有云端数据库。
 
-## v0.1.1 → v0.1.7 演进记录
+## v0.1.1 → v0.1.8 演进记录
 
 | 版本 | 里程碑 |
 | --- | --- |
@@ -21,6 +21,7 @@
 | v0.1.5 | **阶段 5.4.1：** 双模式自适应主题色，内置八款预设与自定义取色卡，安全对比度层级，并统一简报与详情页的紧凑按钮样式。 |
 | v0.1.6 | **阶段 5.5：** 双层可编辑流水线指令与锁定安全保护、Copilot 指令诊断与修订工具、带名称的全局配置存档与对话回滚、单封 100 标签护栏与标签清理，以及逐层智能数据修复。 |
 | v0.1.7 | **阶段 5.6：** 事项进展时间线与线下进展、专项颜色、自适应彩色简报标签与固定分类前缀、更安静的重点雷达、本地缓存的精简视图翻译，以及清理、回滚、备份与 Copilot 输出的里程碑 5 审计加固。 |
+| v0.1.8 | **阶段 5.7：** 三路并发的数据修复与确定性预检跳过、Dexie v9 持久化断点续跑、对齐当前范围的精确进度与运行期控件锁定、当前生效模型透明化、视觉与简报上下文的统一围栏，以及代码、交互、AI 可达度与文档四维定版终审（v1.0 技术定版候选）。 |
 
 ## 工作区与 Copilot 能力
 
@@ -36,7 +37,7 @@
 
 ## 视觉 Token 与布局规范
 
-v0.1.7 保持锐利、克制的编辑式工作台，并采用中性底色：
+v0.1.8 保持锐利、克制的编辑式工作台，并采用中性底色：
 
 | Token | 浅色 | 深色 |
 | --- | --- | --- |
@@ -52,7 +53,7 @@ v0.1.7 保持锐利、克制的编辑式工作台，并采用中性底色：
 - 平台自身保持黑白灰；分类颜色来自用户配置，只有已核验、不匹配与紧急状态使用语义色。
 - 外观支持浅色、深色与跟随系统；`Ctrl/Cmd + Shift + L` 循环切换。
 
-## 真实源码目录树（v0.1.7）
+## 真实源码目录树（v0.1.8）
 
 ```text
 clever-inbox/
@@ -62,7 +63,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 清单
 ├── scripts/
 │   ├── smoke.ts                      # 离线/真实 CLI 冒烟
-│   └── package-xpi.mjs               # 生成 clever-inbox-v0.1.7.xpi
+│   └── package-xpi.mjs               # 生成 clever-inbox-v0.1.8.xpi
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 入口，绑定 store、adapter、engine、queries
@@ -78,7 +79,7 @@ clever-inbox/
 │   │   ├── runnerState.ts            # 重跑快照与失败结算
 │   │   ├── scopeFilter.ts            # 时间/过滤作用域与检查点资格
 │   │   ├── store.ts                  # 主本地数据库 + 快照 + 清理留痕
-│   │   ├── tagHygiene.ts             # 100 标签上限、标签清洗与孤立标签清理
+│   │   ├── tagHygiene.ts             # 默认 25 标签上限（可在 10..60 配置）、标签清洗与孤立标签清理
 │   │   └── verifier.ts               # exact_verify 校验 + 链接还原
 │   ├── docs/
 │   │   ├── MANUAL.en-US.md           # 内置英文手册
@@ -116,11 +117,11 @@ npm run dev
 npm run package:xpi
 ```
 
-该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.7.xpi`。安装步骤：
+该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.8.xpi`。安装步骤：
 
 1. 打开 **附加组件和主题（Add-ons and Themes）**。
 2. 打开齿轮菜单并选择 **从文件安装附加组件（Install Add-on From File...）**。
-3. 选择 `clever-inbox-v0.1.7.xpi`。
+3. 选择 `clever-inbox-v0.1.8.xpi`。
 4. 点击工具栏按钮 **Clever Inbox（智件箱）** 打开 `dashboard.html`。
 
 在 Thunderbird 内 UI 使用真实的 `ThunderbirdAdapter`；在普通浏览器中则回退到离线演示适配器。
@@ -128,7 +129,7 @@ npm run package:xpi
 ## 不可妥协的架构保证
 
 1. **原始邮件绝不修改** —— 全链路不调用 `messenger.messages.delete`、`move` 或 `update`；所有清理仅限插件本地存储。
-2. **9 个模型槽位的密钥物理隔离** —— 密钥与 Base URL 只存在于本地 `secrets` 表，绝不进入配置、快照、导出、报告、日志或提示词。槽位为 `tier1`、`tier2`、`tier3`、`vision`、`table_organize`、`rule_plan`、`config_optimize`、`chat`、`data_repair`。
+2. **10 个模型槽位的密钥物理隔离** —— 密钥与 Base URL 只存在于本地 `secrets` 表，绝不进入配置、快照、导出、报告、日志或提示词。槽位为 `tier1`、`tier2`、`tier3`、`vision`、`table_organize`、`rule_plan`、`config_optimize`、`chat`、`data_repair`、`email_translate`。
 3. **确定性清洗与 `[LINK_n]` 映射** —— 模型只收到紧凑清洗文本，永远看不到原始嘈杂 HTML；链接只在抽取完成后还原。
 4. **硬事实 `exact_verify`** —— 归一化子串校验返回 `verified`、`mismatch` 或 `skipped`；被篡改或无法校验的值绝不会被静默信任。
 5. **提示词注入分隔符** —— 每封不可信正文都包裹在新的 `<<<UNTRUSTED_EMAIL_<token>>>` 围栏中，并禁止由围栏内容触发工具调用。
@@ -217,7 +218,7 @@ npm run smoke
 - `npm run typecheck` 以严格模式检查 TypeScript，要求零错误。
 - `npm test` 运行完整 Vitest 套件，包含 UI 静态合规、清理、流水线、Copilot 与 `.xpi` 打包校验。
 - `npm run build` 产出干净的 MV3 `dist/` 目录。
-- `npm run package:xpi` 构建并生成 `clever-inbox-v0.1.7.xpi` 到项目根目录。
+- `npm run package:xpi` 构建并生成 `clever-inbox-v0.1.8.xpi` 到项目根目录。
 - `npm run smoke` 默认使用 `MockAdapter` 与离线 Mock 响应器运行 CLI 冒烟测试，不需要网络。
 
 如需对 OpenAI 兼容端点进行真实 BYOK 冒烟测试：
@@ -231,8 +232,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## 文档索引
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) —— AI 工具、数据、流水线与导出契约。
-- [SPEC.md](./SPEC.md) —— 原始架构规范与 v0.1.7 更新说明。
+- [SPEC.md](./SPEC.md) —— 原始架构规范与 v0.1.8 更新说明。
 - [UI_SPEC.md](./UI_SPEC.md) —— 工作区、深色 Token、页面、引导与阶段计划。
-- [UI_CONTRACT.md](./UI_CONTRACT.md) —— 冻结的核心/UI 集成契约，以及 v0.1.5、v0.1.6 与 v0.1.7 补充。
+- [UI_CONTRACT.md](./UI_CONTRACT.md) —— 冻结的核心/UI 集成契约，以及 v0.1.5、v0.1.6、v0.1.7 与 v0.1.8 补充。
 - [HANDOVER.md](./HANDOVER.md) —— 维护交接与冻结说明。
 - [AGENTS.md](./AGENTS.md) —— 工程红线与文档索引。

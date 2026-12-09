@@ -417,7 +417,7 @@ describe("Phase 5.5 smart layered audit mode", () => {
     expect(progress.skippedCount).toBe(1);
     expect(progress.failedCount).toBe(0);
 
-    expect(layer1AuditIds).toContain(EMAIL_A);
+    expect(layer1AuditIds).not.toContain(EMAIL_A);
     expect(layer1AuditIds).toContain(EMAIL_B);
     expect(layer1AuditIds).toContain(EMAIL_C);
     expect(layer2AuditIds).toContain(EMAIL_B);

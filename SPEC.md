@@ -1,12 +1,15 @@
-## 0. v0.1.7 Update / v0.1.7 更新说明（Current，覆盖下文历史内容）
+## 0. v0.1.8 Update / v0.1.8 更新说明（Current，覆盖下文历史内容）
 
-**Status / 状态：** v0.1.7 Phase 5.6 complete. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
+**Status / 状态：** v0.1.8 Phase 5.7 complete, the v1.0 technical freeze candidate. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
 
-**EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the eight model slots, the local database schema, and the `MailAdapter` contract remain compatible.
+**EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the ten model slots, the local database schema, and the `MailAdapter` contract remain compatible.
 
-**ZH：** 当前产品已是运行在 Thunderbird 128+ 扩展内的完整 Carbon 工作区与全局 Copilot。下文“仅核心、无 UI”的早期表述与第 3 节旧目录树属于历史。冻结的六命令门面、九模型槽位、本地数据库结构与 `MailAdapter` 契约保持兼容。
+**ZH：** 当前产品已是运行在 Thunderbird 128+ 扩展内的完整 Carbon 工作区与全局 Copilot。下文“仅核心、无 UI”的早期表述与第 3 节旧目录树属于历史。冻结的六命令门面、十模型槽位、本地数据库结构与 `MailAdapter` 契约保持兼容。
 
-### 0.1 v0.1.1 → v0.1.7 Evolution / 演进记录
+**Storage / 存储：** The main `CleverInboxDB` has migrated losslessly through Dexie v9 to **19 tables**, including `chat_delta_chunks`, `event_chains`, `event_nodes`, `email_translations`, and `repair_checkpoints`; the extended body store `CleverInboxBodyDB` stays at schema v2.
+**存储：** 主库 `CleverInboxDB` 已通过无损版本迁移演进至 **Dexie v9（19 张表）**，含 `chat_delta_chunks`、`event_chains`、`event_nodes`、`email_translations` 与 `repair_checkpoints`；扩展正文库 `CleverInboxBodyDB` 维持 schema v2。
+
+### 0.1 v0.1.1 → v0.1.8 Evolution / 演进记录
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -17,6 +20,7 @@
 | v0.1.5 | Phase 5.4.1: dual-mode adaptive accent theme with eight presets and a custom picker, contrast-safe accent hierarchy, and compact unified buttons across briefing and detail panes. |
 | v0.1.6 | Phase 5.5: dual-layer editable pipeline instructions with a locked protocol envelope, Copilot prompt diagnosis/update and data repair tools, named checkpoints with LIFO chat-turn rollback, a 100-tag guardrail with tag hygiene, and smart layered Data Repair. |
 | v0.1.7 | Phase 5.6: tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening across cleanup, rollback, workspace backup, and Copilot output. |
+| v0.1.8 | Phase 5.7: parallel data repair with a three-worker pool, deterministic `repair_sig` pre-check skip, Dexie v9 `repair_checkpoints` persistent resume, precise scope-aligned progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, an optional `email_translate` slot (ten slots total), and a 25-tag default ceiling (configurable 10..60); the four-dimension v1.0 technical freeze audit. |
 
 ### 0.2 Current Source Tree / 当前真实源码目录树
 

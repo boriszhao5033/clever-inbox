@@ -220,13 +220,19 @@ function callForPrompt(input: DemoInput): PlannedToolCall | null {
   if (has(prompt, /clean|purge|delete old|archive|清理|清除|归档|删除旧|待处理|初筛|提取失败/)) return cleanupCall(input.userPrompt, input.locale);
   return null;
 }
+function stripFenceMarkers(text: string): string {
+  return text
+    .replace(/^<<<(?:END_)?UNTRUSTED_EMAIL_[0-9a-f]+>>>$/gim, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 function finalReply(input: DemoInput): string {
   if (input.lastResult === null) return fallbackReply(input, input.locale);
   if (input.lastResult.tool === "read_manual") {
     return `From the built-in manual:\n\n${input.lastResult.content}`;
   }
-  if (input.lastResult.tool === "search_local_emails") return input.lastResult.content;
-  if (input.lastResult.tool === "read_event_chains") return input.lastResult.content;
+  if (input.lastResult.tool === "search_local_emails") return stripFenceMarkers(input.lastResult.content);
+  if (input.lastResult.tool === "read_event_chains") return stripFenceMarkers(input.lastResult.content);
   if (input.lastResult.tool === "read_memory") {
     return `From your memory notepad:\n\n${input.lastResult.content}`;
   }

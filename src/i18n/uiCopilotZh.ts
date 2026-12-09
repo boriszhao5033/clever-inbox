@@ -156,6 +156,8 @@ export const uiCopilotZh = {
   "tool.dataRepairStarted": "数据修复已开始",
   "tool.dataRepairModeTags": "仅清理标签健康状况",
   "tool.dataRepairModeConfig": "仅保存存档或最早查验日期",
+  "tool.dataRepairModeResume": "继续上次未完成的数据修复",
+  "tool.dataRepairResumeMissing": "未发现可继续的未完成数据修复。",
   "tool.dataRepairTagSummary": "脏标签分组：{items} · 可清理标签：{tags} · 孤立偏好：{orphans}",
   "tool.dataRepairTagsApplied": "标签清理完成：移除 {tags} 个标签与 {orphans} 条孤立偏好。",
   "tool.dataRepairCheckpointApplied": "已保存所请的存档或最早查验日期。",

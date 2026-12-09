@@ -125,8 +125,10 @@ export function buildInjectedBlock(
 ): string {
   const parts = splitUntrustedBlock(content);
   if (parts === null) return content;
-  const header = buildAiPreprocessHeader(ext.telemetry).header;
-  let inner = `${emailPrefix(parts.inner)}${header}\n\n${ext.cleanViewMarkdown}`;
+  const header = ext.telemetry !== undefined && ext.telemetry !== null
+    ? buildAiPreprocessHeader(ext.telemetry).header
+    : "";
+  let inner = `${emailPrefix(parts.inner)}${header}\n\n${ext.cleanViewMarkdown ?? ""}`;
   if (compactHtml !== undefined && compactHtml.trim().length > 0) {
     inner += `\n\n[精简语义HTML骨架]\n${compactHtml}`;
   }

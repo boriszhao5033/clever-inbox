@@ -160,6 +160,96 @@ function nodeIdForEmail(emailId: string, itemId: string): string {
   return `node_${emailId}_${itemId}`;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+function asFiniteNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+export function normalizeEventChainRecords(
+  chains: readonly unknown[],
+  nodes: readonly unknown[],
+): { chains: EventChainRecord[]; nodes: EventNodeRecord[] } {
+  const now = Date.now();
+  const normalizedChains: EventChainRecord[] = [];
+  for (const entry of chains) {
+    const rec = asRecord(entry);
+    if (rec === null) continue;
+    const id = asString(rec["id"]).trim();
+    if (id.length === 0) continue;
+    const stageRaw = rec["canonicalStage"];
+    const statusUpdatedAtRaw = rec["statusUpdatedAt"];
+    normalizedChains.push({
+      id,
+      topicKey: asString(rec["topicKey"]),
+      title: asString(rec["title"]),
+      projectId: typeof rec["projectId"] === "string" ? rec["projectId"] : null,
+      canonicalStage: isCanonicalEventStage(stageRaw) ? stageRaw : "active",
+      statusLabel: asString(rec["statusLabel"]),
+      statusManualOverride: rec["statusManualOverride"] === true ? true : undefined,
+      statusUpdatedAt: typeof statusUpdatedAtRaw === "number" && Number.isFinite(statusUpdatedAtRaw) ? statusUpdatedAtRaw : undefined,
+      residualNote: typeof rec["residualNote"] === "string" ? rec["residualNote"] : undefined,
+      manualRank: asFiniteNumber(rec["manualRank"], 0),
+      isArchived: rec["isArchived"] === true ? true : undefined,
+      boundEmailIds: asStringArray(rec["boundEmailIds"]),
+      unboundEmailIds: asStringArray(rec["unboundEmailIds"]),
+      lastActivityAt: asFiniteNumber(rec["lastActivityAt"], 0),
+      createdAt: asFiniteNumber(rec["createdAt"], now),
+      updatedAt: asFiniteNumber(rec["updatedAt"], now),
+    });
+  }
+  const normalizedNodes: EventNodeRecord[] = [];
+  for (const entry of nodes) {
+    const rec = asRecord(entry);
+    if (rec === null) continue;
+    const id = asString(rec["id"]).trim();
+    if (id.length === 0) continue;
+    const sourceRaw = rec["source"];
+    const stageAfterRaw = rec["stageAfter"];
+    normalizedNodes.push({
+      id,
+      chainId: asString(rec["chainId"]).trim(),
+      emailId: typeof rec["emailId"] === "string" ? rec["emailId"] : null,
+      itemId: typeof rec["itemId"] === "string" ? rec["itemId"] : null,
+      source: sourceRaw === "manual" || sourceRaw === "copilot" ? sourceRaw : "email",
+      title: asString(rec["title"]),
+      note: typeof rec["note"] === "string" ? rec["note"] : undefined,
+      occurredAt: asFiniteNumber(rec["occurredAt"], now),
+      stageAfter: isCanonicalEventStage(stageAfterRaw) ? stageAfterRaw : undefined,
+      statusLabelAfter: typeof rec["statusLabelAfter"] === "string" ? rec["statusLabelAfter"] : undefined,
+      residualNoteAfter: typeof rec["residualNoteAfter"] === "string" ? rec["residualNoteAfter"] : undefined,
+      createdAt: asFiniteNumber(rec["createdAt"], now),
+    });
+  }
+  return { chains: normalizedChains, nodes: normalizedNodes };
+}
+
+function sameNodeRecord(left: EventNodeRecord, right: EventNodeRecord): boolean {
+  return left.chainId === right.chainId
+    && left.emailId === right.emailId
+    && left.itemId === right.itemId
+    && left.source === right.source
+    && left.title === right.title
+    && left.note === right.note
+    && left.occurredAt === right.occurredAt
+    && left.stageAfter === right.stageAfter
+    && left.statusLabelAfter === right.statusLabelAfter
+    && left.residualNoteAfter === right.residualNoteAfter;
+}
+
 const reconcileQueues = new WeakMap<CleverInboxStore, Promise<void>>();
 
 export function reconcileEventChains(
@@ -242,6 +332,7 @@ async function reconcileEventChainsBody(
 
   let maxRank = nextManualRank(chains) - 10;
   const newChainIds = new Set<string>();
+  const chainsToWrite = new Map<string, EventChainRecord>();
   for (const group of pendingGroups.values()) {
     const first = group[0];
     if (first === undefined) continue;
@@ -264,13 +355,21 @@ async function reconcileEventChainsBody(
       manualRank: maxRank,
       occurredAt: latest.occurredAt,
     });
-    await store.putEventChain(chain);
+    chainsToWrite.set(chain.id, chain);
     newChainIds.add(chain.id);
     chainByKey.set(chainKey(chain.projectId, chain.topicKey), chain);
     chainById.set(chain.id, chain);
     for (const candidate of group) assignments.push({ candidate, chain });
   }
 
+  const existingNodes = await store.event_nodes.toArray();
+  const existingNodeById = new Map(existingNodes.map((node) => [node.id, node] as const));
+  const activityByChain = new Map<string, number>();
+  for (const existing of existingNodes) {
+    const previousActivity = activityByChain.get(existing.chainId) ?? 0;
+    if (existing.occurredAt > previousActivity) activityByChain.set(existing.chainId, existing.occurredAt);
+  }
+  const nodesToWrite: EventNodeRecord[] = [];
   const affectedChainIds = new Set<string>();
   for (const assignment of assignments) {
     const { candidate, chain } = assignment;
@@ -288,15 +387,18 @@ async function reconcileEventChainsBody(
       residualNoteAfter: candidate.explicitStage !== undefined ? candidate.residualNote : undefined,
       createdAt: Date.now(),
     };
-    await store.putEventNode(node);
+    const existing = existingNodeById.get(node.id);
+    if (existing === undefined || !sameNodeRecord(existing, node)) nodesToWrite.push(node);
+    const previousActivity = activityByChain.get(chain.id) ?? 0;
+    if (node.occurredAt > previousActivity) activityByChain.set(chain.id, node.occurredAt);
     affectedChainIds.add(chain.id);
   }
+  if (nodesToWrite.length > 0) await store.event_nodes.bulkPut(nodesToWrite);
 
   for (const chainId of affectedChainIds) {
-    const chain = await store.event_chains.get(chainId);
+    const chain = chainById.get(chainId);
     if (chain === undefined) continue;
-    const nodes = await store.listEventNodes(chainId);
-    const lastActivityAt = nodes.reduce((max, node) => Math.max(max, node.occurredAt), chain.lastActivityAt);
+    const lastActivityAt = Math.max(activityByChain.get(chainId) ?? 0, chain.lastActivityAt);
     if (!newChainIds.has(chainId)) {
       const chainCandidates = assignments.filter((assignment) => assignment.chain.id === chainId).map((assignment) => assignment.candidate);
       const latestCandidate = latestBy(chainCandidates);
@@ -314,8 +416,9 @@ async function reconcileEventChainsBody(
     }
     chain.lastActivityAt = lastActivityAt;
     chain.updatedAt = Date.now();
-    await store.putEventChain(chain);
+    chainsToWrite.set(chainId, chain);
   }
+  if (chainsToWrite.size > 0) await store.event_chains.bulkPut([...chainsToWrite.values()]);
 
   return { chainCount: affectedChainIds.size, nodeCount: assignments.length };
 }

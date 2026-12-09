@@ -1,17 +1,18 @@
 import { inspectAndCleanStoreTags, normalizeTopicKey, sanitizeEditableDirective, uiT } from "../../index";
 import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority } from "../../index";
-import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, store } from "../services/runtime";
+import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store } from "../services/runtime";
+import { getAccountAiMinDates, replaceAccountAiMinDates } from "../services/runtimeSupport";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
 import { getOverridesSnapshot, pruneOrphanOverrides } from "../state/manualOverrideStore";
 import { uiActions } from "../state/uiStore";
-import { memoryActions, type MemoryNote, type MemoryScope } from "../state/memoryStore";
-import { getProjectsSnapshot, projectActions, type ProjectColumn, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
+import { memoryActions, type MemoryNote } from "../state/memoryStore";
+import { getProjectsSnapshot, projectActions, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
-import type { RecordChatTurnDeltaInput } from "../services/chatDeltaService";
+import { revertChatDeltaById, undoLastUiDataRepair, type RecordChatTurnDeltaInput } from "../services/chatDeltaService";
 import type { ReprocessResult } from "../services/reprocessService";
-import { deleteProposalSnapshot, getProposalSnapshot } from "./copilotToolRunner";
+import { deleteProposalSnapshot, getProposalSnapshot, sanitizeMemoryScope, sanitizeOrganizeProjectTableArgs, VALID_EVENT_CHAIN_ACTIONS } from "./copilotToolRunner";
 
 const inFlightProposalIds = new Set<string>();
 
@@ -26,6 +27,14 @@ function asNumber(value: unknown): number | null {
 }
 function numberArray(value: unknown): number[] {
   return Array.isArray(value) ? value.filter((entry): entry is number => typeof entry === "number") : [];
+}
+function stringRecord(value: unknown): Record<string, string> {
+  const output: Record<string, string> = {};
+  if (!isRecord(value)) return output;
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string") output[key] = entry;
+  }
+  return output;
 }
 function findProposal(sessionId: string, turnId: string, proposalId: string): ToolProposal | null {
   const session = findSession(sessionId);
@@ -113,11 +122,15 @@ async function applyReport(proposal: ToolProposal): Promise<Partial<ToolProposal
   return { status: "applied", undoData: { reportId: report?.id ?? null }, resultNote: report?.id ?? "" };
 }
 function applyProjectTable(proposal: ToolProposal): Partial<ToolProposal> {
-  const projectId = asString(proposal.payload["projectId"]);
-  const projectName = asString(proposal.payload["projectName"], "Assistant Comparison");
-  const setName = asString(proposal.payload["setName"]).trim();
-  const columns = Array.isArray(proposal.payload["columns"]) ? proposal.payload["columns"] as ProjectColumn[] : [];
-  const rows = Array.isArray(proposal.payload["rows"]) ? proposal.payload["rows"] as ProjectTableRow[] : [];
+  const table = sanitizeOrganizeProjectTableArgs(proposal.payload);
+  if (table.columns.length === 0) {
+    return { resultNote: "Project table rejected: columns must contain at least one valid { key, label } column." };
+  }
+  const projectId = table.projectId ?? "";
+  const projectName = table.projectName;
+  const setName = table.setName;
+  const columns = table.columns;
+  const rows = table.rows;
   const exists = projectId.length > 0 && getProjectsSnapshot().some((project) => project.id === projectId);
   if (exists) {
     const previous = projectActions.applyAiTable(projectId, { columns, rows });
@@ -138,7 +151,7 @@ function applyMemory(proposal: ToolProposal): Partial<ToolProposal> {
     id: noteId.length > 0 ? noteId : undefined,
     title: asString(proposal.payload["title"], "Assistant note"),
     content: asString(proposal.payload["content"]),
-    scope: asString(proposal.payload["scope"], "global") as MemoryScope,
+    scope: sanitizeMemoryScope(proposal.payload["scope"]),
     pinned: proposal.payload["pinned"] === true,
   }, { fromAi: true });
   return {
@@ -191,12 +204,13 @@ export interface ApplyProposalOptions {
   recordDelta?: boolean;
 }
 
-async function recordProposalDelta(input: RecordChatTurnDeltaInput): Promise<void> {
+async function recordProposalDelta(input: RecordChatTurnDeltaInput): Promise<string | null> {
   try {
     const { recordChatTurnDelta } = await import("../services/chatDeltaService");
-    await recordChatTurnDelta(input);
+    const record = await recordChatTurnDelta(input);
+    return record?.id ?? null;
   } catch {
-    return;
+    return null;
   }
 }
 
@@ -247,7 +261,10 @@ function parseEventChainOperations(value: unknown): Record<string, unknown>[] {
   return value
     .filter((entry): entry is Record<string, unknown> => isRecord(entry))
     .map((entry) => ({ ...entry }))
-    .filter((entry) => typeof entry["action"] === "string" && entry["action"].trim().length > 0);
+    .filter((entry) => {
+      const action = entry["action"];
+      return typeof action === "string" && VALID_EVENT_CHAIN_ACTIONS.has(action.trim());
+    });
 }
 
 function stringList(value: unknown): string[] {
@@ -436,49 +453,124 @@ async function applyDataRepair(
 ): Promise<Partial<ToolProposal>> {
   const mode = proposal.mode ?? "smart_layered_audit";
   const range = proposal.range ?? "30d";
-  const { planDataRepairCandidates, runDataRepairJob } = await import("../services/dataRepairEngine");
+  const { planDataRepairCandidates, resumeDataRepairJob, runDataRepairJob } = await import("../services/dataRepairEngine");
   const scopeRange = range === "selected" ? "all" : range;
   const overwriteManualLocks = proposal.overwriteManualLocks === true;
+  const deltaInputBase = options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined
+    ? { sessionId: options.sessionId, turnId: options.turnId }
+    : null;
 
   if (mode === "clean_tags_only") {
     const config = await store.getConfig();
+    const activeRuleNames = config.rules.filter((rule) => rule.enabled).map((rule) => rule.name);
     const audit = await inspectAndCleanStoreTags(store, {
+      dryRun: true,
+      overridesMap: getOverridesSnapshot(),
+      activeRuleNames,
+    });
+    const taggedEmailIds = new Set<string>();
+    for (const item of await store.items.toArray()) {
+      const raw = item.ext["extra_tags"];
+      if (Array.isArray(raw) && raw.length > 0) taggedEmailIds.add(item.emailId);
+    }
+    for (const emailId of Object.keys(getOverridesSnapshot())) taggedEmailIds.add(emailId);
+    for (const emailId of audit.orphanOverrideEmailIds) taggedEmailIds.add(emailId);
+    const affectedEmailIds = [...taggedEmailIds];
+    const deltaId = deltaInputBase === null
+      ? null
+      : await recordProposalDelta({
+        ...deltaInputBase,
+        label: "Clean tags only",
+        ...(affectedEmailIds.length > 0 ? { affectedEmailIds } : {}),
+      });
+    let usedUiRepairSnapshot = false;
+    if (deltaId === null && affectedEmailIds.length > 0) {
+      const { captureUiDataRepairSnapshot } = await import("../services/chatDeltaService");
+      await captureUiDataRepairSnapshot(affectedEmailIds);
+      usedUiRepairSnapshot = true;
+    }
+    const applied = await inspectAndCleanStoreTags(store, {
       dryRun: false,
       overridesMap: getOverridesSnapshot(),
-      activeRuleNames: config.rules.filter((rule) => rule.enabled).map((rule) => rule.name),
+      activeRuleNames,
     });
     const validIds = new Set((await store.emails.toCollection().primaryKeys()).map(String));
     const pruned = pruneOrphanOverrides(validIds);
     return {
       status: "applied",
-      undoData: { removedTags: audit.removedTagCount },
+      undoData: {
+        removedTags: applied.removedTagCount,
+        ...(deltaId !== null ? { deltaId } : {}),
+        ...(usedUiRepairSnapshot ? { usedUiRepairSnapshot: true } : {}),
+      },
       resultNote: uiT(locale, "tool.dataRepairTagsApplied", {
-        tags: audit.removedTagCount,
-        orphans: audit.orphanOverrideEmailIds.length + pruned.length,
+        tags: applied.removedTagCount,
+        orphans: applied.orphanOverrideEmailIds.length + pruned.length,
       }),
     };
   }
 
   if (mode === "config_checkpoint_only") {
-    if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
-      await recordProposalDelta({
-        sessionId: options.sessionId,
-        turnId: options.turnId,
-        label: "Save checkpoint or account date",
-        captureAccountDates: true,
-      });
-    }
+    const previousAccountDates = getAccountAiMinDates();
+    let createdCheckpointId: string | undefined;
     if (proposal.createCheckpointNote !== undefined && proposal.createCheckpointNote.trim().length > 0) {
       const { createGlobalCheckpoint } = await import("../services/checkpointService");
-      await createGlobalCheckpoint(proposal.createCheckpointNote);
+      const created = await createGlobalCheckpoint(proposal.createCheckpointNote);
+      createdCheckpointId = created.id;
     }
+    const deltaId = deltaInputBase === null
+      ? null
+      : await recordProposalDelta({
+        ...deltaInputBase,
+        label: "Save checkpoint or account date",
+        captureAccountDates: true,
+        ...(createdCheckpointId !== undefined ? { createdCheckpointId } : {}),
+      });
     if (proposal.accountMinDates !== undefined) {
       const { setAccountAiMinDate } = await import("../services/runtimeSupport");
       for (const [accountId, isoDate] of Object.entries(proposal.accountMinDates)) {
         setAccountAiMinDate(accountId, isoDate);
       }
     }
-    return { status: "applied", resultNote: uiT(locale, "tool.dataRepairCheckpointApplied") };
+    return {
+      status: "applied",
+      undoData: {
+        ...(deltaId !== null ? { deltaId } : {}),
+        ...(createdCheckpointId !== undefined ? { createdCheckpointId } : {}),
+        previousAccountDates,
+      },
+      resultNote: uiT(locale, "tool.dataRepairCheckpointApplied"),
+    };
+  }
+
+  if (mode === "resume_paused") {
+    const checkpoint = await store.getRepairCheckpoint();
+    if (checkpoint === undefined || checkpoint.pendingEmailIds.length === 0) {
+      return { resultNote: uiT(locale, "tool.dataRepairResumeMissing") };
+    }
+    const deltaId = deltaInputBase === null
+      ? null
+      : await recordProposalDelta({
+        ...deltaInputBase,
+        label: "Resume paused data repair",
+        captureEventChains: true,
+        affectedEmailIds: checkpoint.pendingEmailIds,
+      });
+    const progress = await resumeDataRepairJob({ locale });
+    return {
+      status: "applied",
+      undoData: {
+        ...(deltaId !== null ? { deltaId } : {}),
+        ...(deltaId === null ? { usedUiRepairSnapshot: true } : {}),
+      },
+      resultNote: progress.running
+        ? uiT(locale, "tool.dataRepairStarted")
+        : uiT(locale, "tool.dataRepairApplied", {
+          repaired: progress.repairedCount,
+          skipped: progress.skippedCount,
+          failed: progress.failedCount,
+        }),
+    };
   }
 
   const plan = await planDataRepairCandidates({
@@ -487,20 +579,23 @@ async function applyDataRepair(
     ...(proposal.explicitEmailIds !== undefined ? { explicitEmailIds: proposal.explicitEmailIds } : {}),
     ...(overwriteManualLocks ? { overwriteManualLocks: true } : {}),
   });
-  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
-    await recordProposalDelta({
-      sessionId: options.sessionId,
-      turnId: options.turnId,
+  const previousAccountDates = proposal.accountMinDates !== undefined ? getAccountAiMinDates() : undefined;
+  let createdCheckpointId: string | undefined;
+  if (proposal.createCheckpointNote !== undefined && proposal.createCheckpointNote.trim().length > 0) {
+    const { createGlobalCheckpoint } = await import("../services/checkpointService");
+    const created = await createGlobalCheckpoint(proposal.createCheckpointNote);
+    createdCheckpointId = created.id;
+  }
+  const deltaId = deltaInputBase === null
+    ? null
+    : await recordProposalDelta({
+      ...deltaInputBase,
       label: "Apply data repair",
       captureEventChains: true,
       ...(proposal.accountMinDates !== undefined ? { captureAccountDates: true } : {}),
       ...(plan.candidates.length > 0 ? { affectedEmailIds: plan.candidates.map((email) => email.id) } : {}),
+      ...(createdCheckpointId !== undefined ? { createdCheckpointId } : {}),
     });
-  }
-  if (proposal.createCheckpointNote !== undefined && proposal.createCheckpointNote.trim().length > 0) {
-    const { createGlobalCheckpoint } = await import("../services/checkpointService");
-    await createGlobalCheckpoint(proposal.createCheckpointNote);
-  }
   if (proposal.accountMinDates !== undefined) {
     const { setAccountAiMinDate } = await import("../services/runtimeSupport");
     for (const [accountId, isoDate] of Object.entries(proposal.accountMinDates)) {
@@ -525,7 +620,15 @@ async function applyDataRepair(
       skipped: progress.skippedCount,
       failed: progress.failedCount,
     });
-  return { status: "applied", resultNote };
+  return {
+    status: "applied",
+    undoData: {
+      ...(deltaId !== null ? { deltaId } : {}),
+      ...(createdCheckpointId !== undefined ? { createdCheckpointId } : {}),
+      ...(previousAccountDates !== undefined ? { previousAccountDates } : {}),
+    },
+    resultNote,
+  };
 }
 
 export async function rerunSelectedEmailAfterPromptUpdate(params: {
@@ -665,6 +768,7 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "applied") return;
   try {
+    await stopAndDrainActiveJob();
     if (proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update") {
       const previous = proposal.undoData?.["previousPolicies"];
       if (isRecord(previous)) {
@@ -686,6 +790,21 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       }
       const previousProjects = proposal.undoData?.["previousProjects"];
       if (Array.isArray(previousProjects)) projectActions.replaceAllProjects(previousProjects);
+    } else if (proposal.kind === "data_repair" || proposal.tool === "propose_data_repair") {
+      const undoData = proposal.undoData ?? {};
+      const deltaId = asString(undoData["deltaId"]);
+      if (deltaId.length > 0) {
+        await revertChatDeltaById(deltaId);
+      } else if (undoData["usedUiRepairSnapshot"] === true) {
+        await undoLastUiDataRepair();
+      }
+      const createdCheckpointId = asString(undoData["createdCheckpointId"]);
+      if (createdCheckpointId.length > 0 && await store.getCheckpoint(createdCheckpointId) !== undefined) {
+        await store.deleteCheckpoint(createdCheckpointId);
+      }
+      if (isRecord(undoData["previousAccountDates"])) {
+        replaceAccountAiMinDates(stringRecord(undoData["previousAccountDates"]));
+      }
     } else if (proposal.tool === "propose_rule_patch") {
       const snapshotId = asNumber(proposal.undoData?.["snapshotId"]);
       if (snapshotId !== null) await store.rollbackToSnapshot(snapshotId);
@@ -702,6 +821,9 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
         const createdId = asString(proposal.undoData?.["createdProjectId"]);
         if (createdId.length > 0) projectActions.deleteProject(createdId);
       }
+    } else if (proposal.tool === "generate_custom_report") {
+      const reportId = asString(proposal.undoData?.["reportId"]);
+      if (reportId.length > 0) await store.reports.delete(reportId);
     }
     patchProposal(sessionId, turnId, proposalId, { status: "undone" });
   } catch {

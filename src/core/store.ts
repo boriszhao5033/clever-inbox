@@ -1,7 +1,7 @@
 import Dexie, { type Table } from "dexie";
 import {
   ModelSlotConfigSchema, PROMPT_STAGE_IDS, RulesConfigSchema,
-  type ChatDeltaEmailChunkRecord, type ChatDeltaRecord, type ConfigSnapshot, type GlobalCheckpointRecord, type ModelSlotConfig,
+  type ChatDeltaEmailChunkRecord, type ChatDeltaRecord, type ConfigSnapshot, type DataRepairCheckpointRecord, type GlobalCheckpointRecord, type ModelSlotConfig,
   type NamedKeyMeta, type NamedKeySecretRow, type NamedKeySummary, type PromptPolicyRecord,
   type PromptStageId, type PromptUpdateSource, type RulePriority, type RulesConfig, type SlotBinding,
   type SlotName,
@@ -78,6 +78,7 @@ export class CleverInboxStore extends Dexie {
   event_chains!: Table<EventChainRecord, string>;
   event_nodes!: Table<EventNodeRecord, string>;
   email_translations!: Table<EmailTranslationRecord, string>;
+  repair_checkpoints!: Table<DataRepairCheckpointRecord, "active">;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -197,6 +198,27 @@ export class CleverInboxStore extends Dexie {
       event_nodes: "&id, chainId, emailId, source, occurredAt",
       email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
     });
+    this.version(9).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+      event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
+      event_nodes: "&id, chainId, emailId, source, occurredAt",
+      email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
+      repair_checkpoints: "&id, updatedAt",
+    });
   }
   private async resolveMaxTagsPerEmail(): Promise<number> {
     const row = await this.config.get("active");
@@ -248,7 +270,28 @@ export class CleverInboxStore extends Dexie {
   }
   async getConfig(initialLocale: LocaleCode = "en-US"): Promise<RulesConfig> {
     const row = await this.config.get("active");
-    if (row) return row.config;
+    if (row) {
+      const raw: unknown = row.config;
+      const parsed = RulesConfigSchema.safeParse(raw);
+      if (parsed.success) {
+        if (JSON.stringify(parsed.data) !== JSON.stringify(raw)) {
+          await this.config.put({ key: "active", config: parsed.data, updatedAt: Date.now() });
+        }
+        return parsed.data;
+      }
+      const defaultGlobal = createDefaultConfig({ uiLocale: initialLocale }).global;
+      const record = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
+      const rawGlobal = typeof record["global"] === "object" && record["global"] !== null
+        ? record["global"] as Record<string, unknown>
+        : {};
+      const merged: Record<string, unknown> = { ...record, global: { ...defaultGlobal, ...rawGlobal } };
+      const reparsed = RulesConfigSchema.safeParse(merged);
+      if (reparsed.success) {
+        await this.config.put({ key: "active", config: reparsed.data, updatedAt: Date.now() });
+        return reparsed.data;
+      }
+      return row.config;
+    }
     const created = createDefaultConfig({ uiLocale: initialLocale });
     await this.config.put({ key: "active", config: created, updatedAt: Date.now() });
     return created;
@@ -581,6 +624,16 @@ export class CleverInboxStore extends Dexie {
   async deleteCheckpoint(id: string): Promise<void> {
     await this.checkpoints.delete(id);
   }
+  async getRepairCheckpoint(): Promise<DataRepairCheckpointRecord | undefined> {
+    return this.repair_checkpoints.get("active");
+  }
+  async putRepairCheckpoint(record: DataRepairCheckpointRecord): Promise<DataRepairCheckpointRecord> {
+    await this.repair_checkpoints.put(record);
+    return record;
+  }
+  async clearRepairCheckpoint(): Promise<void> {
+    await this.repair_checkpoints.delete("active");
+  }
   async setCheckpointPinned(id: string, pinned: boolean): Promise<GlobalCheckpointRecord | undefined> {
     const existing = await this.checkpoints.get(id);
     if (existing === undefined) return undefined;
@@ -629,17 +682,9 @@ export class CleverInboxStore extends Dexie {
     deltaId: string,
     onChunk: (chunk: ChatDeltaEmailChunkRecord) => Promise<void> | void,
   ): Promise<void> {
-    const indexKeys = await this.chat_delta_chunks
-      .where("[deltaId+chunkIndex]")
-      .between([deltaId, -Infinity], [deltaId, Infinity])
-      .keys();
-    for (const indexKey of indexKeys) {
-      if (!Array.isArray(indexKey)) continue;
-      const chunkIndex = indexKey[1];
-      if (typeof chunkIndex !== "number") continue;
-      const chunk = await this.chat_delta_chunks.get(`${deltaId}::chunk_${chunkIndex}`);
-      if (chunk !== undefined) await onChunk(chunk);
-    }
+    const rows = await this.chat_delta_chunks.where("deltaId").equals(deltaId).toArray();
+    rows.sort((a, b) => a.chunkIndex - b.chunkIndex);
+    for (const chunk of rows) await onChunk(chunk);
   }
   async deleteChatDeltas(ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;

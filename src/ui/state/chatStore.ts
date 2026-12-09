@@ -3,7 +3,7 @@ import type { PromptStageId } from "../../index";
 
 export type PromptStageUpdateMode = "replace_section" | "replace_all" | "append" | "reset_default";
 export type PromptSuggestedFollowUp = "rerun_selected_email" | "open_data_repair" | "none";
-export type DataRepairProposalMode = "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only";
+export type DataRepairProposalMode = "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only" | "resume_paused";
 export type DataRepairProposalRange = "7d" | "30d" | "90d" | "all" | "selected";
 
 export interface PromptStageUpdatePreview {
@@ -222,7 +222,7 @@ function normalizeProposal(value: unknown): ToolProposal | null {
     proposal.targetEmailId = value["targetEmailId"] as string | null;
   }
   const mode = value["mode"];
-  if (mode === "smart_layered_audit" || mode === "full_reclean" || mode === "clean_tags_only" || mode === "config_checkpoint_only") {
+  if (mode === "smart_layered_audit" || mode === "full_reclean" || mode === "clean_tags_only" || mode === "config_checkpoint_only" || mode === "resume_paused") {
     proposal.mode = mode;
   }
   const range = value["range"];

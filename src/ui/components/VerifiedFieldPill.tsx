@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, TriangleAlert } from "lucide-react";
 import { t, type LocaleCode, type VerifyStatus } from "../../index";
 
@@ -31,14 +31,25 @@ const COPY_CLASS = "shrink-0 border border-[var(--ci-border-default)] p-0.5 text
 
 export function VerifiedFieldPill({ fieldKey, label, value, status, locale }: VerifiedFieldPillProps) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const text = valueText(value);
+  useEffect(() => () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
   const isLink = /^https?:\/\//i.test(text);
   async function copyValue(): Promise<void> {
     try {
       if (typeof navigator === "undefined" || navigator.clipboard === undefined) return;
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1200);
     } catch {
       return;
     }

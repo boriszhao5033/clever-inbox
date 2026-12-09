@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.7.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.8.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -188,7 +188,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 
 ## 8. v0.1.6 Implementation Update / v0.1.6 实现更新
 
-**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 adds the Phase 5.6 surfaces in §8.7. Where the earlier phase text differs, the current code and this section win.
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 added the Phase 5.6 surfaces in §8.7; v0.1.8 adds the Phase 5.7 surfaces in §8.8. Where the earlier phase text differs, the current code and this section win.
 
 ### 8.1 Carbon Theme and Layout / Carbon 主题与布局
 
@@ -243,7 +243,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 ### 8.5 Documentation Index / 文档索引
 
 - [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
-- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, and v0.1.7 addenda.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, v0.1.7, and v0.1.8 addenda.
 - `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.
 ### 8.7 v0.1.7 Phase 5.6 Surfaces / v0.1.7 阶段 5.6 接口面
 
@@ -257,5 +257,12 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **Prompt instructions.** Settings adds a seventh module, Cleaning & Briefing Instructions. It edits three stages (screening, extraction, briefing), shows factory-default differences, restores defaults, folds the initial setup preference into screening, and keeps image transcription fixed. The editable directive is stored in `prompt_policies`; the runtime safety envelope stays locked.
 - **Copilot diagnosis.** `read_pipeline_prompts` and `propose_prompt_update` let the assistant explain why a selected message looks wrong, preview a visual difference, and offer Rerun Selected Mail or Data Repair after confirmation. `buildCopilotContext` adds selected-message diagnostics and a workspace snapshot.
 - **Checkpoints and rollback.** Settings can create, preview, restore, and delete named global checkpoints (max 50). The chat header can roll back before any turn; `chat_deltas` restores prompts, rules, memory, projects, account dates, generated reports, and per-message extraction snapshots newest-first.
-- **Tag guardrail.** Every message is capped at 100 tags with case-insensitive deduplication and sanitization. `inspectAndCleanStoreTags` powers one-click orphan and dirty-tag cleanup.
+- **Tag guardrail.** Every message is capped at 25 tags by default (configurable 10..60 through `global.max_tags_per_email`) with case-insensitive deduplication and sanitization; AI adds at most 10 tags per run and a single tag is capped at 64 characters. `inspectAndCleanStoreTags` powers one-click orphan and dirty-tag cleanup.
 - **Data Repair.** The Data Center offers smart layered audit/repair and full re-clean over a time range, account, or current selection. Compliant mail is skipped, stopping keeps completed work, tags are cleaned after the run, and generated briefings are never modified.
+
+### 8.8 v0.1.8 Phase 5.7 Surfaces / v0.1.8 阶段 5.7 接口面
+
+- **Parallel data repair.** Smart audit and full re-clean run through a three-worker pool (`REPAIR_CONCURRENCY = 3`) with `AUDIT_BATCH_SIZE = 10`. A deterministic `repair_sig` pre-check skips compliant mail with zero model requests and direct-reruns obviously missing mail.
+- **Persistent resume.** `CleverInboxDB.repair_checkpoints` (primary key `"active"`, Dexie v9) persists mode, scope, pending/completed/failed ids, counters, pause reason, and the prompt signature. Interrupted runs hydrate as `interrupted` and resume only the remaining mail; completing the run clears the checkpoint.
+- **Progress and control lock.** The Data Repair panel shows precise, scope-aligned progress (`data-repair-progress`) even after a filter change, locks range/account/mode/manual-lock controls while running, displays the active audit and extraction models, and offers resume/discard when a paused checkpoint exists.
+- **Safety closure.** `range: "selected"` refuses to degrade to a full-library run when nothing is selected; `read_pipeline_prompts` reports the paused checkpoint; `propose_data_repair` supports `mode: "resume_paused"`; and `undoToolProposal` can delete a generated custom briefing and roll back data-repair checkpoints and tag cleanups. Search, event chains, vision, and briefing contexts all share the untrusted fence, and the offline demo strips fence markers before echoing.

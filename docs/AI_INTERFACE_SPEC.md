@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.7
+**Version / 版本:** v0.1.8
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -95,6 +95,12 @@ interface PromptPolicyRecord {
 - **Rollback and cleanup.** Chat deltas and the UI data-repair snapshot capture event chains and nodes. Local cleanup removes nodes and empty chains that belong to deleted mail. Workspace profiles export and import initial guidance, event chains, and event nodes.
 - **Translation.** Cleaned-view translation uses the flexible `email_translate` slot with fallback, and caches results by message, target language, and content hash.
 - **Untrusted text.** Copilot and search output neutralize forged `<<<UNTRUSTED_EMAIL_*>>>` fence markers in project names, chain titles, notes, subjects, senders, and excerpts.
+
+### 1.8 v0.1.8 Runtime Additions / v0.1.8 运行时新增
+
+- **Parallel repair with persistable resume.** Data repair runs through a three-worker pool (`REPAIR_CONCURRENCY = 3`) and audits in batches of `AUDIT_BATCH_SIZE = 10`. A deterministic `repair_sig` pre-check skips compliant mail with zero model requests and directly reruns obviously missing mail. Runs persist a single `DataRepairCheckpointRecord` (primary key `"active"` in `CleverInboxDB.repair_checkpoints`, Dexie v9) with mode, scope, pending/completed/failed ids, counters, pause reason, and prompt signature, so interrupted work resumes exactly where it stopped. The Copilot can continue it through `propose_data_repair` with `mode: "resume_paused"`.
+- **Selected-range guard and undo closure.** `propose_data_repair` refuses `range: "selected"` when no message is selected instead of silently degrading to the whole library. `undoToolProposal` now also deletes a custom briefing created by `generate_custom_report` and rolls back data-repair effects, including removing a newly created checkpoint, restoring prior account dates, and restoring cleaned tags.
+- **Unified untrusted fence.** `search_local_emails`, `read_event_chains`, `buildVisionMessages`, and `buildTier3Messages` all wrap mail-derived text in matching `<<<UNTRUSTED_EMAIL_*>>>` / `<<<END_UNTRUSTED_EMAIL_*>>>` fences. The offline demo strips those marker lines before echoing content back to the user.
 
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
@@ -340,6 +346,7 @@ Behavior:
 - Also lists known mail account ids with names, message counts, and the current earliest AI date, per-task slot readiness (`configured` / `reusing primary` / `unconfigured`) without any key or endpoint values, and the daily usage guard (`todayUsed`, `dailySoftCap`, `isSoftCapReached`).
 - States that the protocol envelope is locked: Vision transcription, untrusted-email fences, preprocessing guards, `LINK_n` preservation, and parser output contracts are not editable.
 - Never exposes API keys or secret slot configuration.
+- Reports a `Paused data repair checkpoint:` section: `(none)` when no checkpoint exists, otherwise the mode, remaining count, audited count, pause reason, and update time.
 
 ### 2.10 `propose_prompt_update` — propose-then-confirm
 
@@ -380,7 +387,7 @@ Input:
 ```ts
 {
   rationale?: string;
-  mode: "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only";
+  mode: "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only" | "resume_paused";
   range?: "7d" | "30d" | "90d" | "all" | "selected"; // default: "30d"
   accountId?: string;
   overwriteManualLocks?: boolean;                      // default: false
@@ -398,6 +405,8 @@ Behavior:
 - With `overwriteManualLocks: true`, messages you adjusted by hand are included, re-processed, and unlocked only after a repair actually succeeds. The pre-repair snapshot restores both the previous extraction results and the manual lock on rollback.
 - `clean_tags_only` previews dirty tag groups, removable tags, and orphan preferences, then on confirmation sanitizes cached tags and prunes orphan preferences with zero AI calls and no briefing changes.
 - `config_checkpoint_only` requires a checkpoint note and/or valid per-account earliest dates. It previews those targets and on confirmation records an account-date delta, saves the checkpoint, and/or updates the earliest dates without running a repair job.
+- `mode: "resume_paused"` resumes the persisted `repair_checkpoints` row, planning only its remaining message ids and accumulating the saved counters.
+- `range: "selected"` requires a currently selected message (or explicit ids); when nothing is selected it rejects with a clear message instead of planning the whole library.
 
 
 ### 2.12 `read_event_chains` — read-only
@@ -734,6 +743,9 @@ interface GlobalCheckpointRecord {
   memoriesJson: string;
   projectsJson: string;
   accountAiMinDates: Record<string, string>;
+  eventChainsJson?: string;
+  eventNodesJson?: string;
+  pinned?: boolean;
 }
 
 interface ChatDeltaRecord {
@@ -749,9 +761,14 @@ interface ChatDeltaRecord {
   prevRulesConfig?: RulesConfig;
   prevMemoriesJson?: string;
   prevProjectsJson?: string;
+  prevEventChainsJson?: string;
+  prevEventNodesJson?: string;
   prevAccountAiMinDates?: Record<string, string>;
   affectedEmails?: ChatEmailDeltaSnapshot[];
+  affectedEmailCount?: number;
+  chunkedEmails?: boolean;
   createdReportId?: string;
+  createdCheckpointId?: string;
 }
 ```
 
@@ -760,12 +777,14 @@ interface ChatDeltaRecord {
 - **Restore.** Restoring writes the checkpoint's prompt policies, initial guidance, rules and global preferences, memories, projects, and per-account earliest AI dates. It is local configuration only and never copies or restores mail bodies.
 - **Chat deltas.** `CleverInboxDB.chat_deltas` is keyed by `id` and indexed by `seq`, `sessionId`, `userTurnId`, `assistantTurnId`, and `createdAt`. `recordChatTurnDelta` stores the pre-turn values of any prompt directive, initial guidance, rules, memories, projects, or account dates that the turn changes, plus per-email extraction snapshots in `affectedEmails` and any generated `createdReportId`.
 - **LIFO rollback.** `rollbackChatToBeforeTurn(sessionId, targetTurnId)` truncates the conversation at the target turn and applies the matching deltas newest-first (descending `seq`), then deletes them. Email snapshots restore the previous status, flags, items, and manual override. Rolling back is serialized through a single queue so two rollbacks cannot interleave. Deltas are deleted with the session.
+- **Chunked email snapshots.** Large candidate sets are stored in `CleverInboxDB.chat_delta_chunks` (`ChatDeltaEmailChunkRecord`, keyed by `id` with a `[deltaId+chunkIndex]` index) instead of one oversized row; the delta sets `chunkedEmails: true` and `affectedEmailCount`, and rollback reads the chunks back in order.
+- **Data repair checkpoint.** `CleverInboxDB.repair_checkpoints` (`DataRepairCheckpointRecord`, primary key `"active"`) persists `mode`, `scope`, `pendingEmailIds`, `completedEmailIds`, `failedEmailIds`, the counters, `pauseReason`, and `promptSignature`. `hydrateDataRepairCheckpoint` converts a stale `"running"` row into `"interrupted"`; `resumeDataRepairJob` runs only the remaining mail; completion clears the row; `discardDataRepairCheckpoint` removes it on demand.
 
-### 3.12 Tag Hygiene and the 100-Tag Cap / 标签卫生与数量上限
+### 3.12 Tag Hygiene and the Tag Ceiling / 标签卫生与数量上限
 
-- `MAX_TAGS_PER_EMAIL = 100` is a hard per-message ceiling across the pipeline, repair, overrides, and Copilot tools. `MAX_TAG_LENGTH = 64` caps a single tag.
+- `MAX_TAGS_PER_EMAIL = 25` is the default per-message ceiling across the pipeline, repair, overrides, and Copilot tools; it is configurable between `10` and `60` through `global.max_tags_per_email`. `MAX_AI_TAGS_PER_RUN = 10` caps how many tags AI may add in one run, and `MAX_TAG_LENGTH = 64` caps a single tag.
 - `sanitizeSingleTag` strips invisible control characters, trims junk punctuation, rejects structural markup, long opaque dumps, and mostly-symbol strings.
-- `sanitizeEmailTags` deduplicates case-insensitively, lets rule ids reserve slots, and stops at the remaining budget. `sanitizeExtractedItemsForEmail` applies the shared 100-tag budget across every item of one message and keeps `user_locked` items consistent.
+- `sanitizeEmailTags` deduplicates case-insensitively, lets rule ids reserve slots, and stops at the remaining budget. `sanitizeExtractedItemsForEmail` applies the shared configured tag budget across every item of one message and keeps `user_locked` items consistent.
 - `inspectAndCleanStoreTags(store, opts)` scans extracted items and manual overrides. In write mode it removes items whose parent message no longer exists, drops orphans, rewrites dirty tag arrays, and returns `scannedItems`, `modifiedItems`, `removedTagCount`, `orphanOverrideEmailIds`, and a sorted `activeTags` list. `dryRun: true` reports without writing. The one-click Data Center cleanup uses this inspector; it is local-only.
 ---
 
@@ -839,6 +858,7 @@ The distilled block is injected only for the Tier 1 prompt when triggered.
 
 - Runs when `importance_score >= tier2_threshold` or the matched rule has `override_spam`.
 - Sees only the matched rule's `custom_fields` (or the default summary schema).
+- Optional event-chain-aware fields may be returned: `tags` (sanitized and capped), `topic_key`, `chain_title`, `canonical_stage`, `status_label`, and `residual_note`. Unknown or invalid values are ignored.
 - Summary style is BLUF (bottom line up front): start with the fact, never with meta-narration such as “This email is about…”. Banned Chinese shells include “这是一封…”, “本邮件…”, “该邮件通知…”. Routine notices are one sentence of 15–35 characters; action mail is one or two sentences, at most 60 characters.
 - Fields with `exact_verify: true` must pass a normalized substring check against `rawPlainText` (`verified` / `mismatch` / `skipped`).
 
@@ -908,8 +928,9 @@ For ordinary notifications that do not enter deep extraction, the pipeline creat
 - **Model slot.** `resolveDataRepairSlot` prefers the flexible `data_repair` slot, then falls back to `tier2`, then `tier1`. Stage-2-only repairs prefer `tier2` and then `tier1`.
 - **Translation slot.** The cleaned-view translator prefers the flexible `email_translate` slot, then falls back to `chat` and then `tier1`. Translation results are cached locally by message, target language, and content hash, so reopening a translated message performs no extra model request.
 - **`full_reclean`.** Resets each candidate to `fetched` and reruns the full local pipeline. On failure the previous email row and items are restored, so a failed repair never loses good data.
-- **`smart_layered_audit`.** Processes candidates in batches of `AUDIT_BATCH_SIZE = 6`. It deterministically repairs clearly broken screening results, then audits the rest against the active stage-1 directive; compliant mail passes upward. It then repairs missing required fields or dirty tags deterministically, audits the rest against the active stage-2 directive, and skips compliant routine micro-summary mail without any extra call.
-- **Progress and stopping.** The run reports audited, repaired, skipped, failed, and cleaned-tag counts. It stops at the daily soft cap or on an explicit stop, keeps every completed repair, and then runs the local tag inspector unless a cleanup is in progress.
+- **`smart_layered_audit`.** Processes candidates in batches of `AUDIT_BATCH_SIZE = 10` and runs repairs through a three-worker pool (`REPAIR_CONCURRENCY = 3`). A deterministic `repair_sig` pre-check classifies each message: compliant mail is skipped with zero model requests, obviously missing mail is directly rerun, and only the uncertain remainder is audited. It deterministically repairs broken screening, then audits the rest against the active stage-1 directive; it then repairs missing required fields or dirty tags deterministically, audits the rest against the active stage-2 directive, reconciles event chains and tags in batches, and skips compliant routine micro-summary mail without any extra call.
+- **Rate limits and model transparency.** Requests share a cooldown fetch that applies exponential backoff on HTTP 429 (up to 30 seconds). `resolveEffectiveRepairModels` reports which model actually handles the audit and each extraction stage after `data_repair` → `tier2` → `tier1` fallback.
+- **Persistence and stopping.** A single `repair_checkpoints` row persists through page switches, the daily soft cap, and manual pause; `resumeDataRepairJob` continues only the remaining mail and `discardDataRepairCheckpoint` abandons it. The run reports audited, repaired, skipped, failed, and cleaned-tag counts. It stops at the daily soft cap or on an explicit stop, keeps every completed repair, and then runs the local tag inspector unless a cleanup is in progress.
 - **Strict invariant.** Data repair updates message extraction results and tags only. `store.reports` is never read for mutation and never modified: generated briefings are immutable snapshots. Original mail in the client is never touched.
 ---
 
@@ -924,7 +945,7 @@ For ordinary notifications that do not enter deep extraction, the pipeline creat
 7. **Keep the checkpoint clean.** Custom and filtered briefings must carry `checkpointEligible: false` and never advance the daily “since last briefing” cursor.
 8. **Version discipline.** When a tool input, data entity, or pipeline output changes, update this document in the same commit and keep `src/core/` public contracts compatible.
 9. **Never weaken the prompt envelope.** Editable directives may change tone, focus, and structure, but may never replace the untrusted-email fence, notice filtering, link preservation, or output-format contracts. Blank custom directives fall back to the minimal safety directive.
-10. **Respect the tag ceiling.** Every per-message tag list, including Copilot proposals and manual overrides, must satisfy the 100-tag cap and the tag sanitizer.
+10. **Respect the tag ceiling.** Every per-message tag list, including Copilot proposals and manual overrides, must satisfy the default 25-tag cap (configurable 10..60), the 10-tags-per-run AI cap, and the tag sanitizer.
 11. **Keep rollback local.** Configuration checkpoints and chat-turn rollback only restore local configuration, memory, projects, and message extraction snapshots. They never copy or modify original mail.
 12. **Never mutate briefings from repair.** Data repair may rewrite extraction results and tags but must never alter `store.reports` or any generated briefing.
 

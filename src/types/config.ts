@@ -182,6 +182,38 @@ export interface ChatDeltaRecord {
   affectedEmailCount?: number;
   chunkedEmails?: boolean;
   createdReportId?: string;
+  createdCheckpointId?: string;
+}
+
+export interface DataRepairCheckpointScope {
+  range: "7d" | "30d" | "90d" | "all";
+  accountId: string | null;
+  explicitEmailIds?: string[];
+  overwriteManualLocks: boolean;
+  isFilteredSelection?: boolean;
+}
+
+export type DataRepairPauseReason = "running" | "user_paused" | "soft_cap" | "interrupted";
+
+export interface DataRepairCheckpointRecord {
+  id: "active";
+  mode: "smart_layered_audit" | "full_reclean";
+  scope: DataRepairCheckpointScope;
+  promptSignature: string;
+  totalCandidates: number;
+  pendingEmailIds: string[];
+  completedEmailIds: string[];
+  failedEmailIds: string[];
+  auditedCount: number;
+  repairedCount: number;
+  repairedStage1Count: number;
+  repairedStage2Count: number;
+  skippedCount: number;
+  failedCount: number;
+  cleanedDirtyTagCount: number;
+  pauseReason: DataRepairPauseReason;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export const ModelSlotConfigSchema = z.object({

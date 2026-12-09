@@ -16,6 +16,7 @@ import {
   type DirectiveDiffLine,
 } from "./promptPolicyStore";
 import { store as runtimeStore, stopAndDrainActiveJob } from "./runtime";
+import { normalizeEventChainRecords } from "./eventChainService";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "./runtimeSupport";
 
 export interface PromptStageDiffSummary {
@@ -221,7 +222,9 @@ export async function restoreGlobalCheckpoint(checkpointId: string, targetStore?
   const store = resolveStore(targetStore);
   const ckpt = await store.getCheckpoint(checkpointId);
   if (ckpt === undefined) throw new Error(`Checkpoint ${checkpointId} not found`);
-  const restoredConfig = RulesConfigSchema.parse(ckpt.rulesConfig);
+  const parsedConfig = RulesConfigSchema.safeParse(ckpt.rulesConfig);
+  if (!parsedConfig.success) throw new Error(`Checkpoint ${checkpointId} has invalid configuration`);
+  const restoredConfig = parsedConfig.data;
   await store.restorePromptPoliciesSnapshot(ckpt.prompts);
   uiActions.setBootstrapPrompt(ckpt.bootstrapPrompt);
   markBootstrapGuidanceCustomized(ckpt.bootstrapPrompt);
@@ -229,9 +232,8 @@ export async function restoreGlobalCheckpoint(checkpointId: string, targetStore?
   memoryActions.replaceAllNotes(parseJsonArray(ckpt.memoriesJson));
   projectActions.replaceAllProjects(parseJsonArray(ckpt.projectsJson));
   if (ckpt.eventChainsJson !== undefined && ckpt.eventNodesJson !== undefined) {
-    const chains = parseJsonArray(ckpt.eventChainsJson) as Parameters<CleverInboxStore["replaceAllEventChainsAndNodes"]>[0];
-    const nodes = parseJsonArray(ckpt.eventNodesJson) as Parameters<CleverInboxStore["replaceAllEventChainsAndNodes"]>[1];
-    await store.replaceAllEventChainsAndNodes(chains, nodes);
+    const normalized = normalizeEventChainRecords(parseJsonArray(ckpt.eventChainsJson), parseJsonArray(ckpt.eventNodesJson));
+    await store.replaceAllEventChainsAndNodes(normalized.chains, normalized.nodes);
   }
   replaceAccountAiMinDates(ckpt.accountAiMinDates);
   return ckpt;

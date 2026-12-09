@@ -1,6 +1,7 @@
 import type { ExtractedItem } from "../types/email";
 import type { CleverInboxStore } from "./store";
 
+// 25-tag default ceiling (configurable 10..60); single-tag length capped at 64.
 export const MAX_TAGS_PER_EMAIL = 25;
 export const MAX_AI_TAGS_PER_RUN = 10;
 export const MAX_TAG_LENGTH = 64;

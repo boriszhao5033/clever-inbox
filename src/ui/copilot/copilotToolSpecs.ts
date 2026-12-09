@@ -71,8 +71,8 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
     name: "read_pipeline_prompts",
     permission: "read-only",
     args: "{\"stages?\":[\"stage1_screening\"|\"stage2_extraction\"|\"stage3_briefing\"],\"includeDefaultDiff?\":boolean,\"includeWorkspaceSettings?\":boolean}",
-    summary: "Read active editable pipeline prompts (stage1_screening, stage2_extraction, stage3_briefing), factory-default diffs, rules summary, global preferences, tag health, projects, checkpoints, and account earliest AI dates",
-    returns: "Current editable directives, version/source metadata, default diff status, rules (including color and fixed_briefing_prefix) & global preferences, tag overview, projects (including color), checkpoints, and account AI dates (never exposes API keys or editable access to the locked protocol envelope)",
+    summary: "Read active editable pipeline prompts (stage1_screening, stage2_extraction, stage3_briefing), factory-default diffs, rules summary, global preferences, tag health, projects, checkpoints, account earliest AI dates, and the paused data repair checkpoint state",
+    returns: "Current editable directives, version/source metadata, default diff status, rules (including color and fixed_briefing_prefix) & global preferences, tag overview, projects (including color), checkpoints, account AI dates, and paused data repair checkpoint progress (never exposes API keys or editable access to the locked protocol envelope)",
   },
   {
     name: "propose_prompt_update",
@@ -98,8 +98,8 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
   {
     name: "propose_data_repair",
     permission: "propose-then-confirm",
-    args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\"|\"clean_tags_only\"|\"config_checkpoint_only\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"overwriteManualLocks?\":boolean,\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",
-    summary: "Propose a layered AI audit & repair, full re-clean, tag-health cleanup, or checkpoint/earliest-date save for local mail extractions and tags (never modifies existing briefings or original mail)",
+    args: "{\"rationale?\":\"string\",\"mode\":\"smart_layered_audit\"|\"full_reclean\"|\"clean_tags_only\"|\"config_checkpoint_only\"|\"resume_paused\",\"range?\":\"7d\"|\"30d\"|\"90d\"|\"all\"|\"selected\",\"accountId?\":\"string\",\"overwriteManualLocks?\":boolean,\"createCheckpointNote?\":\"string\",\"accountMinDates?\":{\"accountId\":\"YYYY-MM-DD\"}}",
+    summary: "Propose a layered AI audit & repair, full re-clean, tag-health cleanup, checkpoint/earliest-date save, or resume a paused repair for local mail extractions and tags (never modifies existing briefings or original mail)",
     returns: "Data repair confirmation card with matched candidate count and safety summary; executes only after user confirmation",
   },
 ];
