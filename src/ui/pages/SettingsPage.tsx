@@ -77,7 +77,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
     labelKey: "settings.tab.advanced",
     descKey: "settings.nav.advanced.desc",
     icon: Gauge,
-    keywords: "usage cache guard limit daily limit reset image probe cache 用量 缓存 守护 上限 每日上限 重置 图片探测 图片探测缓存 今日 本月",
+    keywords: "usage cache guard limit daily limit reset image probe cache 用量 缓存 守护 上限 每日上限 重置 图片探测 图片探测缓存 今日 本月 rate limit throttle speed concurrency 速率 限流 档位 并发 节流",
   },
   {
     id: "maintenance",

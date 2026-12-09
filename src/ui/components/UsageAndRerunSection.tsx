@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { CircleStop, Play, RefreshCw } from "lucide-react";
-import { uiT, type LocaleCode } from "../../index";
+import { uiT, type LocaleCode, type UiKey } from "../../index";
+import { setApiRateProfile, useApiRateProfile, type ApiRateProfile } from "../services/llmRateGovernor";
 import { computeRangeCutoffTs } from "../services/historyEstimator";
 import { queries, runRerunJob, stopActiveJob, useJobState } from "../services/runtime";
 import { tokenActions, useTokenTelemetry } from "../state/tokenStore";
@@ -12,6 +13,12 @@ export interface UsageAndRerunSectionProps {
 }
 
 type RerunRange = "7d" | "30d" | "90d" | "all";
+
+const RATE_PROFILES: readonly { id: ApiRateProfile; labelKey: UiKey; testId: string }[] = [
+  { id: "steady", labelKey: "usage.rateProfileSteady", testId: "rate-profile-steady" },
+  { id: "balanced", labelKey: "usage.rateProfileBalanced", testId: "rate-profile-balanced" },
+  { id: "turbo", labelKey: "usage.rateProfileTurbo", testId: "rate-profile-turbo" },
+];
 
 const RANGES: readonly { value: RerunRange; key: "rerun.range7" | "rerun.range30" | "rerun.range90" | "rerun.rangeAll" }[] = [
   { value: "7d", key: "rerun.range7" },
@@ -27,6 +34,7 @@ function usagePercent(used: number, limit: number): number {
 export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSectionProps) {
   const telemetry = useTokenTelemetry();
   const jobState = useJobState();
+  const profile = useApiRateProfile();
   const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
   const [capDraft, setCapDraft] = useState(() => String(telemetry.dailySoftCap));
   const [range, setRange] = useState<RerunRange>("30d");
@@ -82,6 +90,24 @@ export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSect
             <button type="button" onClick={tokenActions.resetTodayUsage} className="ci-btn ci-btn-sm">{uiT(locale, "usage.resetToday")}</button>
           </div>
           <p className="text-[11px] ci-text-muted">{uiT(locale, "settings.dailyLimitHint")}</p>
+          <div className="space-y-2 border-t border-[var(--ci-border-default)] pt-3">
+            <p className="text-[11px] font-medium uppercase tracking-wide ci-text-muted">{uiT(locale, "usage.rateProfileLabel")}</p>
+            <div className="ci-seg-group flex flex-wrap" role="group" aria-label={uiT(locale, "usage.rateProfileLabel")}>
+              {RATE_PROFILES.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  data-testid={option.testId}
+                  aria-pressed={profile === option.id}
+                  onClick={() => setApiRateProfile(option.id)}
+                  className={`ci-seg-btn ${profile === option.id ? "ci-seg-btn-active" : ""}`}
+                >
+                  {uiT(locale, option.labelKey)}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] ci-text-muted">{uiT(locale, "usage.rateProfileHint")}</p>
+          </div>
         </div>
       ) : null}
       {showUsage && showRerun ? <div className="border-t border-[var(--ci-border-default)]" /> : null}

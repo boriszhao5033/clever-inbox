@@ -308,6 +308,73 @@ function tier3(system: string): string {
   ].join("\n");
 }
 
+function categoryFromRuleId(ruleId: string): DemoCategory | undefined {
+  if (ruleId === "rule_course_hw") return "course";
+  if (ruleId === "rule_rental") return "rental";
+  if (ruleId === "rule_internship") return "internship";
+  if (ruleId === "rule_bills_otp") return "bills";
+  if (ruleId === "rule_exam_ddl") return "exam";
+  return undefined;
+}
+
+interface DemoTier1BatchBlock { emailId: string; body: string; }
+
+function parseTier1BatchBlocks(user: string): DemoTier1BatchBlock[] {
+  const blocks: DemoTier1BatchBlock[] = [];
+  const pattern = /=== \[EMAIL #\d+ \| email_id: ([^|\]\n]+)[^\n]*\] ===([\s\S]*?)(?:=== \[END EMAIL[^\n]*===)/g;
+  for (const match of user.matchAll(pattern)) {
+    const emailId = match[1]?.trim() ?? "";
+    if (emailId.length === 0) continue;
+    blocks.push({ emailId, body: match[2] ?? "" });
+  }
+  return blocks;
+}
+
+function tier1Batch(system: string, user: string): string {
+  const catalog = parseCatalog(system);
+  const results = parseTier1BatchBlocks(user).map((block) => {
+    const category = detectCategory(block.body);
+    const rule = matchRule(category, catalog);
+    const spam = (category === "rental" || category === "internship") && rule?.override_spam === true;
+    return {
+      email_id: block.emailId,
+      is_pure_spam: spam,
+      atomic_events: [{
+        temp_title: TITLES[category],
+        excerpt: TITLES[category],
+        importance_score: SCORES[category],
+        matched_rule_id: rule?.id ?? null,
+        link_keys: category === "other" ? [] : ["LINK_1"],
+      }],
+    };
+  });
+  return JSON.stringify({ results });
+}
+
+interface DemoTier2BatchBlock { itemKey: string; emailId: string; ruleId: string | null; body: string; }
+
+function parseTier2BatchBlocks(user: string): DemoTier2BatchBlock[] {
+  const blocks: DemoTier2BatchBlock[] = [];
+  const pattern = /=== \[ITEM #\d+ \| item_key: ([^|\]\n]+) \| email_id: ([^|\]\n]+) \| matched_rule_id: ([^|\]\n]+)[^\n]*\] ===([\s\S]*?)(?:=== \[END ITEM[^\n]*===)/g;
+  for (const match of user.matchAll(pattern)) {
+    const itemKey = match[1]?.trim() ?? "";
+    const emailId = match[2]?.trim() ?? "";
+    const rawRule = match[3]?.trim() ?? "";
+    if (itemKey.length === 0) continue;
+    blocks.push({ itemKey, emailId, ruleId: rawRule === "none" || rawRule.length === 0 ? null : rawRule, body: match[4] ?? "" });
+  }
+  return blocks;
+}
+
+function tier2Batch(system: string, user: string): string {
+  const zh = wantsChinese(system);
+  const results = parseTier2BatchBlocks(user).map((block) => {
+    const category = (block.ruleId === null ? undefined : categoryFromRuleId(block.ruleId)) ?? detectCategory(block.body);
+    return { item_key: block.itemKey, ...extraction(category, zh) };
+  });
+  return JSON.stringify({ results });
+}
+
 export function buildDemoCompletion(system: string, user: string): string {
   if (/^Reply with OK\.?$/i.test(user.trim())) return "OK";
   const dataRepair = buildDataRepairCompletion(system, user);
@@ -315,6 +382,8 @@ export function buildDemoCompletion(system: string, user: string): string {
   if (/vision transcription assistant/i.test(system) || /Transcribe ALL visible text/i.test(user)) {
     return "2026 智创黑客松 / Hackathon Poster\nDate: 2026-03-20\nVenue: UNSW Roundhouse\nRegister: https://hackathon.unsw.club/register";
   }
+  if (system.includes("[STAGE1_MICRO_BATCH]")) return tier1Batch(system, user);
+  if (system.includes("[STAGE2_MICRO_BATCH]")) return tier2Batch(system, user);
   if (system.includes("Tier 1 catalog router")) return tier1(system, user);
   if (system.includes("Tier 2 field extractor")) return JSON.stringify(extraction(ruleCategory(system) ?? detectCategory(user), wantsChinese(system)));
   if (system.includes("Tier 3 executive report writer")) return tier3(system);

@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.8
+**Version / 版本:** v0.1.9
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -102,6 +102,13 @@ interface PromptPolicyRecord {
 - **Selected-range guard and undo closure.** `propose_data_repair` refuses `range: "selected"` when no message is selected instead of silently degrading to the whole library. `undoToolProposal` now also deletes a custom briefing created by `generate_custom_report` and rolls back data-repair effects, including removing a newly created checkpoint, restoring prior account dates, and restoring cleaned tags.
 - **Unified untrusted fence.** `search_local_emails`, `read_event_chains`, `buildVisionMessages`, and `buildTier3Messages` all wrap mail-derived text in matching `<<<UNTRUSTED_EMAIL_*>>>` / `<<<END_UNTRUSTED_EMAIL_*>>>` fences. The offline demo strips those marker lines before echoing content back to the user.
 
+### 1.9 v0.1.9 Runtime Additions / v0.1.9 运行时新增
+
+- **Dual-stage adaptive micro-batching.** `src/core/microBatchPrompts.ts` packs Stage 1 into batches of up to `STAGE1_MAX_BATCH_SIZE = 8` emails / `STAGE1_MAX_BATCH_CHARS = 28,000` chars, and Stage 2 into batches of up to `STAGE2_MAX_BATCH_SIZE = 5` items / `STAGE2_MAX_BATCH_CHARS = 22,000` chars. Oversized mail (over 12k Stage 1 / over 8k Stage 2) or three or more events from one email falls back to a singleton batch. `neutralizeBatchMarkers` neutralizes forged fence and `=== [EMAIL|ITEM] ===` section markers inside each body. When a batch response is missing or invalid for some items, the runner keeps the valid results and binary-splits the remainder down to single-email retries, so collateral re-runs never occur.
+- **Proactive LLM rate governor.** `src/ui/services/llmRateGovernor.ts` provides `ApiRateProfile` (`steady` 45 req/min and 120k tokens/min, `balanced` 90/240k, `turbo` unlimited) with per-endpoint 60-second request/token sliding windows, staggered pacing, AIMD concurrency (halve on 429/503/529, add one after six consecutive successes), a `Retry-After` / `retry-after-ms` global cooldown barrier, and immediate fatal handling for HTTP 401/402/403 with no retries.
+- **180s heartbeat-driven watchdog.** The active-job watchdog is raised to 180s and refreshed by `monitoredFetch`, governor sleep heartbeats, and per-email and per-window progress, so slow but healthy runs are never falsely aborted.
+- **Newest-first decoupled initial sync.** New mail is ingested locally first for immediate reading and search, then windows are processed strictly `receivedAt DESC` (first window 24, then 32) so the hot recent window finalizes first. Already `tier2_done` mail is never re-sent on resume because `prepareEmail` returns terminal for it.
+- **Zero-loss checkpoint retention.** User pause, soft-cap pause, interruption, and fatal authentication or billing errors persist pending/completed/failed ids; in-flight cancelled writes are restored from pre-repair snapshots, so completed plus pending always equals the original candidate set. `bypassSoftCap` is stored on the checkpoint and defaults to on for manual batch runs, while background auto-sync still yields to active repairs.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **13** registered tools.

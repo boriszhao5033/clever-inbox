@@ -1,14 +1,15 @@
+import { extractDirtyJson } from "../../index";
 import type { CleverInboxStore, ExtractedItem, GenerateReportParams, LocaleCode, StoredEmail } from "../../index";
 import { getAccountAiMinTimestamps } from "./runtimeSupport";
-import { distillCompactHtml, shouldTriggerCompactHtml } from "./compactHtmlDistiller";
+import { buildAiPreprocessHeader, distillCompactHtml, shouldTriggerCompactHtml } from "./compactHtmlDistiller";
 import { getCachedStructured } from "./bodyBackfillService";
-import { getEmailBodyExtMap, type StoredEmailBodyExt } from "./emailBodyStore";
+import { getEmailBodyExt, getEmailBodyExtMap, type StoredEmailBodyExt } from "./emailBodyStore";
 import { invalidateEmailIndex, updateEmailInIndex } from "./emailLookupIndex";
 import { evaluateIgnoreGate, filterBriefingCandidates, type IgnoreGateContext } from "./ignoreGate";
 import { createMicroSummaryItem, type MicroSummaryTier1Event } from "./microSummaryService";
 import {
   assistantText, buildInjectedBlock, findPromptEmail, isRecord, messageContent, messageRole,
-  parseTier1Event, pickMessageContent,
+  parseTier1Event, pickMessageContent, readString, splitUntrustedBlock,
 } from "./pipelineSupport";
 import { getProjectsSnapshot } from "../state/projectStore";
 import { reconcileEventChains } from "./eventChainService";
@@ -54,6 +55,15 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
     if (!isRecord(parsed) || !Array.isArray(parsed["messages"])) return baseFetch(input, init);
     const messages = parsed["messages"];
     const system = pickMessageContent(messages, "system");
+    const isStage1Batch = system.includes("[STAGE1_MICRO_BATCH]");
+    const isStage2Batch = system.includes("[STAGE2_MICRO_BATCH]");
+    if (isStage1Batch || isStage2Batch) {
+      const enriched = await enrichBatchPrompt(store, messages, isStage1Batch);
+      const modifiedInit: RequestInit = { ...(init ?? {}), body: JSON.stringify({ ...parsed, messages: enriched }) };
+      const response = await baseFetch(input, modifiedInit);
+      if (isStage1Batch && response.ok) void cacheStage1BatchEvents(response.clone()).catch(() => undefined);
+      return response;
+    }
     const isTier1 = system.includes("Tier 1 catalog router");
     const isTier2 = system.includes("Tier 2 field extractor");
     if (!isTier1 && !isTier2) return baseFetch(input, init);
@@ -92,6 +102,107 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
   };
 }
 
+function enrichedBody(store: CleverInboxStore, email: StoredEmail, ext: StoredEmailBodyExt | undefined, stage1: boolean): string {
+  void store;
+  const manual = manualReprocessContexts.get(email.id);
+  const compactHtml = stage1 && ext !== undefined && shouldTriggerCompactHtml(ext.telemetry, {
+    isManualReprocess: manual !== undefined,
+    previousExtractionEmpty: manual?.previousEmpty,
+    hasBodyHtml: ext.bodyHtml.trim().length > 0,
+  })
+    ? (ext.compactHtml !== undefined && ext.compactHtml.trim().length > 0 ? ext.compactHtml : distillCompactHtml(ext.bodyHtml, 6000))
+    : undefined;
+  const header = ext?.telemetry !== undefined ? buildAiPreprocessHeader(ext.telemetry).header : "";
+  let body = `${header}\n\n${ext?.cleanViewMarkdown ?? email.cleanMarkdown}`;
+  if (compactHtml !== undefined && compactHtml.trim().length > 0) body += `\n\n[精简语义HTML骨架]\n${compactHtml}`;
+  if (email.visionTranscription !== undefined && email.visionTranscription.trim().length > 0) body += `\n\n[图片转写]\n${email.visionTranscription}`;
+  return body;
+}
+
+async function rebuildStage1Block(store: CleverInboxStore, match: RegExpExecArray): Promise<string> {
+  const emailId = match[3]?.trim() ?? "";
+  if (emailId.length === 0) return match[0];
+  const email = await store.emails.get(emailId);
+  if (email === undefined) return match[0];
+  const ext = await getEmailBodyExt(emailId);
+  if (ext !== undefined) await syncEmailFromExt(store, emailId, ext);
+  const body = enrichedBody(store, email, ext, true);
+  return `${match[1]}\nSubject: ${email.subject}\nFrom: ${email.sender}\n\n${body}\n${match[5]}`;
+}
+
+async function rebuildStage2Block(store: CleverInboxStore, match: RegExpExecArray): Promise<string> {
+  const emailId = match[4]?.trim() ?? "";
+  if (emailId.length === 0) return match[0];
+  const email = await store.emails.get(emailId);
+  if (email === undefined) return match[0];
+  const ext = await getEmailBodyExt(emailId);
+  if (ext !== undefined) await syncEmailFromExt(store, emailId, ext);
+  const excerpt = /Event excerpt:\n([\s\S]*?)\n\nEmail:/.exec(match[0])?.[1] ?? "";
+  const body = enrichedBody(store, email, ext, false);
+  return `${match[1]}\nEvent excerpt:\n${excerpt}\n\nEmail:\n${body}\n${match[6]}`;
+}
+
+async function replaceBlocks(
+  inner: string,
+  pattern: RegExp,
+  rebuild: (match: RegExpExecArray) => Promise<string>,
+): Promise<string> {
+  let result = "";
+  let lastIndex = 0;
+  for (const match of inner.matchAll(pattern)) {
+    if (match.index === undefined) continue;
+    result += inner.slice(lastIndex, match.index);
+    result += await rebuild(match);
+    lastIndex = match.index + match[0].length;
+  }
+  result += inner.slice(lastIndex);
+  return result;
+}
+
+async function enrichBatchPrompt(
+  store: CleverInboxStore,
+  messages: readonly unknown[],
+  stage1: boolean,
+): Promise<readonly unknown[]> {
+  const enriched: unknown[] = [];
+  for (const message of messages) {
+    if (messageRole(message) !== "user" || !messageContent(message).includes("<<<UNTRUSTED_EMAIL_")) {
+      enriched.push(message);
+      continue;
+    }
+    const parts = splitUntrustedBlock(messageContent(message));
+    if (parts === null) { enriched.push(message); continue; }
+    const stage1Pattern = /(=== \[EMAIL #(\d+) \| email_id: ([^|\]\n]+)[^\n]*\] ===)([\s\S]*?)(=== \[END EMAIL #\2 \| email_id: [^\]\n]+\] ===)/g;
+    const stage2Pattern = /(=== \[ITEM #(\d+) \| item_key: ([^|\]\n]+) \| email_id: ([^|\]\n]+)[^\n]*\] ===)([\s\S]*?)(=== \[END ITEM #\2 \| item_key: [^\]\n]+\] ===)/g;
+    const inner = stage1
+      ? await replaceBlocks(parts.inner, stage1Pattern, (match) => rebuildStage1Block(store, match))
+      : await replaceBlocks(parts.inner, stage2Pattern, (match) => rebuildStage2Block(store, match));
+    enriched.push(isRecord(message) ? { ...message, content: `${parts.open}\n${inner}\n${parts.close}` } : message);
+  }
+  return enriched;
+}
+
+async function cacheStage1BatchEvents(response: Response): Promise<void> {
+  const text = await response.text();
+  const payload = extractDirtyJson(assistantText(text));
+  if (!isRecord(payload) || !Array.isArray(payload["results"])) return;
+  for (const entry of payload["results"]) {
+    if (!isRecord(entry) || typeof entry["email_id"] !== "string") continue;
+    const events = entry["atomic_events"];
+    if (!Array.isArray(events) || events.length === 0) continue;
+    const first = events[0];
+    if (!isRecord(first)) continue;
+    const rawScore = first["importance_score"];
+    const score = typeof rawScore === "number" && Number.isFinite(rawScore) ? rawScore : 3;
+    const rawRule = first["matched_rule_id"];
+    recentTier1Events.set(entry["email_id"], {
+      temp_title: readString(first, "temp_title"),
+      excerpt: readString(first, "excerpt"),
+      importance_score: score,
+      matched_rule_id: typeof rawRule === "string" ? rawRule : null,
+    });
+  }
+}
 async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: StoredEmailBodyExt): Promise<void> {
   const email = await store.emails.get(emailId);
   if (email === undefined) return;

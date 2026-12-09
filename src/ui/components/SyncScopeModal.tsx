@@ -20,12 +20,14 @@ export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
   const [accounts, setAccounts] = useState<MailAccountInfo[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [value, setValue] = useState<SyncScopeValue>(defaultSyncScopeValue);
+  const [bypassSoftCap, setBypassSoftCap] = useState(true);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
     setSelectedAccountIds([]);
     setValue(defaultSyncScopeValue());
+    setBypassSoftCap(true);
     void listAvailableAccounts()
       .then((rows) => { if (active) setAccounts(rows); })
       .catch(() => { if (active) setAccounts([]); });
@@ -55,7 +57,7 @@ export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
   function start(): void {
     if (!canStart) return;
     onClose();
-    void runSyncJob({ minTimestampFloor: cutoffTs, accountIds: selectedAccountIds });
+    void runSyncJob({ minTimestampFloor: cutoffTs, accountIds: selectedAccountIds, bypassSoftCap });
   }
 
   return (
@@ -79,6 +81,19 @@ export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
             showFirstImportNotice={(emailCount ?? 0) === 0}
           />
         </div>
+        <label className="mx-3 mt-1 flex items-start gap-2 rounded border border-[var(--ci-border-default)] px-2 py-2 text-[11px] text-[var(--ci-text-secondary)]">
+          <input
+            type="checkbox"
+            data-testid="sync-bypass-soft-cap-checkbox"
+            checked={bypassSoftCap}
+            onChange={(event) => setBypassSoftCap(event.target.checked)}
+            className="mt-0.5 h-4 w-4"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-medium">{uiT(locale, "sync.scope.bypassSoftCap")}</span>
+            <span className="text-[var(--ci-text-muted)]">{uiT(locale, "sync.scope.bypassSoftCapHint")}</span>
+          </span>
+        </label>
         <div className="flex items-center justify-end gap-2 border-t border-[var(--ci-border-default)] pt-2 dark:border-[var(--ci-border-default)]">
           <button type="button" onClick={onClose} className={secondaryClass}>{uiT(locale, "sync.scope.cancel")}</button>
           <button type="button" disabled={!canStart} onClick={start} className={primaryClass}>{uiT(locale, "sync.scope.start")}</button>

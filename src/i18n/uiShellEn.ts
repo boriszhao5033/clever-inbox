@@ -50,6 +50,7 @@ export const uiShellEn = {
   "status.retryOne": "Retry",
   "status.reasonIncomplete": "Incomplete — waiting for processing",
   "status.reasonMissingKey": "No API key configured for this task",
+  "status.rateLimitCooldown": "Rate-limit protection active, resuming automatically in {seconds}s…",
   "status.leaveWarning": "A task is still running. Leaving now may interrupt it.",
   "usage.capTitle": "Daily usage limit reached",
   "usage.capBody": "Automatic sync is paused. Continue manually if you still want to process more mail today.",
@@ -103,6 +104,8 @@ export const uiShellEn = {
   "sync.scope.firstImport": "This is your first import. Keep this page open while it runs. You can stop sync at any time and every message already saved will be kept.",
   "sync.scope.cancel": "Cancel",
   "sync.scope.start": "Start Sync",
+  "sync.scope.bypassSoftCap": "Do not pause this batch run at the daily reminder limit",
+  "sync.scope.bypassSoftCapHint": "Applies only to this manual batch run; background auto-sync still respects your daily reminder limit.",
 
   "top.usageBadge": "Today {used}",
   "top.usageBadgeTitle": "Today used {used} of {limit}",

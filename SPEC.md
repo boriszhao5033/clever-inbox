@@ -1,6 +1,6 @@
-## 0. v0.1.8 Update / v0.1.8 更新说明（Current，覆盖下文历史内容）
+## 0. v0.1.9 Update / v0.1.9 更新说明（Current，覆盖下文历史内容）
 
-**Status / 状态：** v0.1.8 Phase 5.7 complete, the v1.0 technical freeze candidate. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
+**Status / 状态：** v0.1.9 Phase 5.8 complete, the flow-control and batch-pipeline hardening release. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
 
 **EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the ten model slots, the local database schema, and the `MailAdapter` contract remain compatible.
 
@@ -9,7 +9,7 @@
 **Storage / 存储：** The main `CleverInboxDB` has migrated losslessly through Dexie v9 to **19 tables**, including `chat_delta_chunks`, `event_chains`, `event_nodes`, `email_translations`, and `repair_checkpoints`; the extended body store `CleverInboxBodyDB` stays at schema v2.
 **存储：** 主库 `CleverInboxDB` 已通过无损版本迁移演进至 **Dexie v9（19 张表）**，含 `chat_delta_chunks`、`event_chains`、`event_nodes`、`email_translations` 与 `repair_checkpoints`；扩展正文库 `CleverInboxBodyDB` 维持 schema v2。
 
-### 0.1 v0.1.1 → v0.1.8 Evolution / 演进记录
+### 0.1 v0.1.1 → v0.1.9 Evolution / 演进记录
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -21,7 +21,15 @@
 | v0.1.6 | Phase 5.5: dual-layer editable pipeline instructions with a locked protocol envelope, Copilot prompt diagnosis/update and data repair tools, named checkpoints with LIFO chat-turn rollback, a 100-tag guardrail with tag hygiene, and smart layered Data Repair. |
 | v0.1.7 | Phase 5.6: tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening across cleanup, rollback, workspace backup, and Copilot output. |
 | v0.1.8 | Phase 5.7: parallel data repair with a three-worker pool, deterministic `repair_sig` pre-check skip, Dexie v9 `repair_checkpoints` persistent resume, precise scope-aligned progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, an optional `email_translate` slot (ten slots total), and a 25-tag default ceiling (configurable 10..60); the four-dimension v1.0 technical freeze audit. |
+| v0.1.9 | Phase 5.8: dual-stage adaptive micro-batching (`src/core/microBatchPrompts.ts`), a proactive per-endpoint LLM rate governor with AIMD concurrency and Retry-After cooldown (`src/ui/services/llmRateGovernor.ts`), a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption, and fatal auth/billing errors. |
 
+### 0.1.1 v0.1.9 Architecture / v0.1.9 架构要点
+
+- **Dual-stage adaptive micro-batching.** Stage 1 batches up to 8 emails / 28k chars and Stage 2 batches up to 5 items / 22k chars; oversized mail and 3+ event emails are singletons. Forged fence and section markers are neutralized, and a partially valid batch keeps its valid results while binary-splitting only the remainder down to single-email retries.
+- **Proactive LLM rate governor.** Per-endpoint 60-second request and token sliding windows, staggered pacing, AIMD concurrency (halve on 429/503/529, add one after six successes), a Retry-After / retry-after-ms cooldown barrier, and immediate no-retry handling for HTTP 401/402/403.
+- **180s heartbeat watchdog.** `monitoredFetch`, governor sleep heartbeats, and per-email/per-window progress refresh the active-job watchdog so slow but healthy runs are never falsely aborted.
+- **Newest-first decoupled initial sync.** Local ingestion precedes AI work so mail is readable immediately; windows then run strictly `receivedAt DESC` (24 then 32), finalizing the recent hot window before older history, and already `tier2_done` mail is never re-sent on resume.
+- **Zero-loss checkpoint retention.** Pause, soft-cap, interruption, and fatal auth/billing states persist pending/completed/failed ids; in-flight cancelled writes are restored from pre-repair snapshots so completed plus pending always equals the original candidates.
 ### 0.2 Current Source Tree / 当前真实源码目录树
 
 ```text
@@ -31,7 +39,7 @@ clever-inbox/
 ├── scripts/{smoke.ts,package-xpi.mjs}
 ├── src/
 │   ├── background/index.ts
-│   ├── core/{cleaner,engine,exporter,llmClient,namedKeys,patcher,prompts,runner,runnerState,scopeFilter,store,tagHygiene,verifier}.ts
+│   ├── core/{cleaner,engine,exporter,llmClient,microBatchPrompts,namedKeys,patcher,prompts,runner,runnerState,scopeFilter,store,tagHygiene,verifier}.ts
 │   ├── docs/{MANUAL.en-US.md,MANUAL.zh-CN.md,index.ts}
 │   ├── i18n/{index.ts,ui.ts,uiShell*,uiSettings*,uiWorkspace*,uiCopilot*,locales/*}
 │   ├── presets/defaultRules.ts
@@ -41,7 +49,7 @@ clever-inbox/
 │       ├── components/   # panes, reading views, drawers, onboarding, settings, prompt/checkpoint/repair editors
 │       ├── copilot/      # CopilotSidebar, copilotToolSpecs, copilotContext, copilotToolRunner, copilotApply, ToolConfirmCard
 │       ├── pages/        # HomePage, RulesPage, ProjectsPage, DataCenterPage, SettingsPage
-│       ├── services/     # pipeline bridge, dynamic prompts, checkpoints, chat deltas, data repair, search, exports
+│       ├── services/     # pipeline bridge, dynamic prompts, llmRateGovernor, checkpoints, chat deltas, data repair, search, exports
 │       └── state/        # uiStore, chatStore, memoryStore, projectStore, tokenStore, manualOverrideStore
 └── tests/                # core, pipeline, cleanup, packaging, UI, Copilot
 ```

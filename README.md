@@ -2,7 +2,7 @@
 
 [简体中文](./README.zh-CN.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md) | [UI Contract](./UI_CONTRACT.md)
 
-**Version:** v0.1.8 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
+**Version:** v0.1.9 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
 
 ## Overview
 
@@ -10,7 +10,7 @@
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
 
-## What changed from v0.1.1 to v0.1.8
+## What changed from v0.1.1 to v0.1.9
 
 | Version | Milestone |
 | --- | --- |
@@ -22,6 +22,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 | v0.1.6 | **Phase 5.5:** dual-layer editable pipeline instructions with a locked safety envelope, Copilot prompt diagnosis and update tools, named global checkpoints with chat-turn rollback, a 100-tag per-message guardrail with tag cleanup, and smart layered Data Repair. |
 | v0.1.7 | **Phase 5.6:** tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening for cleanup, rollback, backup, and Copilot output. |
 | v0.1.8 | **Phase 5.7:** parallel data repair with a three-worker pool and deterministic pre-check skip, Dexie v9 persistent resume checkpoints, precise scope-aligned progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, and the four-dimension v1.0 technical freeze audit across code, interaction, AI reachability, and docs. |
+| v0.1.9 | **Phase 5.8:** dual-stage adaptive micro-batching (`src/core/microBatchPrompts.ts`) that batches up to 8 emails / 28k chars in Stage 1 and 5 items / 22k chars in Stage 2 with binary-split fallback, a proactive per-endpoint LLM rate governor (`src/ui/services/llmRateGovernor.ts`) with sliding request/token windows, AIMD concurrency, `Retry-After` cooldown and fatal 401/402/403 pause, a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption and fatal errors. |
 
 ## Workspace & Copilot Capabilities
 
@@ -37,7 +38,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 
 ## Visual Tokens & Layout
 
-The v0.1.8 theme keeps a sharp editorial workspace with a neutral dark base:
+The v0.1.9 theme keeps a sharp editorial workspace with a neutral dark base:
 
 | Token | Light | Dark |
 | --- | --- | --- |
@@ -53,7 +54,7 @@ The v0.1.8 theme keeps a sharp editorial workspace with a neutral dark base:
 - The platform stays monochrome. Category colors come from user configuration; only verified, mismatch, and urgent states use semantic colors.
 - Appearance supports Light, Dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
 
-## Real Source Tree (v0.1.8)
+## Real Source Tree (v0.1.9)
 
 ```text
 clever-inbox/
@@ -63,7 +64,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 manifest
 ├── scripts/
 │   ├── smoke.ts                      # Offline/live CLI smoke run
-│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.8.xpi
+│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.9.xpi
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 entry, binds store, adapter, engine, queries
@@ -72,6 +73,7 @@ clever-inbox/
 │   │   ├── engine.ts                 # Frozen six-command facade + read queries
 │   │   ├── exporter.ts               # Five secret-free export modes
 │   │   ├── llmClient.ts              # OpenAI-compatible client + dirty-output recovery
+│   │   ├── microBatchPrompts.ts       # Dual-stage adaptive batching + section/fence marker neutralization
 │   │   ├── namedKeys.ts              # Named-key helpers
 │   │   ├── patcher.ts                # Patch validation, diff, apply, external AI pack
 │   │   ├── prompts.ts                # Tier 1/2/3 and vision prompts
@@ -97,7 +99,7 @@ clever-inbox/
 │       │   ├── copilotToolRunner.ts  # Executes read-only tools and builds proposals
 │       │   └── copilotApply.ts       # Applies confirmed proposals and supports undo
 │       ├── pages/                    # Home, Rules, Projects, Data Center, Settings
-│       ├── services/                 # Pipeline bridge, prompts, checkpoints, chat deltas, repair, search, exports
+│       ├── services/                 # Pipeline bridge, micro-batch prompt enrichment, rate governor, checkpoints, chat deltas, repair, search, exports
 │       └── state/                    # UI, chat, memory, project, token and override stores
 └── tests/                            # Vitest: core, pipeline, cleanup, packaging, UI, Copilot
 ```
@@ -117,11 +119,11 @@ Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offl
 npm run package:xpi
 ```
 
-This builds `dist/` and writes `clever-inbox-v0.1.8.xpi` to the project root. Install it in Thunderbird:
+This builds `dist/` and writes `clever-inbox-v0.1.9.xpi` to the project root. Install it in Thunderbird:
 
 1. Open **Add-ons and Themes**.
 2. Open the gear menu and choose **Install Add-on From File...**.
-3. Select `clever-inbox-v0.1.8.xpi`.
+3. Select `clever-inbox-v0.1.9.xpi`.
 4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
 
 Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
@@ -218,7 +220,7 @@ npm run smoke
 - `npm run typecheck` enforces strict TypeScript with zero errors.
 - `npm test` runs the full Vitest suite, including UI static compliance, cleanup, pipeline, Copilot, and `.xpi` packaging checks.
 - `npm run build` emits a clean MV3 `dist/` directory.
-- `npm run package:xpi` builds and writes `clever-inbox-v0.1.8.xpi` to the project root.
+- `npm run package:xpi` builds and writes `clever-inbox-v0.1.9.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock responder by default.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint:
@@ -232,8 +234,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## Documentation Index
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) — AI tool, data, pipeline, and export contract.
-- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.8 update notes.
+- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.9 update notes.
 - [UI_SPEC.md](./UI_SPEC.md) — workspace, dark tokens, pages, onboarding, and phases.
-- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, v0.1.7, and v0.1.8 addenda.
+- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.9 addenda.
 - [HANDOVER.md](./HANDOVER.md) — maintainer handover and freeze notes.
 - [AGENTS.md](./AGENTS.md) — engineering red lines and documentation index.

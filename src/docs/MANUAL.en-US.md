@@ -1,8 +1,17 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.8. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.9. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.8
+## What's New in v0.1.9
+
+- **Read mail right away on first import:** The first organize imports your local mail immediately so you can read and search it, then organizes from the newest message to the oldest so the last one to two weeks are ready first. If it is interrupted, it resumes automatically next time.
+- **Faster multi-message processing:** Similar messages are grouped into a batch, which dramatically cuts network round-trips and finishes sooner. If one unusual message cannot be read, it is handled on its own without disturbing the rest of its batch.
+- **API Rate Profile:** Under Settings in Usage Guard & Cache you can choose Steady Guard, Balanced, or High Throughput to match your provider's capacity.
+- **Automatic cooldown notice:** When the provider signals too many requests, the app briefly cools down and shows "cooling down Xs before continuing..." at the top, then continues seamlessly without interrupting the task.
+- **Batch exemption from the daily reminder limit (on by default):** Manual full-library repairs and first-time organizing no longer pause partway at the daily reminder limit. Clear the checkbox if you prefer to enforce the limit strictly.
+
+### Carried over from v0.1.8
+
 
 - **Much faster data repair:** A repair now checks many messages in parallel and skips anything that already meets your current instructions, so it finishes far sooner and uses less of your daily allowance.
 - **Accurate progress:** The progress bar shows exactly how many messages are done out of the real current scope, with a precise percentage, even after you change a filter partway through.

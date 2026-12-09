@@ -27,7 +27,7 @@ import { cancelAllActiveTranslations } from "./emailTranslationService";
 import { isEmailPartialError } from "./emailBodyStore";
 import {
   DETECTED_BROWSER_LOCALE, PHASE_KEYS, cleanupAbortedEmails, collectAvailableAccounts,
-  detectMailClient, formatCoreError, resolveReportScope, syncUnloadGuard,
+  detectMailClient, formatCoreError, registerWatchdogHeartbeat, resolveReportScope, syncUnloadGuard,
 } from "./runtimeSupport";
 
 export { WindowedAdapter } from "./windowedAdapter";
@@ -128,11 +128,12 @@ function refreshJobTimeout(controller: AbortController): void {
     if (activeController !== controller) return;
     controller.abort();
     setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
-  }, 75_000);
+  }, 180_000);
 }
 export function refreshActiveJobWatchdog(): void {
   if (activeController !== null) refreshJobTimeout(activeController);
 }
+registerWatchdogHeartbeat(refreshActiveJobWatchdog);
 export function handleProgress(event: SyncProgressEvent): void {
   if (!jobState.running) return;
   if (activeController !== null) refreshJobTimeout(activeController);
@@ -189,8 +190,15 @@ async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise
     activeJobPromises.delete(task);
   }
 }
-export async function runSyncJob(opts: { manualOverride?: boolean; minTimestampFloor?: number; accountIds?: readonly string[] | null } = {}): Promise<boolean> {
-  if (getTokenSnapshot().isSoftCapReached && opts.manualOverride !== true) return false;
+export async function runSyncJob(opts: {
+  manualOverride?: boolean;
+  bypassSoftCap?: boolean;
+  background?: boolean;
+  minTimestampFloor?: number;
+  accountIds?: readonly string[] | null;
+} = {}): Promise<boolean> {
+  if (opts.background === true && (jobState.running || isCleanupRunning())) return false;
+  if (getTokenSnapshot().isSoftCapReached && opts.manualOverride !== true && opts.bypassSoftCap !== true) return false;
   if (jobState.running || isCleanupRunning()) return false;
   if (opts.manualOverride === true) tokenActions.overrideTodayCap();
   windowedAdapter.setMinTimestampFloor(opts.minTimestampFloor ?? 0);
@@ -203,7 +211,10 @@ export async function runSyncJob(opts: { manualOverride?: boolean; minTimestampF
     windowedAdapter.setIncludedAccountIds(null);
   }
 }
-export async function runRerunJob(emailIds: string[]): Promise<boolean> {
+export async function runBackgroundAutoSyncIfIdle(): Promise<boolean> {
+  if (jobState.running || isCleanupRunning() || getTokenSnapshot().isSoftCapReached) return false;
+  return runSyncJob({ background: true });
+}export async function runRerunJob(emailIds: string[]): Promise<boolean> {
   return (await forceReprocessEmails(emailIds)).ok;
 }
 export function stopActiveJob(): void {

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { tokenActions } from "../state/tokenStore";
 import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
+import { createGovernedFetch, recordGovernorTokenUsage, setRateGovernorHeartbeat } from "./llmRateGovernor";
 import {
   CoreEngineError, PatchValidationError, resolveLocale, t, uiT,
 } from "../../index";
@@ -152,7 +153,7 @@ function usageTokens(payload: unknown): number {
   return sum > 0 ? Math.round(sum) : 0;
 }
 
-async function recordResponseUsage(response: Response, requestBody: BodyInit | null | undefined): Promise<void> {
+async function recordResponseUsage(response: Response, requestBody: BodyInit | null | undefined, input: RequestInfo | URL): Promise<void> {
   const text = await response.text();
   let tokens = 0;
   try { tokens = usageTokens(JSON.parse(text) as unknown); } catch { tokens = 0; }
@@ -160,19 +161,47 @@ async function recordResponseUsage(response: Response, requestBody: BodyInit | n
     const requestChars = typeof requestBody === "string" ? requestBody.length : 0;
     tokens = Math.ceil((requestChars + text.length) / 4);
   }
-  if (tokens > 0) tokenActions.recordTokens(tokens);
+  if (tokens > 0) {
+    tokenActions.recordTokens(tokens);
+    recordGovernorTokenUsage(input, tokens);
+  }
 }
+
+const watchdogHeartbeatListeners = new Set<() => void>();
+
+export function registerWatchdogHeartbeat(fn: () => void): () => void {
+  watchdogHeartbeatListeners.add(fn);
+  return () => { watchdogHeartbeatListeners.delete(fn); };
+}
+
+export function notifyWatchdogHeartbeat(): void {
+  for (const listener of watchdogHeartbeatListeners) {
+    try { listener(); } catch { /* heartbeat listeners must never break a fetch */ }
+  }
+}
+
+setRateGovernorHeartbeat(notifyWatchdogHeartbeat);
+
+const baseNetworkFetch: typeof fetch = async (input, init) =>
+  isDemoEndpoint(input) ? handleDemoFetch(input, init) : globalThis.fetch(input, init);
+const governedNetworkFetch = createGovernedFetch(baseNetworkFetch);
 
 export async function monitoredFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   llmAttemptCount += 1;
-  const response = isDemoEndpoint(input) ? await handleDemoFetch(input, init) : await globalThis.fetch(input, init);
-  if (response.ok) {
-    llmSuccessCount += 1;
-    void recordResponseUsage(response.clone(), init?.body).catch(() => undefined);
+  notifyWatchdogHeartbeat();
+  try {
+    const response = await governedNetworkFetch(input, init);
+    notifyWatchdogHeartbeat();
+    if (response.ok) {
+      llmSuccessCount += 1;
+      void recordResponseUsage(response.clone(), init?.body, input).catch(() => undefined);
+    }
+    return response;
+  } catch (error) {
+    notifyWatchdogHeartbeat();
+    throw error;
   }
-  return response;
 }
-
 export const LAST_REPORT_CHECKPOINT_KEY = "ci.lastReportCheckpointTs";
 export const ACCOUNT_AI_MIN_DATE_KEY = "ci.accountAiMinDates";
 

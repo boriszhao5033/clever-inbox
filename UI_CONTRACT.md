@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.8 verified / 核心已冻结，v0.1.8 已验证** · Target: **v0.1.8 workspace and Copilot / v0.1.8 工作区与 Copilot**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.9 verified / 核心已冻结，v0.1.9 已验证** · Target: **v0.1.9 workspace and Copilot / v0.1.9 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -541,9 +541,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 ﻿
 ## 7. v0.1.5 Addendum (Historical) / v0.1.5 补充契约（历史）
 
-**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.8 additions are recorded in §9 and §10.
+**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.9 additions are recorded in §11.
 
-**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.8 的新增内容记录在第 9 节与第 10 节。
+**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.9 的新增内容记录在第 11 节。
 
 ### 7.1 Documentation Index / 文档索引
 
@@ -665,3 +665,8 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 **EN:** v0.1.8 keeps the frozen core contract and upgrades the local stores losslessly. The main `CleverInboxDB` has migrated through Dexie to version 9 with **19 tables**, adding `chat_delta_chunks`, `event_chains`, `event_nodes`, `email_translations`, and `repair_checkpoints` on top of the existing tables; `CleverInboxBodyDB` remains schema v2. Data repair runs through a three-worker pool (`REPAIR_CONCURRENCY = 3`), batches at `AUDIT_BATCH_SIZE = 10`, and uses a deterministic `repair_sig` pre-check. A single `repair_checkpoints` row (primary key `"active"`) persists mode, scope, pending/completed/failed ids, counters, pause reason, and prompt signature so interrupted work resumes exactly where it stopped. Tags default to a 25-per-message ceiling (configurable 10..60), AI adds at most 10 per run, and a single tag is capped at 64 characters. Search, event chains, vision, and briefing contexts all carry the untrusted fence, and `range: "selected"` never degrades to a full-library run when nothing is selected.
 
 **ZH：** v0.1.8 保持冻结的核心契约，并以无损方式升级本地存储。主库 `CleverInboxDB` 已通过 Dexie 演进至版本 9，共 **19 张表**，在既有表之上新增 `chat_delta_chunks`、`event_chains`、`event_nodes`、`email_translations` 与 `repair_checkpoints`；`CleverInboxBodyDB` 维持 schema v2。数据修复通过三路并发池（`REPAIR_CONCURRENCY = 3`）运行，按 `AUDIT_BATCH_SIZE = 10` 分批，并使用确定性的 `repair_sig` 预检。单条 `repair_checkpoints` 记录（主键 `"active"`）持久化模式、范围、待办/已完成/失败编号、计数器、暂停原因与提示词签名，使中断的任务能从断点精确续跑。标签默认单封上限为 25（可在 10..60 配置），单次 AI 最多新增 10 个，单标签长度上限 64。搜索、事项链、视觉与简报上下文都携带不可信围栏，且 `range: "selected"` 在未选中任何邮件时绝不退化为全库运行。
+## 11. v0.1.9 Addendum / v0.1.9 补充契约
+
+**EN:** v0.1.9 keeps the frozen core contract and adds flow control and batch-pipeline hardening. `src/core/microBatchPrompts.ts` packs dual-stage batches (Stage 1 up to 8 emails / 28k chars, Stage 2 up to 5 items / 22k chars) and binary-splits partially valid responses down to single-email retries. `src/ui/services/llmRateGovernor.ts` adds the `ApiRateProfile` selector, per-endpoint request/token sliding windows, AIMD concurrency, a `Retry-After` cooldown barrier, and immediate fatal 401/402/403 pause. `CoreEngineAPI.syncNew` accepts `onWindowCompleted`, `background`, and `bypassSoftCap`. The active-job watchdog is 180s and heartbeat-refreshed. Initial sync keeps the newest 24-message window first, and pause/interruption/fatal runs preserve completed plus pending equals the original candidates. `DataRepairPauseReason` gains `"fatal_error"`, and `DataRepairCheckpointRecord` gains `bypassSoftCap` and `fatalErrorMessage`.
+
+**ZH：** v0.1.9 保持冻结的核心契约，并加入流控与批量流水线加固。`src/core/microBatchPrompts.ts` 负责双阶段批量打包（初筛每批最多 8 封 / 2.8 万字符，深提取每批最多 5 条 / 2.2 万字符），并对部分有效的响应二分拆分直至单封重试。`src/ui/services/llmRateGovernor.ts` 新增 `ApiRateProfile` 选择器、按端点的请求/令牌滑动窗口、AIMD 并发、`Retry-After` 冷却屏障，以及 401/402/403 立即致命暂停。`CoreEngineAPI.syncNew` 新增 `onWindowCompleted`、`background` 与 `bypassSoftCap`。活动任务看门狗为 180 秒并由心跳刷新。首次同步优先完成最新 24 封的热窗口，暂停、中断与致命错误下保持“已完成 + 待处理 = 原始候选数”。`DataRepairPauseReason` 新增 `"fatal_error"`，`DataRepairCheckpointRecord` 新增 `bypassSoftCap` 与 `fatalErrorMessage`。

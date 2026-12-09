@@ -182,7 +182,10 @@ export interface ExportResult {
 export interface CoreEngineAPI {
   syncNew(opts?: {
     onProgress?: (event: SyncProgressEvent) => void;
+    onWindowCompleted?: (emailIds: readonly string[]) => Promise<void> | void;
     limitPerAccount?: number;
+    background?: boolean;
+    bypassSoftCap?: boolean;
   }): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
 
   rerunAI(

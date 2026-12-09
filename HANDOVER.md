@@ -1,9 +1,11 @@
-# Clever Inbox — v0.1.8 Handover Update / v0.1.8 交接更新
+# Clever Inbox — v0.1.9 Handover Update / v0.1.9 交接更新
 
-> **v0.1.8 update / v0.1.8 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.8 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.8，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.9 update / v0.1.9 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.9 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.9，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
 
-## v0.1.8 Delta / v0.1.8 增量说明
+## v0.1.9 Delta / v0.1.9 增量说明
+
+**v0.1.9 delta / v0.1.9 增量：** `src/core/microBatchPrompts.ts` packs dual-stage micro-batches (Stage 1 up to 8 emails / 28k chars, Stage 2 up to 5 items / 22k chars) with fence/section-marker neutralization and binary-split fallback; `src/ui/services/llmRateGovernor.ts` adds `ApiRateProfile`, per-endpoint request/token sliding windows, AIMD concurrency, `Retry-After` cooldown, and fatal 401/402/403 pause. The active-job watchdog is 180s and heartbeat-refreshed. Initial sync finalizes the newest 24-message hot window first and never re-sends already `tier2_done` mail on resume. Pause, soft-cap, interruption and fatal runs keep completed plus pending equal to the original candidate set. `syncNew` accepts `onWindowCompleted`, `background`, and `bypassSoftCap`; `DataRepairPauseReason` adds `"fatal_error"`, and the checkpoint record adds `bypassSoftCap` and `fatalErrorMessage`.
 
 ### Current Documentation / 当前文档
 
@@ -12,7 +14,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.8 Evolution / 演进
+### v0.1.1 → v0.1.9 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -24,6 +26,7 @@
 | v0.1.6 | Phase 5.5: dual-layer editable pipeline instructions with a locked safety envelope, Copilot prompt diagnosis/update and Data Repair tools, named checkpoints with LIFO chat-turn rollback, a 100-tag guardrail with tag hygiene, and smart layered Data Repair. |
 | v0.1.7 | Phase 5.6: event timelines with offline progress and project colors, adaptive colored briefing tags with fixed prefixes, radar/translation polish, and Milestone 5 audit hardening across cleanup, rollback, backup, and Copilot output. |
 | v0.1.8 | Phase 5.7: parallel data repair with a three-worker pool, deterministic pre-check skip, Dexie v9 persistent resume checkpoints, precise progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, and the four-dimension v1.0 technical freeze audit. |
+| v0.1.9 | Phase 5.8: dual-stage adaptive micro-batching with binary-split fallback, a proactive per-endpoint LLM rate governor with AIMD concurrency and Retry-After cooldown, a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption and fatal auth/billing errors. |
 
 ### Current Source Tree / 当前源码目录树
 
@@ -34,7 +37,7 @@ clever-inbox/
 ├── scripts/{smoke.ts,package-xpi.mjs}
 ├── src/
 │   ├── background/index.ts
-│   ├── core/{cleaner,engine,exporter,llmClient,namedKeys,patcher,prompts,runner,runnerState,scopeFilter,store,tagHygiene,verifier}.ts
+│   ├── core/{cleaner,engine,exporter,llmClient,microBatchPrompts,namedKeys,patcher,prompts,runner,runnerState,scopeFilter,store,tagHygiene,verifier}.ts
 │   ├── docs/{MANUAL.en-US.md,MANUAL.zh-CN.md,index.ts}
 │   ├── i18n/{index.ts,ui.ts,uiShell*,uiSettings*,uiWorkspace*,uiCopilot*,locales/*}
 │   ├── presets/defaultRules.ts
@@ -44,7 +47,7 @@ clever-inbox/
 │       ├── components/   # panes, reading views, drawers, onboarding, settings, prompt/checkpoint/repair editors
 │       ├── copilot/      # sidebar, tool specs, context, runner, apply/undo, confirm card
 │       ├── pages/        # home, rules, projects, data center, settings
-│       ├── services/     # pipeline bridge, dynamic prompts, checkpoints, chat deltas, data repair, search, exports
+│       ├── services/     # pipeline bridge, micro-batch prompt enrichment, rate governor, checkpoints, chat deltas, data repair, search, exports
 │       └── state/        # ui, chat, memory, project, token, manual override
 └── tests/                # core, pipeline, cleanup, packaging, UI, Copilot
 ```

@@ -56,6 +56,25 @@ export {
   sanitizeStatusLabel,
 } from "./core/prompts";
 export {
+  STAGE1_MAX_BATCH_SIZE,
+  STAGE1_MAX_BATCH_CHARS,
+  STAGE1_SINGLE_EMAIL_CHAR_THRESHOLD,
+  STAGE2_MAX_BATCH_SIZE,
+  STAGE2_MAX_BATCH_CHARS,
+  STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD,
+  Stage1BatchResultSchema,
+  Stage1BatchOutputSchema,
+  Stage2BatchResultSchema,
+  Stage2BatchOutputSchema,
+  neutralizeBatchMarkers,
+  packStage1Batches,
+  packStage2Batches,
+  makeStage2ItemKey,
+  buildTier1BatchMessages,
+  buildTier2BatchMessages,
+} from "./core/microBatchPrompts";
+export type { Stage1BatchResult, Stage2BatchResult, Stage2BatchTask } from "./core/microBatchPrompts";
+export {
   FACTORY_STAGE_DIRECTIVES,
   getFactoryStageDirectives,
   getFactoryStageDirective,

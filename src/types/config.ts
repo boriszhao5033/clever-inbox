@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import type { I18nKey, I18nParams } from "./i18n";
 
 export const CustomFieldTypeSchema = z.enum([
@@ -193,7 +193,7 @@ export interface DataRepairCheckpointScope {
   isFilteredSelection?: boolean;
 }
 
-export type DataRepairPauseReason = "running" | "user_paused" | "soft_cap" | "interrupted";
+export type DataRepairPauseReason = "running" | "user_paused" | "soft_cap" | "interrupted" | "fatal_error";
 
 export interface DataRepairCheckpointRecord {
   id: "active";
@@ -214,6 +214,8 @@ export interface DataRepairCheckpointRecord {
   pauseReason: DataRepairPauseReason;
   createdAt: number;
   updatedAt: number;
+  bypassSoftCap?: boolean;
+  fatalErrorMessage?: string | null;
 }
 
 export const ModelSlotConfigSchema = z.object({

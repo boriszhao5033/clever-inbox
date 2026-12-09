@@ -6,6 +6,7 @@ import {
   forceReprocessEmail, forceReprocessEmails, isMailClientEnv, queries, stopActiveJob, useJobState,
 } from "../services/runtime";
 import { useTokenTelemetry } from "../state/tokenStore";
+import { useRateGovernorState } from "../services/llmRateGovernor";
 import { uiActions, useUiState } from "../state/uiStore";
 
 export interface StatusBarProps {
@@ -40,6 +41,7 @@ const iconClass = "ci-btn ci-btn-icon-xs";
 export function StatusBar({ locale }: StatusBarProps) {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
+  const governor = useRateGovernorState();
   const uiState = useUiState();
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [retryingAll, setRetryingAll] = useState(false);
@@ -150,6 +152,11 @@ export function StatusBar({ locale }: StatusBarProps) {
             <span className="shrink-0 tabular-nums text-[var(--ci-text-muted)]">
               {uiT(locale, "status.progress", { completed: jobState.completed, total: jobState.total })}
             </span>
+            {governor.coolingDown && governor.remainingSeconds > 0 ? (
+              <span className="truncate text-[var(--ci-warn-text)]" data-testid="status-rate-cooldown">
+                {uiT(locale, "status.rateLimitCooldown", { seconds: governor.remainingSeconds })}
+              </span>
+            ) : null}
             <button type="button" onClick={stopActiveJob} className={stopClass}>
               <CircleStop size={12} />
               {uiT(locale, jobState.jobKind === "sync" ? "sync.stop" : "top.stop")}

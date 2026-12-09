@@ -32,6 +32,7 @@ import {
 import { getEffectiveBootstrapGuidance } from "../services/promptPolicyStore";
 import { getOverridesSnapshot, pruneOrphanOverrides } from "../state/manualOverrideStore";
 import { store, useCleanupRunning, useJobState } from "../services/runtime";
+import { useRateGovernorState } from "../services/llmRateGovernor";
 import { uiActions, useUiState } from "../state/uiStore";
 import { matchesMailFilters, type MailFilterState } from "./ruleFormHelpers";
 
@@ -72,10 +73,12 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const repairState = useDataRepairState();
   const jobState = useJobState();
   const cleanupRunning = useCleanupRunning();
+  const governor = useRateGovernorState();
   const [range, setRange] = useState<RepairRangeChoice>("7d");
   const [accountId, setAccountId] = useState("");
   const [mode, setMode] = useState<DataRepairMode>("smart_layered_audit");
   const [overwriteLocked, setOverwriteLocked] = useState(false);
+  const [bypassSoftCap, setBypassSoftCap] = useState(true);
   const [hasUndo, setHasUndo] = useState(false);
   const [undoNotice, setUndoNotice] = useState<string | null>(null);
   const [plan, setPlan] = useState<DataRepairPlan | null>(null);
@@ -123,7 +126,12 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .map((email) => email.id);
   }, [viewport.selected_email_id, hasActiveFilters, filters, emails, items, rules]);
 
-  const filteredKey = currentFilteredIds.join("|");
+  const savedFilteredIds = useMemo(
+    () => (checkpoint?.scope.isFilteredSelection === true ? (checkpoint.scope.explicitEmailIds ?? []) : []),
+    [checkpoint],
+  );
+  const effectiveFilteredIds = currentFilteredIds.length > 0 ? currentFilteredIds : savedFilteredIds;
+  const effectiveFilteredKey = effectiveFilteredIds.join("|");
   const accounts = useMemo(() => {
     const map = new Map<string, string>();
     for (const email of emails) map.set(email.accountId, email.accountName);
@@ -140,6 +148,17 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .catch(() => { if (!cancelled) setCheckpoint(null); });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (checkpoint === null) return;
+    const scope = checkpoint.scope;
+    if (scope.isFilteredSelection === true && (scope.explicitEmailIds?.length ?? 0) > 0) setRange("filtered");
+    else setRange(scope.range);
+    setAccountId(scope.accountId ?? "");
+    setOverwriteLocked(scope.overwriteManualLocks);
+    setMode(checkpoint.mode);
+    if (checkpoint.bypassSoftCap !== undefined) setBypassSoftCap(checkpoint.bypassSoftCap);
+  }, [checkpoint]);
 
   useEffect(() => {
     if (running) return;
@@ -187,7 +206,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   useEffect(() => {
     if (running) return;
     let cancelled = false;
-    if (range === "filtered" && currentFilteredIds.length === 0) {
+    if (range === "filtered" && effectiveFilteredIds.length === 0) {
       setPlan(null);
       setPlanBusy(false);
       return () => { cancelled = true; };
@@ -197,7 +216,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       ? {
         range: "all",
         accountId: accountId.length > 0 ? accountId : null,
-        explicitEmailIds: currentFilteredIds,
+        explicitEmailIds: effectiveFilteredIds,
         overwriteManualLocks: overwriteLocked,
       }
       : { range, accountId: accountId.length > 0 ? accountId : null, overwriteManualLocks: overwriteLocked };
@@ -206,7 +225,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .catch(() => { if (!cancelled) setPlan(null); })
       .finally(() => { if (!cancelled) setPlanBusy(false); });
     return () => { cancelled = true; };
-  }, [range, accountId, filteredKey, emails.length, items.length, overwriteLocked, running, repairState.paused, repairState.lastCompletedAt]);
+  }, [range, accountId, effectiveFilteredKey, emails.length, items.length, overwriteLocked, running, repairState.paused, repairState.lastCompletedAt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -229,7 +248,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     return () => { cancelled = true; };
   }, [emails.length, items.length, rules, running, repairState.lastCompletedAt, repairState.paused]);
 
-  const checkpointActive = checkpoint !== null && checkpoint.pendingEmailIds.length > 0 && !running;
+  const checkpointActive = checkpoint !== null && (checkpoint.pendingEmailIds.length > 0 || checkpoint.failedEmailIds.length > 0) && !running;
   const liveTotals = running || (repairState.paused && checkpointActive);
   const candidates = plan === null ? 0 : plan.candidates.length;
   const displayCandidates = liveTotals && repairState.totalCandidates > 0 ? repairState.totalCandidates : candidates;
@@ -246,6 +265,16 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     : 0;
   const showProgress = started || running || repairState.lastCompletedAt !== null || repairState.paused
     || repairState.auditedCount > 0 || repairState.repairedCount > 0;
+  const effectiveError = runError ?? repairState.errorMessage
+    ?? (checkpoint?.pauseReason === "fatal_error" ? (checkpoint.fatalErrorMessage ?? null) : null);
+  const fatalErrorText = ((): string | null => {
+    if (effectiveError === null) return null;
+    const fatalPause = repairState.pauseReason === "fatal_error" || checkpoint?.pauseReason === "fatal_error";
+    if (!fatalPause) return uiT(locale, "data.repairFailed", { reason: effectiveError });
+    if (/\b(?:401|403)\b/.test(effectiveError)) return uiT(locale, "data.repairFatalAuth");
+    if (/\b402\b/.test(effectiveError)) return uiT(locale, "data.repairFatalBilling");
+    return uiT(locale, "data.repairFatalPaused", { reason: effectiveError });
+  })();
 
   const checkpointScopeChanged = checkpoint !== null && (
     mode !== checkpoint.mode
@@ -264,7 +293,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       return {
         range: "all",
         accountId: accountId.length > 0 ? accountId : null,
-        explicitEmailIds: currentFilteredIds,
+        explicitEmailIds: effectiveFilteredIds,
         overwriteManualLocks: overwriteLocked,
       };
     }
@@ -285,7 +314,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       if (plan !== null && plan.candidates.length > 0) {
         await captureUiDataRepairSnapshot(plan.candidates.map((email) => email.id));
       }
-      const progress = await runDataRepairJob({ mode, scope: buildScope(), locale });
+      const progress = await runDataRepairJob({ mode, scope: buildScope(), bypassSoftCap, locale });
       if (progress.errorMessage !== null) setRunError(progress.errorMessage);
       setHasUndo(await canUndoLastUiDataRepair());
       await refreshCheckpoint();
@@ -300,7 +329,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     setRunError(null);
     setUndoNotice(null);
     try {
-      const progress = await resumeDataRepairJob({ locale });
+      const progress = await resumeDataRepairJob({ bypassSoftCap, locale });
       if (progress.errorMessage !== null) setRunError(progress.errorMessage);
       setHasUndo(await canUndoLastUiDataRepair());
       await refreshCheckpoint();
@@ -410,7 +439,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   {uiT(locale, option.key)}
                 </button>
               ))}
-              {currentFilteredIds.length > 0 ? (
+              {currentFilteredIds.length > 0 || savedFilteredIds.length > 0 ? (
                 <button
                   type="button"
                   aria-pressed={range === "filtered"}
@@ -419,7 +448,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   onClick={() => setRange("filtered")}
                   className={"ci-seg-btn " + (range === "filtered" ? "ci-seg-btn-active" : "")}
                 >
-                  {uiT(locale, "data.repairRangeFiltered", { count: currentFilteredIds.length })}
+                  {uiT(locale, "data.repairRangeFiltered", { count: effectiveFilteredIds.length })}
                 </button>
               ) : null}
             </div>
@@ -460,6 +489,20 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   {uiT(locale, "data.repairOverwriteLockedCount", { count: includedLocked })}
                 </span>
               ) : null}
+            </span>
+          </label>
+          <label className="flex items-start gap-2 rounded border border-[var(--ci-border-default)] px-2 py-2 text-[11px] ci-text-secondary">
+            <input
+              type="checkbox"
+              data-testid="repair-bypass-soft-cap-checkbox"
+              checked={bypassSoftCap}
+              disabled={running}
+              onChange={(event) => setBypassSoftCap(event.target.checked)}
+              className="mt-0.5 h-4 w-4"
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">{uiT(locale, "data.repairBypassSoftCap")}</span>
+              <span className="ci-text-muted">{uiT(locale, "data.repairBypassSoftCapHint")}</span>
             </span>
           </label>
           {planBusy ? <p className="text-[10px] ci-text-muted">{uiT(locale, "data.repairPlanning")}</p> : null}
@@ -521,7 +564,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                 onClick={() => { void handleResume(); }}
                 className="ci-btn ci-btn-primary ci-btn-sm"
               >
-                {uiT(locale, "data.repairResume", { count: checkpoint.pendingEmailIds.length })}
+                {uiT(locale, "data.repairResume", { count: checkpoint.pendingEmailIds.length + checkpoint.failedEmailIds.length })}
               </button>
               <button
                 type="button"
@@ -564,7 +607,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   {uiT(locale, "data.repairUndoLast")}
                 </button>
               ) : null}
-              {candidates === 0 && !planBusy && !running ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairNoCandidates")}</span> : null}
+              {!checkpointActive && displayCandidates === 0 && candidates === 0 && !planBusy && !running ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairNoCandidates")}</span> : null}
               {otherJobRunning ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairBusy")}</span> : null}
             </div>
             {showProgress ? (
@@ -602,10 +645,15 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   {uiT(locale, "data.repairPaused", { count: repairState.remainingCount })}
                 </p>
               ) : null}
-              {repairState.cancelled ? <p className="text-[11px] ci-text-secondary">{uiT(locale, "data.repairStopped")}</p> : null}
+              {running && governor.coolingDown && governor.remainingSeconds > 0 ? (
+                <p className="text-[11px] text-[var(--ci-warn-text)]" data-testid="data-repair-rate-cooldown">
+                  {uiT(locale, "status.rateLimitCooldown", { seconds: governor.remainingSeconds })}
+                </p>
+              ) : null}
+              {repairState.cancelled && !repairState.stoppedBySoftCap && repairState.pauseReason !== "fatal_error" ? <p className="text-[11px] ci-text-secondary">{uiT(locale, "data.repairStopped")}</p> : null}
               {repairState.stoppedBySoftCap ? <p className="text-[11px] text-[var(--ci-warn-text)]">{uiT(locale, "data.repairSoftCap")}</p> : null}
-              {runError !== null ? (
-                <p className="text-[11px] text-[var(--ci-danger-text)]">{uiT(locale, "data.repairFailed", { reason: runError })}</p>
+              {fatalErrorText !== null ? (
+                <p className="text-[11px] text-[var(--ci-danger-text)]" data-testid="data-repair-error">{fatalErrorText}</p>
               ) : !running && repairState.lastCompletedAt !== null && !repairState.cancelled && !repairState.stoppedBySoftCap && !repairState.paused ? (
                 <p className="text-[11px] text-[var(--ci-success-text)]">{uiT(locale, "data.repairDone")}</p>
               ) : null}

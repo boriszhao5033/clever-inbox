@@ -4,7 +4,7 @@ import type { StoredEmail, StoredReport } from "../types/email";
 import type { ChatContentPart, ChatMessage } from "./llmClient";
 import { FACTORY_STAGE_DIRECTIVES, getFactoryStageDirective, resolveFactoryPromptLocale } from "../config/defaultPrompts";
 
-const PREPROCESS_INPUT_GUIDE = [
+export const PREPROCESS_INPUT_GUIDE = [
   "Preprocessing input rules:",
   "- The user block may contain a '[邮件预处理摘要]' diagnostic line and, for risky mail, a '[⚠️ 预处理预警]' warning. These are system cleaning statistics, NOT email content: never copy, quote, or paraphrase them into any title, excerpt, summary, or reason.",
   "- Poster / image-only / button emails: if the warning flags a probable poster or pure-image mail, or the body is very short but a '[附件列表]' or '[日历邀请]' block exists, synthesize a substantive conclusion from the subject, image alt/title text, calendar time, and attachment filenames. Append a short trailing note such as '（正文为图片，建议查看原图）' or '（附 PDF 账单）'. Never output 'no content', 'empty email', or 'blank body'.",
@@ -228,6 +228,14 @@ function injectionNotice(token: string): string {
   ].join(" ");
 }
 
+export function wrapUntrustedBlockWithToken(content: string): { token: string; block: string } {
+  return makeUntrustedBlock(content);
+}
+
+export function buildInjectionNotice(token: string): string {
+  return injectionNotice(token);
+}
+
 export interface PromptBuildOptions {
   directive?: string;
   bootstrapPrompt?: string;
@@ -240,17 +248,17 @@ interface ResolvedNow {
   nowIso: string;
 }
 
-function resolveNow(nowIso?: string): ResolvedNow {
+export function resolveNow(nowIso?: string): ResolvedNow {
   const parsed = nowIso === undefined ? Number.NaN : Date.parse(nowIso);
   const nowMs = Number.isFinite(parsed) ? parsed : Date.now();
   return { nowMs, nowIso: new Date(nowMs).toISOString() };
 }
 
-function computeEmailAgeMinutes(nowMs: number, receivedAt: number): number {
+export function computeEmailAgeMinutes(nowMs: number, receivedAt: number): number {
   return Math.max(0, Math.round((nowMs - receivedAt) / 60_000));
 }
 
-function createRuntimeVariables(
+export function createRuntimeVariables(
   config: RulesConfig,
   nowIso: string,
   emailReceivedAt: string,
@@ -268,7 +276,7 @@ function createRuntimeVariables(
   };
 }
 
-function runtimeBindingLines(vars: PromptRuntimeVariables): string[] {
+export function runtimeBindingLines(vars: PromptRuntimeVariables): string[] {
   return [
     `Email received at: ${vars.email_received_at}`,
     `Email age (minutes): ${vars.email_age_minutes}`,

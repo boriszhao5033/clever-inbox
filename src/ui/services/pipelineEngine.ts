@@ -33,54 +33,68 @@ async function preingestNewEmails(deps: PipelineEngineDeps, opts?: SyncOptions):
   const config = await deps.store.getConfig(deps.locale);
   const blockedIds = await deps.store.getTombstoneIdSet();
   const ctx = await buildIgnoreContext(deps.store);
+  const startingCursors = await deps.store.listAccountCursors();
+  const startingTimestampByAccount = new Map<string, number>();
+  for (const cursor of startingCursors) {
+    const previous = startingTimestampByAccount.get(cursor.accountId);
+    if (previous === undefined || cursor.lastTimestamp > previous) startingTimestampByAccount.set(cursor.accountId, cursor.lastTimestamp);
+  }
   const { cursors } = await deps.store.getEffectiveSyncCursors();
-  const metas = await deps.adapter.listNew(cursors, opts?.limitPerAccount);
+  const metas = [...await deps.adapter.listNew(cursors, opts?.limitPerAccount)].sort((left, right) => right.receivedAt - left.receivedAt);
   const processedIds: string[] = [];
   let done = 0;
   const total = metas.length;
   opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: 0, total });
-  for (const meta of metas) {
-    const emailId = await computeEmailId(meta);
-    if (blockedIds.has(emailId)) {
-      done += 1;
-      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done, total });
-      continue;
+  try {
+    for (; done < metas.length; done += 1) {
+      const meta = metas[done];
+      if (meta === undefined) continue;
+      const emailId = await computeEmailId(meta);
+      if (blockedIds.has(emailId)) {
+        opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
+        continue;
+      }
+      processedIds.push(emailId);
+      const existing = await deps.store.emails.get(emailId);
+      if (existing !== undefined && existing.errorCode !== "PartialFetchError") {
+        opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
+        continue;
+      }
+      let raw: RawEmail | null = null;
+      try {
+        raw = await deps.adapter.getRaw(meta.platformMessageId ?? meta.id);
+      } catch (error) {
+        if (isAbortLike(error)) throw error;
+        raw = null;
+      }
+      if (raw === null) {
+        opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
+        continue;
+      }
+      await awaitAdapterPersistence(deps.adapter, emailId, raw.id);
+      const merged: RawEmail = { ...raw, ...meta, id: emailId };
+      const cleaned = resolveStructured(emailId, merged, config.global.blocked_senders);
+      const stored = buildStoredEmail(meta, emailId, merged, cleaned, "pre");
+      const decision = evaluateIgnoreGate(stored, ctx);
+      const email: StoredEmail = decision.ignored
+        ? { ...stored, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined }
+        : stored;
+      await deps.store.emails.put(email);
+      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
     }
-    processedIds.push(emailId);
-    const existing = await deps.store.emails.get(emailId);
-    if (existing !== undefined && existing.errorCode !== "PartialFetchError") {
-      done += 1;
-      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done, total });
-      continue;
+  } catch (error) {
+    if (isAbortLike(error)) {
+      const uningestedAccounts = new Set<string>();
+      for (const meta of metas.slice(done)) uningestedAccounts.add(meta.accountId);
+      for (const accountId of uningestedAccounts) {
+        await deps.store.recordSyncRewind(accountId, startingTimestampByAccount.get(accountId) ?? 0);
+      }
     }
-    let raw: RawEmail | null = null;
-    try {
-      raw = await deps.adapter.getRaw(meta.platformMessageId ?? meta.id);
-    } catch (error) {
-      if (isAbortLike(error)) throw error;
-      raw = null;
-    }
-    if (raw === null) {
-      done += 1;
-      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done, total });
-      continue;
-    }
-    await awaitAdapterPersistence(deps.adapter, emailId, raw.id);
-    const merged: RawEmail = { ...raw, ...meta, id: emailId };
-    const cleaned = resolveStructured(emailId, merged, config.global.blocked_senders);
-    const stored = buildStoredEmail(meta, emailId, merged, cleaned, "pre");
-    const decision = evaluateIgnoreGate(stored, ctx);
-    const email: StoredEmail = decision.ignored
-      ? { ...stored, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined }
-      : stored;
-    await deps.store.emails.put(email);
-    done += 1;
-    opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done, total });
+    throw error;
   }
   invalidateEmailIndex(deps.store);
   return processedIds;
 }
-
 async function retryPartialEmails(deps: PipelineEngineDeps): Promise<string[]> {
   const emails = await deps.store.emails.toArray();
   const blockedIds = await deps.store.getTombstoneIdSet();
@@ -106,7 +120,13 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       await applyPreQueueIgnoreGate(deps.store);
       const preingestIds = await preingestNewEmails(deps, opts);
       const retriedIds = await retryPartialEmails(deps);
-      const result = await deps.rawEngine.syncNew(opts);
+      const result = await deps.rawEngine.syncNew({
+        ...opts,
+        onWindowCompleted: async (emailIds) => {
+          await finalizePipelineBatch(deps.store, deps.locale, emailIds);
+          await opts?.onWindowCompleted?.(emailIds);
+        },
+      });
       await awaitAllRawPersistence(deps.adapter);
       const resumable = await deps.store.emails
         .filter((email) => email.status === "fetched" || email.status === "tier1_done")

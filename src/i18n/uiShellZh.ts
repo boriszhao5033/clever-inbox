@@ -50,6 +50,7 @@ export const uiShellZh = {
   "status.retryOne": "单封重试",
   "status.reasonIncomplete": "处理未完成，等待重试",
   "status.reasonMissingKey": "尚未配置可用的模型密钥",
+  "status.rateLimitCooldown": "触发接口限流保护，冷却 {seconds} 秒后自动继续…",
   "status.leaveWarning": "任务仍在进行，离开页面可能中断当前处理。",
   "usage.capTitle": "今日用量已达提醒上限",
   "usage.capBody": "自动同步已暂停。如仍需继续处理今日邮件，可手动继续。",
@@ -103,6 +104,8 @@ export const uiShellZh = {
   "sync.scope.firstImport": "这是首次导入。请保持此页面打开。你随时可以停止同步，所有已保存的邮件都会被完整保留。",
   "sync.scope.cancel": "取消",
   "sync.scope.start": "开始同步",
+  "sync.scope.bypassSoftCap": "本次批量任务不因每日提醒上限中途暂停",
+  "sync.scope.bypassSoftCapHint": "仅豁免本次手动批量任务；后台自动同步仍受每日提醒上限保护。",
 
   "top.usageBadge": "今日 {used}",
   "top.usageBadgeTitle": "今日已用 {used} / {limit}",
