@@ -13,10 +13,12 @@ import {
   computeDirectiveDiff,
   getActiveOutputLanguage,
   hasDirectiveChangedFromDefault,
+  listOutdatedCustomStages,
   listPromptPolicies,
   markBootstrapGuidanceCustomized,
   resetPromptPolicy,
   savePromptPolicy,
+  syncOutdatedPromptPoliciesToDefault,
 } from "../services/promptPolicyStore";
 import { uiActions, useUiState } from "../state/uiStore";
 
@@ -105,15 +107,36 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
     setBootstrapDraft(uiState.bootstrapPrompt);
   }, [uiState.bootstrapPrompt]);
 
-  useEffect(() => {
-    setDiffOpen(false);
-  }, [stage]);
-
   const currentPolicy = policies === null ? null : policies[stage];
   const currentDraft = drafts === null ? "" : drafts[stage];
   const dirty = currentPolicy !== null && currentDraft !== currentPolicy.directive;
   const customized = currentPolicy !== null && hasDirectiveChangedFromDefault(currentPolicy, outputLanguage);
+  const outdatedStages = policies === null ? [] : listOutdatedCustomStages(policies);
   const diffLines = diffOpen ? computeDirectiveDiff(getFactoryStageDirective(stage, outputLanguage), currentDraft) : [];
+
+  function handleCompareFactoryUpdate(): void {
+    const target = outdatedStages.includes(stage) ? stage : outdatedStages[0];
+    if (target === undefined) return;
+    setDiffOpen(true);
+    if (target !== stage) setStage(target);
+  }
+
+  async function handleSyncOutdatedToDefault(): Promise<void> {
+    if (outdatedStages.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const synced = await syncOutdatedPromptPoliciesToDefault(outdatedStages);
+      setPolicies(synced);
+      setDrafts(emptyDrafts(synced));
+      setNotice(uiT(locale, "promptPolicy.factorySyncDone"));
+      window.dispatchEvent(new Event("ci:prompt-policy-updated"));
+    } catch {
+      setError(uiT(locale, "settings.saveError"));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function updateDraft(value: string): void {
     setDrafts((previous) => previous === null ? previous : { ...previous, [stage]: value });
@@ -174,6 +197,19 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
 
   return (
     <section className="ci-card p-3">
+      {outdatedStages.length > 0 ? (
+        <div data-testid="prompt-factory-update-banner" className="mb-2 rounded border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-3 py-2">
+          <p className="text-[11px] leading-5 ci-text-secondary">{uiT(locale, "promptPolicy.factoryUpdateBanner")}</p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            <button type="button" data-testid="prompt-factory-compare-btn" onClick={handleCompareFactoryUpdate} className="ci-btn ci-btn-sm">
+              {uiT(locale, "promptPolicy.factoryCompare")}
+            </button>
+            <button type="button" data-testid="prompt-factory-sync-all-btn" disabled={busy} onClick={() => { void handleSyncOutdatedToDefault(); }} className="ci-btn ci-btn-primary ci-btn-sm">
+              {uiT(locale, "promptPolicy.factorySyncAll")}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-semibold">{uiT(locale, "promptPolicy.title")}</h2>
@@ -221,7 +257,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
               data-testid={`prompt-stage-tab-${tab.id}`}
               data-stage-tab={tab.id}
               data-customized={tabCustomized ? "true" : "false"}
-              onClick={() => setStage(tab.id)}
+              onClick={() => { setDiffOpen(false); setStage(tab.id); }}
               className={`ci-seg-btn ${active ? "ci-seg-btn-active" : ""}`}
             >
               {uiT(locale, tab.labelKey)}

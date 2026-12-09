@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { ChevronDown, ChevronRight, CircleStop, Maximize2, RefreshCw } from "lucide-react";
-import { uiT, type LocaleCode, type ReportTimeScope, type StoredReport, type UiKey } from "../../index";
+import { uiT, type EventChainRecord, type ExtractedItem, type LocaleCode, type ReportTimeScope, type StoredReport, type UiKey } from "../../index";
 import { getSavedReportCheckpointTs } from "../services/runtimeSupport";
 import { queries, runReportJob, stopActiveJob, store, useJobState } from "../services/runtime";
 import { buildIgnoreContext } from "../services/aiPipelineBridge";
@@ -9,6 +8,7 @@ import { filterBriefingCandidates } from "../services/ignoreGate";
 import { useTokenTelemetry } from "../state/tokenStore";
 import { resolveIsDarkTheme, uiActions, useUiState } from "../state/uiStore";
 import { useProjectState } from "../state/projectStore";
+import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { createBriefingTagResolver } from "./briefingTagColorResolver";
 import {
@@ -43,6 +43,8 @@ const HEIGHT_KEY = "ci.briefing.height";
 const DEFAULT_HEIGHT = 220;
 const MIN_HEIGHT = 110;
 const MAX_HEIGHT = 720;
+const EMPTY_ITEMS: readonly ExtractedItem[] = [];
+const EMPTY_CHAINS: readonly EventChainRecord[] = [];
 
 const SCOPE_MODES: readonly { id: BriefingScopeMode; key: UiKey }[] = [
   { id: "since", key: "briefing.scope.since" },
@@ -107,9 +109,10 @@ function formatDate(timestamp: number, locale: LocaleCode): string {
 export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnStartup }: TodayBriefingPanelProps) {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
-  const liveItems = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
-  const liveConfig = useLiveQuery(() => queries.getConfig(), []);
-  const liveChains = useLiveQuery(() => store.event_chains.toArray(), []);
+  const workspace = useWorkspaceLiveData();
+  const liveItems = workspace?.items ?? EMPTY_ITEMS;
+  const liveConfig = workspace?.config;
+  const liveChains = workspace?.eventChains ?? EMPTY_CHAINS;
   const projects = useProjectState();
   const uiState = useUiState();
   const briefingTagResolver = useMemo(

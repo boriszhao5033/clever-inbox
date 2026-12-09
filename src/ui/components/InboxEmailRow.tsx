@@ -35,6 +35,7 @@ export function InboxEmailRow({ email, item, rules, locale, view, selected, onSe
   return (
     <div
       role="button"
+      data-testid="inbox-email-card"
       tabIndex={0}
       onClick={() => onSelectEmail(email.id)}
       onKeyDown={(event) => {

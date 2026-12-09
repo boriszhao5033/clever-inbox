@@ -4,7 +4,8 @@ import {
   type CanonicalEventStage,
 } from "./prompts";
 import type { CleverInboxStore } from "./store";
-import type { EventChainRecord, EventChainSortMode, EventNodeRecord, EventNodeSource } from "../types/email";
+import type { EventChainRecord, EventChainSortMode, EventNodeRecord, EventNodeSource, StoredEmail } from "../types/email";
+import type { RulesConfig } from "../types/config";
 
 export const INACTIVE_CHAIN_THRESHOLD_MS = 14 * 86_400_000;
 
@@ -204,9 +205,115 @@ export function topicKeyFromSubject(subject: string): string {
   return normalizeTopicKey(subject) || "misc";
 }
 
+const DAY_MS = 86_400_000;
+
+function tokenizeRelevance(input: string): string[] {
+  return input
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .split(" ")
+    .map((token) => token.trim())
+    .filter((token) => (/^[\u4e00-\u9fff]+$/.test(token) ? token.length >= 2 : token.length >= 3));
+}
+
+function senderRelevanceTokens(sender: string): Set<string> {
+  const tokens = new Set<string>();
+  const lower = sender.toLowerCase();
+  const at = lower.indexOf("@");
+  const local = at >= 0 ? lower.slice(0, at) : lower;
+  const domain = at >= 0 ? lower.slice(at + 1) : "";
+  for (const token of tokenizeRelevance(local)) tokens.add(token);
+  for (const part of domain.split(".")) {
+    const trimmed = part.trim();
+    if (trimmed.length >= 3) tokens.add(trimmed);
+  }
+  return tokens;
+}
+
+function estimateCatalogTokens(text: string): number {
+  let cjk = 0;
+  let other = 0;
+  for (const char of text) {
+    if (/[\u4e00-\u9fff]/.test(char)) cjk += 1;
+    else other += 1;
+  }
+  return Math.ceil(cjk * 0.8 + other / 3.5);
+}
+
+function scoreChainRelevance(
+  chain: EventChainRecord,
+  batchEmails: readonly Pick<StoredEmail, "id" | "sender" | "subject">[],
+  matchedProjectIds: readonly string[],
+  nowMs: number,
+): number {
+  let score = 0;
+  if (batchEmails.some((email) => chain.boundEmailIds.includes(email.id))) score += 100;
+  if (chain.projectId !== null && matchedProjectIds.includes(chain.projectId)) score += 50;
+  const chainTokens = new Set(tokenizeRelevance(`${chain.topicKey} ${chain.title}`));
+  let senderOverlap = false;
+  for (const email of batchEmails) {
+    for (const token of senderRelevanceTokens(email.sender)) {
+      if (chainTokens.has(token)) { senderOverlap = true; break; }
+    }
+    if (senderOverlap) break;
+  }
+  if (senderOverlap) score += 40;
+  let subjectHits = 0;
+  for (const email of batchEmails) {
+    for (const token of tokenizeRelevance(email.subject)) {
+      if (chainTokens.has(token)) subjectHits += 1;
+    }
+  }
+  score += Math.min(45, subjectHits * 15);
+  if (chain.canonicalStage === "urgent" || chain.canonicalStage === "active" || chain.canonicalStage === "planning") {
+    score += 15;
+  } else if (chain.canonicalStage === "mostly_done") {
+    score += 8;
+  } else if (chain.canonicalStage === "completed") {
+    score += nowMs - chain.lastActivityAt <= 60 * DAY_MS ? 3 : -20;
+  }
+  const ageDays = (nowMs - chain.lastActivityAt) / DAY_MS;
+  if (ageDays <= 60) score += Math.max(0, Math.round(12 * (1 - Math.max(0, ageDays) / 60)));
+  return score;
+}
+
+function rankChainsByRelevance(
+  chains: readonly EventChainRecord[],
+  batchEmails: readonly Pick<StoredEmail, "id" | "sender" | "subject">[],
+  matchedProjectIds: readonly string[],
+  nowMs: number,
+): EventChainRecord[] {
+  return chains
+    .map((chain, index) => ({ chain, index, score: scoreChainRelevance(chain, batchEmails, matchedProjectIds, nowMs) }))
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .map((entry) => entry.chain);
+}
+
+function formatChainCatalogBlock(
+  chain: EventChainRecord,
+  chainNodes: readonly EventNodeRecord[],
+  nowMs: number,
+): string[] {
+  const inactive = isChainInactive14Days(chain, nowMs) ? " inactive14d" : "";
+  const residual = chain.residualNote !== undefined && chain.residualNote.trim().length > 0
+    ? `; residual=${neutralizeFenceMarkers(chain.residualNote.trim())}`
+    : "";
+  const lines = [`- ${neutralizeFenceMarkers(chain.title)} [${neutralizeFenceMarkers(chain.statusLabel)}] topic=${chain.topicKey} last=${new Date(chain.lastActivityAt).toISOString()}${inactive}${residual}`];
+  const latestNodes = [...chainNodes].sort((left, right) => right.occurredAt - left.occurredAt).slice(0, 3);
+  for (const node of latestNodes) {
+    const offline = node.emailId === null ? " offline" : "";
+    const note = node.note !== undefined && node.note.trim().length > 0 ? `: ${neutralizeFenceMarkers(node.note.trim())}` : "";
+    lines.push(`  * ${new Date(node.occurredAt).toISOString()} [${node.source}${offline}] ${neutralizeFenceMarkers(node.title)}${note}`);
+  }
+  return lines;
+}
+
 export interface EventChainsCatalogOptions {
   maxChains?: number;
+  maxTokensBudget?: number;
   nowMs?: number;
+  batchEmails?: readonly Pick<StoredEmail, "id" | "sender" | "subject">[];
+  matchedProjectIds?: readonly string[];
 }
 
 export async function buildActiveEventChainsCatalog(
@@ -215,7 +322,8 @@ export async function buildActiveEventChainsCatalog(
 ): Promise<string> {
   const chains = sortPartitionedChains(await store.listEventChains({ includeArchived: false }), "manual");
   if (chains.length === 0) return "(none)";
-  const limit = Math.max(1, opts?.maxChains ?? 12);
+  const limit = Math.min(25, Math.max(1, opts?.maxChains ?? 25));
+  const maxTokens = Math.min(780, Math.max(100, opts?.maxTokensBudget ?? 750));
   const nowMs = opts?.nowMs ?? Date.now();
   const nodes = await store.listEventNodes();
   const nodesByChain = new Map<string, EventNodeRecord[]>();
@@ -224,23 +332,66 @@ export async function buildActiveEventChainsCatalog(
     if (bucket === undefined) nodesByChain.set(node.chainId, [node]);
     else bucket.push(node);
   }
+  const batchEmails = opts?.batchEmails ?? [];
+  const matchedProjectIds = opts?.matchedProjectIds ?? [];
+  const ranked = batchEmails.length > 0 || matchedProjectIds.length > 0
+    ? rankChainsByRelevance(chains, batchEmails, matchedProjectIds, nowMs)
+    : chains;
+  const selected = ranked.slice(0, limit);
   const lines: string[] = [];
-  for (const chain of chains.slice(0, limit)) {
-    const inactive = isChainInactive14Days(chain, nowMs) ? " inactive14d" : "";
-    const residual = chain.residualNote !== undefined && chain.residualNote.trim().length > 0
-      ? `; residual=${neutralizeFenceMarkers(chain.residualNote.trim())}`
-      : "";
-    lines.push(`- ${neutralizeFenceMarkers(chain.title)} [${neutralizeFenceMarkers(chain.statusLabel)}] topic=${chain.topicKey} last=${new Date(chain.lastActivityAt).toISOString()}${inactive}${residual}`);
-    const chainNodes = (nodesByChain.get(chain.id) ?? []).slice().sort((a, b) => b.occurredAt - a.occurredAt).slice(0, 4);
-    for (const node of chainNodes) {
-      const offline = node.emailId === null ? " offline" : "";
-      const note = node.note !== undefined && node.note.trim().length > 0 ? `: ${neutralizeFenceMarkers(node.note.trim())}` : "";
-      lines.push(`  * ${new Date(node.occurredAt).toISOString()} [${node.source}${offline}] ${neutralizeFenceMarkers(node.title)}${note}`);
-    }
+  let usedTokens = 0;
+  for (const chain of selected) {
+    const block = formatChainCatalogBlock(chain, nodesByChain.get(chain.id) ?? [], nowMs);
+    const blockTokens = estimateCatalogTokens(block.join("\n"));
+    if (lines.length > 0 && usedTokens + blockTokens > maxTokens) break;
+    lines.push(...block);
+    usedTokens += blockTokens;
+    if (usedTokens >= maxTokens) break;
   }
-  return lines.join("\n");
+  return lines.length > 0 ? lines.join("\n") : "(none)";
 }
 
+export async function buildStandardTagPoolHint(
+  store: CleverInboxStore,
+  config: RulesConfig,
+  maxTags = 30,
+): Promise<string> {
+  const counts = new Map<string, { label: string; count: number }>();
+  const bump = (raw: string): void => {
+    const label = raw.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (label.length === 0) return;
+    const key = label.toLowerCase();
+    const existing = counts.get(key);
+    if (existing === undefined) counts.set(key, { label, count: 1 });
+    else existing.count += 1;
+  };
+  for (const rule of config.rules) {
+    if (rule.enabled) bump(rule.name);
+  }
+  const items = await store.items.toArray();
+  for (const item of items) {
+    const tags = item.ext["extra_tags"];
+    if (!Array.isArray(tags)) continue;
+    for (const tag of tags) {
+      if (typeof tag === "string") bump(tag);
+    }
+  }
+  const ranked = [...counts.values()].sort((left, right) => right.count - left.count || left.label.localeCompare(right.label));
+  const selected: string[] = [];
+  const seen = new Set<string>();
+  let length = 0;
+  for (const entry of ranked) {
+    if (selected.length >= maxTags) break;
+    const key = entry.label.toLowerCase();
+    if (seen.has(key)) continue;
+    const addition = (selected.length === 0 ? 0 : 2) + entry.label.length;
+    if (length + addition > 450) break;
+    selected.push(entry.label);
+    seen.add(key);
+    length += addition;
+  }
+  return selected.join(", ");
+}
 export interface StandaloneReportNode {
   node: EventNodeRecord;
   chain: EventChainRecord;

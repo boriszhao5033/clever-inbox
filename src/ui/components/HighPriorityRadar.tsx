@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, Copy } from "lucide-react";
 import { normalizeTopicKey, uiT, type EventChainRecord, type EventNodeRecord, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
 
@@ -350,27 +350,65 @@ export function HighPriorityRadar({
   }
 
   const effectiveNow = nowMs ?? clock;
-  const emailById = new Map(emails.map((email) => [email.id, email]));
-  const highRuleIds = new Set(rules.filter((rule) => rule.priority === "high").map((rule) => rule.id));
-  const dismissedSet = new Set(dismissed);
-  const entries: RadarEntry[] = [];
-  for (const item of effectiveItems) {
-    if (item.isIgnored) continue;
-    const email = emailById.get(item.emailId);
-    if (email === undefined || email.isIgnored) continue;
-    if (dismissedSet.has(email.id) || dismissedSet.has(item.id)) continue;
-    if (isExpiredOtpRadarItem(email, item, effectiveNow)) continue;
-    if (isResolvedByEventChain(email, item, effectiveItems, eventChains, eventNodes)) continue;
-    const otp = email.specialType === "otp_fasttrack" || textOf(email.otpCode).length > 0;
-    const code = codeFor(email, item);
-    const due = dueFor(item);
-    const urgent = item.importanceScore >= 8 || (item.ruleId !== null && highRuleIds.has(item.ruleId));
-    if (!otp && !urgent && code.length === 0 && due.length === 0) continue;
-    entries.push({ item, email, otp, code, due });
-  }
-  entries.sort((left, right) => rank(right) - rank(left));
-  const visible = entries.slice(0, 6);
-  const compactEmpty = visible.length === 0;
+  const radarModel = useMemo(() => {
+    const emailById = new Map<string, StoredEmail>();
+    for (const entry of emails) emailById.set(entry.id, entry);
+    const highRuleIds = new Set<string>();
+    for (const rule of rules) {
+      if (rule.priority === "high") highRuleIds.add(rule.id);
+    }
+    const dismissedSet = new Set(dismissed);
+    const settledChainIds = new Set<string>();
+    const settledChainEmailIds = new Set<string>();
+    const settledChainTopics = new Set<string>();
+    for (const chain of eventChains) {
+      if (chain.isArchived === true) continue;
+      if (!isSettledStage(chain.canonicalStage)) continue;
+      settledChainIds.add(chain.id);
+      for (const emailId of chain.boundEmailIds) settledChainEmailIds.add(emailId);
+      const topic = normalizeTopicKey(chain.topicKey);
+      if (topic.length > 0) settledChainTopics.add(topic);
+    }
+    for (const node of eventNodes) {
+      if (node.emailId === null) continue;
+      if (!settledChainIds.has(node.chainId)) continue;
+      settledChainEmailIds.add(node.emailId);
+    }
+    const latestItemByTopic = new Map<string, ExtractedItem>();
+    for (const item of effectiveItems) {
+      const topic = topicOf(item);
+      if (topic.length === 0) continue;
+      const existing = latestItemByTopic.get(topic);
+      if (existing === undefined || item.receivedAt > existing.receivedAt) latestItemByTopic.set(topic, item);
+    }
+    const settledLatestTopics = new Set<string>();
+    for (const [topic, item] of latestItemByTopic) {
+      if (isSettledStage(stageOfItem(item))) settledLatestTopics.add(topic);
+    }
+    const entries: RadarEntry[] = [];
+    for (const item of effectiveItems) {
+      if (item.isIgnored) continue;
+      const email = emailById.get(item.emailId);
+      if (email === undefined || email.isIgnored) continue;
+      if (dismissedSet.has(email.id) || dismissedSet.has(item.id)) continue;
+      if (isExpiredOtpRadarItem(email, item, effectiveNow)) continue;
+      const topic = topicOf(item);
+      const resolved = settledChainEmailIds.has(email.id)
+        || isSettledStage(stageOfItem(item))
+        || (topic.length > 0 && (settledChainTopics.has(topic) || settledLatestTopics.has(topic)));
+      if (resolved) continue;
+      const otp = email.specialType === "otp_fasttrack" || textOf(email.otpCode).length > 0;
+      const code = codeFor(email, item);
+      const due = dueFor(item);
+      const urgent = item.importanceScore >= 8 || (item.ruleId !== null && highRuleIds.has(item.ruleId));
+      if (!otp && !urgent && code.length === 0 && due.length === 0) continue;
+      entries.push({ item, email, otp, code, due });
+    }
+    entries.sort((left, right) => rank(right) - rank(left));
+    return { total: entries.length, visible: entries.slice(0, 6) };
+  }, [emails, effectiveItems, rules, effectiveNow, dismissed, eventChains, eventNodes]);
+  const visible = radarModel.visible;
+  const compactEmpty = radarModel.total === 0;
   const isCollapsed = compactEmpty || collapsed;
   const collapseLabel = uiT(locale, collapsed ? "briefing.expand" : "briefing.collapse");
 

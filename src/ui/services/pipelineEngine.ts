@@ -8,10 +8,53 @@ import {
 } from "./aiPipelineBridge";
 import { awaitAdapterPersistence, awaitAllRawPersistence, backfillSingleEmailBody, resolveStructured } from "./bodyBackfillService";
 import { invalidateEmailIndex } from "./emailLookupIndex";
+import { getProjectsSnapshot } from "../state/projectStore";
 import { evaluateIgnoreGate } from "./ignoreGate";
 import { buildStoredEmail } from "./pipelineSupport";
 
 const MAX_PARTIAL_RETRY = 20;
+const FIRST_PREFETCH_WINDOW = 24;
+const STEADY_PREFETCH_WINDOW = 108;
+const PREFETCH_CONCURRENCY = 20;
+
+function buildPrefetchWaveSizes(total: number): number[] {
+  if (total <= 0) return [];
+  const sizes: number[] = [];
+  let remaining = total;
+  sizes.push(Math.min(FIRST_PREFETCH_WINDOW, remaining));
+  remaining -= FIRST_PREFETCH_WINDOW;
+  while (remaining > 0) {
+    sizes.push(Math.min(STEADY_PREFETCH_WINDOW, remaining));
+    remaining -= STEADY_PREFETCH_WINDOW;
+  }
+  return sizes;
+}
+
+async function runPrefetchPool<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return;
+  const width = Math.max(1, Math.min(limit, items.length));
+  let cursor = 0;
+  const runners = Array.from({ length: width }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor];
+      cursor += 1;
+      if (item !== undefined) await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
+
+function collectProjectEmailIds(): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const project of getProjectsSnapshot()) {
+    const included = Array.isArray(project.includedEmailIds) ? project.includedEmailIds : [];
+    const excluded = new Set(Array.isArray(project.excludedEmailIds) ? project.excludedEmailIds : []);
+    for (const id of included) {
+      if (!excluded.has(id)) ids.add(id);
+    }
+  }
+  return ids;
+}
 
 interface PipelineEngineDeps {
   rawEngine: CoreEngineAPI;
@@ -46,41 +89,39 @@ async function preingestNewEmails(deps: PipelineEngineDeps, opts?: SyncOptions):
   const total = metas.length;
   opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: 0, total });
   try {
-    for (; done < metas.length; done += 1) {
-      const meta = metas[done];
-      if (meta === undefined) continue;
-      const emailId = await computeEmailId(meta);
-      if (blockedIds.has(emailId)) {
-        opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
-        continue;
-      }
-      processedIds.push(emailId);
-      const existing = await deps.store.emails.get(emailId);
-      if (existing !== undefined && existing.errorCode !== "PartialFetchError") {
-        opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
-        continue;
-      }
-      let raw: RawEmail | null = null;
-      try {
-        raw = await deps.adapter.getRaw(meta.platformMessageId ?? meta.id);
-      } catch (error) {
-        if (isAbortLike(error)) throw error;
-        raw = null;
-      }
-      if (raw === null) {
-        opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
-        continue;
-      }
-      await awaitAdapterPersistence(deps.adapter, emailId, raw.id);
-      const merged: RawEmail = { ...raw, ...meta, id: emailId };
-      const cleaned = resolveStructured(emailId, merged, config.global.blocked_senders);
-      const stored = buildStoredEmail(meta, emailId, merged, cleaned, "pre");
-      const decision = evaluateIgnoreGate(stored, ctx);
-      const email: StoredEmail = decision.ignored
-        ? { ...stored, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined }
-        : stored;
-      await deps.store.emails.put(email);
-      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done + 1, total });
+    for (const size of buildPrefetchWaveSizes(total)) {
+      const wave = metas.slice(done, done + size);
+      const storedEmails: StoredEmail[] = [];
+      await runPrefetchPool(wave, PREFETCH_CONCURRENCY, async (meta) => {
+        const emailId = await computeEmailId(meta);
+        if (blockedIds.has(emailId)) {
+          processedIds.push(emailId);
+          return;
+        }
+        processedIds.push(emailId);
+        const existing = await deps.store.emails.get(emailId);
+        if (existing !== undefined && existing.errorCode !== "PartialFetchError") return;
+        let raw: RawEmail | null = null;
+        try {
+          raw = await deps.adapter.getRaw(meta.platformMessageId ?? meta.id);
+        } catch (error) {
+          if (isAbortLike(error)) throw error;
+          raw = null;
+        }
+        if (raw === null) return;
+        await awaitAdapterPersistence(deps.adapter, emailId, raw.id);
+        const merged: RawEmail = { ...raw, ...meta, id: emailId };
+        const cleaned = resolveStructured(emailId, merged, config.global.blocked_senders);
+        const stored = buildStoredEmail(meta, emailId, merged, cleaned, "pre");
+        const decision = evaluateIgnoreGate(stored, ctx);
+        const email: StoredEmail = decision.ignored
+          ? { ...stored, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined }
+          : stored;
+        storedEmails.push(email);
+      });
+      if (storedEmails.length > 0) await deps.store.emails.bulkPut(storedEmails);
+      done += wave.length;
+      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done, total });
     }
   } catch (error) {
     if (isAbortLike(error)) {
@@ -122,6 +163,7 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       const retriedIds = await retryPartialEmails(deps);
       const result = await deps.rawEngine.syncNew({
         ...opts,
+        projectEmailIds: opts?.projectEmailIds ?? collectProjectEmailIds(),
         onWindowCompleted: async (emailIds) => {
           await finalizePipelineBatch(deps.store, deps.locale, emailIds);
           await opts?.onWindowCompleted?.(emailIds);
@@ -138,8 +180,9 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
     async rerunAI(emailIds, opts) {
       const allowSingleManual = emailIds.length > 0 && emailIds.every((id) => hasManualReprocessContext(id));
       const gate = await applyPreQueueIgnoreGate(deps.store, emailIds, allowSingleManual);
-      const result = await deps.rawEngine.rerunAI(gate.allowedIds, opts);
-      await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds);
+      const rerunOpts = { ...opts, projectEmailIds: opts?.projectEmailIds ?? collectProjectEmailIds() };
+      const result = await deps.rawEngine.rerunAI(gate.allowedIds, rerunOpts);
+      await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds, undefined, { skipReconcile: opts?.skipReconcile === true });
       return result;
     },
     async generateReport(params: GenerateReportParams) {

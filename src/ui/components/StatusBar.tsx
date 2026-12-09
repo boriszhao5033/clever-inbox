@@ -1,13 +1,13 @@
-import { useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
+import { useMemo, useState } from "react";
 import { CircleStop, Loader, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
 import { uiT, type LocaleCode, type StoredEmail } from "../../index";
 import {
-  forceReprocessEmail, forceReprocessEmails, isMailClientEnv, queries, stopActiveJob, useJobState,
+  forceReprocessEmail, forceReprocessEmails, isMailClientEnv, stopActiveJob, useJobState,
 } from "../services/runtime";
 import { useTokenTelemetry } from "../state/tokenStore";
 import { useRateGovernorState } from "../services/llmRateGovernor";
 import { uiActions, useUiState } from "../state/uiStore";
+import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
 
 export interface StatusBarProps {
   locale: LocaleCode;
@@ -37,6 +37,7 @@ function errorReason(locale: LocaleCode, email: StoredEmail): string {
 const stopClass = "ci-btn ci-btn-danger ci-btn-xs";
 const retryClass = "ci-btn ci-btn-xs shrink-0 disabled:cursor-not-allowed disabled:opacity-50";
 const iconClass = "ci-btn ci-btn-icon-xs";
+const EMPTY_EMAILS: readonly StoredEmail[] = [];
 
 export function StatusBar({ locale }: StatusBarProps) {
   const jobState = useJobState();
@@ -46,13 +47,14 @@ export function StatusBar({ locale }: StatusBarProps) {
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [retryingAll, setRetryingAll] = useState(false);
   const drawerOpen = uiState.failedDrawerOpen;
-  const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
+  const data = useWorkspaceLiveData();
   const running = jobState.running;
-  const failed = (emails ?? []).filter((email) =>
+  const emails = data?.emails ?? EMPTY_EMAILS;
+  const failed = useMemo(() => emails.filter((email) =>
     email.errorCode !== undefined ||
     email.status === "failed" ||
     (!running && !email.isIgnored && (email.status === "fetched" || email.status === "tier1_done")),
-  );
+  ), [emails, running]);
   const idleText = jobState.cancelled ? uiT(locale, "sync.stoppedKept") : jobState.errorMessage ?? uiT(locale, jobState.phaseKey);
   const environment = isMailClientEnv ? uiT(locale, "env.mailClient") : uiT(locale, "env.localDemo");
   const usage = uiT(locale, "status.usage", {

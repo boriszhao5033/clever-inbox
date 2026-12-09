@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type Rule } from "../../index";
 import { memoryActions, useMemoryState, type MemoryNote, type MemoryScope } from "../state/memoryStore";
 import { useProjectState, type TrackedProject } from "../state/projectStore";
-import { queries } from "../services/runtime";
+import { useWorkspaceConfig } from "../state/workspaceLiveStore";
 
 type ScopeFilter = "all" | "global" | "chat_only" | "project" | "rule";
 interface Draft { title: string; content: string; scope: MemoryScope; pinned: boolean; }
@@ -48,7 +47,7 @@ export interface MemoryNotepadModalProps {
 export function MemoryNotepadModal({ open, locale, onClose }: MemoryNotepadModalProps) {
   const notes = useMemoryState();
   const projects = useProjectState();
-  const config = useLiveQuery(() => queries.getConfig(), []);
+  const config = useWorkspaceConfig();
   const options = buildScopeOptions(locale, config?.rules ?? [], projects);
   const [filter, setFilter] = useState<ScopeFilter>("all");
   const [editingId, setEditingId] = useState<string | null>(null);

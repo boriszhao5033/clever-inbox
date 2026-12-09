@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { uiT } from "../../index";
+import { defaultStageLabel, isCanonicalEventStage, uiT } from "../../index";
 import type { LocaleCode, PromptStageId, UiKey } from "../../index";
 import { stopActiveJob, useJobState } from "../services/runtime";
 import type { StateChangingTool, ToolProposal } from "../state/chatStore";
@@ -41,6 +41,11 @@ const EVENT_CHAIN_ACTION_KEYS: Record<string, UiKey> = {
   bind_emails: "tool.eventChainAction.bind_emails",
   unbind_emails: "tool.eventChainAction.unbind_emails",
   move_and_reorder: "tool.eventChainAction.move_and_reorder",
+  set_chain_mode: "tool.eventChainAction.set_chain_mode",
+  update_event_node: "tool.eventChainAction.update_event_node",
+  delete_event_node: "tool.eventChainAction.delete_event_node",
+  split_chain: "tool.eventChainAction.split_chain",
+  clean_junk_chains: "tool.eventChainAction.clean_junk_chains",
 };
 const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   pending: "tool.badgePending",
@@ -344,8 +349,9 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
           {operations.map((operation, index) => {
             const action = textOf(operation["action"]);
             const labelKey = EVENT_CHAIN_ACTION_KEYS[action] ?? "tool.eventChainTitle";
-            const target = textOf(operation["chainTitle"]) || textOf(operation["title"]) || textOf(operation["chainId"]) || textOf(operation["projectId"]) || textOf(operation["topicKey"]);
-            const stage = textOf(operation["canonicalStage"]);
+            const target = textOf(operation["chainTitle"]) || textOf(operation["title"]) || textOf(operation["newTitle"]) || textOf(operation["nodeId"]) || textOf(operation["chainId"]) || textOf(operation["sourceChainId"]) || textOf(operation["projectId"]) || textOf(operation["topicKey"]) || textOf(operation["mode"]);
+            const rawStage = textOf(operation["canonicalStage"]);
+            const stage = isCanonicalEventStage(rawStage) ? defaultStageLabel(rawStage, locale) : rawStage;
             return (
               <li key={`ec_${index}`} className="truncate">
                 <span className="font-medium">{uiT(locale, labelKey)}</span>

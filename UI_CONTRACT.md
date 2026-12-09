@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.9 verified / 核心已冻结，v0.1.9 已验证** · Target: **v0.1.9 workspace and Copilot / v0.1.9 工作区与 Copilot**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.10 verified / 核心已冻结，v0.1.10 已验证** · Target: **v0.1.10 workspace and Copilot / v0.1.10 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -541,9 +541,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 ﻿
 ## 7. v0.1.5 Addendum (Historical) / v0.1.5 补充契约（历史）
 
-**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.9 additions are recorded in §11.
+**EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.10 additions are recorded in §12.
 
-**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.9 的新增内容记录在第 11 节。
+**ZH：** 本补充记录已交付的 v0.1.5 接口面，不改变第 2 节冻结的核心契约。六个 `CoreEngineAPI` 命令、`MailAdapter`、数据库结构与 i18n 键集合保持兼容。v0.1.10 的新增内容记录在第 12 节。
 
 ### 7.1 Documentation Index / 文档索引
 
@@ -670,3 +670,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 **EN:** v0.1.9 keeps the frozen core contract and adds flow control and batch-pipeline hardening. `src/core/microBatchPrompts.ts` packs dual-stage batches (Stage 1 up to 8 emails / 28k chars, Stage 2 up to 5 items / 22k chars) and binary-splits partially valid responses down to single-email retries. `src/ui/services/llmRateGovernor.ts` adds the `ApiRateProfile` selector, per-endpoint request/token sliding windows, AIMD concurrency, a `Retry-After` cooldown barrier, and immediate fatal 401/402/403 pause. `CoreEngineAPI.syncNew` accepts `onWindowCompleted`, `background`, and `bypassSoftCap`. The active-job watchdog is 180s and heartbeat-refreshed. Initial sync keeps the newest 24-message window first, and pause/interruption/fatal runs preserve completed plus pending equals the original candidates. `DataRepairPauseReason` gains `"fatal_error"`, and `DataRepairCheckpointRecord` gains `bypassSoftCap` and `fatalErrorMessage`.
 
 **ZH：** v0.1.9 保持冻结的核心契约，并加入流控与批量流水线加固。`src/core/microBatchPrompts.ts` 负责双阶段批量打包（初筛每批最多 8 封 / 2.8 万字符，深提取每批最多 5 条 / 2.2 万字符），并对部分有效的响应二分拆分直至单封重试。`src/ui/services/llmRateGovernor.ts` 新增 `ApiRateProfile` 选择器、按端点的请求/令牌滑动窗口、AIMD 并发、`Retry-After` 冷却屏障，以及 401/402/403 立即致命暂停。`CoreEngineAPI.syncNew` 新增 `onWindowCompleted`、`background` 与 `bypassSoftCap`。活动任务看门狗为 180 秒并由心跳刷新。首次同步优先完成最新 24 封的热窗口，暂停、中断与致命错误下保持“已完成 + 待处理 = 原始候选数”。`DataRepairPauseReason` 新增 `"fatal_error"`，`DataRepairCheckpointRecord` 新增 `bypassSoftCap` 与 `fatalErrorMessage`。
+
+## 12. v0.1.10 Addendum / v0.1.10 补充契约
+
+**EN:** v0.1.10 keeps the frozen core contract and adds prompt-version migration, throughput, live repair remount, event-chain management, and incremental inbox rendering. `PromptPolicyRecord` gains `factoryVersion?: string`; `FACTORY_PROMPT_VERSION = "2026.12.v3"`; `migratePromptPolicies()` upgrades untouched default rows and flags outdated custom rows without rewriting them; `syncOutdatedPromptPoliciesToDefault()` resets flagged stages. Stage 1 adds `tags` and `needs_deep_extraction`, and fast-tracked items carry `ext.fast_tracked` with zero Stage 2 calls. `Tier2OutputSchema` accepts null event-chain fields and preserves a null `canonical_stage`. `buildActiveEventChainsCatalog` ranks batch-relevant chains within 25 entries and under 800 tokens. The rate governor defaults to `turbo` (pacing 0, initial concurrency 6, max 8, unlimited RPM) while `steady` remains the 45 req/min option. `read_event_chains` reports the active `event_chain_mode` and `nodeId` values. `propose_event_chain_update` now accepts `set_chain_mode`, `update_event_node`, `delete_event_node`, `split_chain`, and `clean_junk_chains` in addition to the existing operations, with full apply/undo restoring chains, nodes, projects, and `global.event_chain_mode`. `hydrateDataRepairCheckpoint` leaves a running checkpoint as `"running"`, and `InboxListPane` mounts 50 cards for large mailboxes and appends on scroll. Packaging produces `clever-inbox-v0.1.10.xpi`.
+
+**ZH：** v0.1.10 保持冻结的核心契约，并加入提示词版本迁移、吞吐、修复页重挂载、事件链管理与首页增量渲染。`PromptPolicyRecord` 新增 `factoryVersion?: string`；`FACTORY_PROMPT_VERSION = "2026.12.v3"`；`migratePromptPolicies()` 升级未改动的默认行并标记过期的自定义行而不改写其内容；`syncOutdatedPromptPoliciesToDefault()` 将标记的阶段恢复为默认。初筛新增 `tags` 与 `needs_deep_extraction`，快速通道条目携带 `ext.fast_tracked` 且不发起深提取请求。`Tier2OutputSchema` 接受可空的事件链字段并保留空的 `canonical_stage`。`buildActiveEventChainsCatalog` 在 25 条与 800 词元预算内优先召回与批次相关的链。限流守护默认 `turbo`（无节奏等待、初始并发 6、上限 8、RPM 不限），`steady` 仍为每分钟 45 次的保护档。`read_event_chains` 输出当前 `event_chain_mode` 与 `nodeId`。`propose_event_chain_update` 在既有操作之外新增 `set_chain_mode`、`update_event_node`、`delete_event_node`、`split_chain` 与 `clean_junk_chains`，撤销会完整恢复链、节点、专项与 `global.event_chain_mode`。`hydrateDataRepairCheckpoint` 不会把运行中的断点改为中断状态，`InboxListPane` 对大型邮箱先挂载 50 张卡片并在滚动时续载。打包产物为 `clever-inbox-v0.1.10.xpi`。

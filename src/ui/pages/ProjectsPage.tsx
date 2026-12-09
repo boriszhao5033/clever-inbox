@@ -8,6 +8,7 @@ import {
   uiT,
   type CanonicalEventStage,
   type EventChainRecord,
+  type EventChainGenerationMode,
   type EventChainSortMode,
   type EventNodeRecord,
   type ExtractedItem,
@@ -24,8 +25,16 @@ import { ResizablePane } from "../components/ResizablePane";
 import { TagBadgeGroup } from "../components/TagBadgeGroup";
 import { TagColorPicker } from "../components/TagColorPicker";
 import { VerifiedFieldPill } from "../components/VerifiedFieldPill";
-import { addStandaloneEventNode, createEventChain, solidifyChainSort } from "../services/eventChainService";
-import { queries, store } from "../services/runtime";
+import {
+  addStandaloneEventNode,
+  cleanJunkEventChains,
+  createEventChain,
+  previewJunkEventChains,
+  solidifyChainSort,
+  sortEventNodesChronologically,
+  type JunkEventChainPreview,
+} from "../services/eventChainService";
+import { queries, store, updateGlobalPreferences } from "../services/runtime";
 import { mergeEmailItemsWithOverride, useManualOverrides } from "../state/manualOverrideStore";
 import { projectActions, resolveProjectEmails, useProjectState } from "../state/projectStore";
 import { uiActions, useUiState } from "../state/uiStore";
@@ -57,6 +66,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   const [quickChainId, setQuickChainId] = useState("");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickNote, setQuickNote] = useState("");
+  const [junkPreview, setJunkPreview] = useState<JunkEventChainPreview[] | null>(null);
   const [, setRevision] = useState(0);
   const onChanged = (): void => { setRevision((value) => value + 1); };
 
@@ -98,6 +108,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
     const bucket = nodesByChain.get(node.chainId);
     if (bucket === undefined) nodesByChain.set(node.chainId, [node]); else bucket.push(node);
   }
+  for (const [chainId, chainNodes] of nodesByChain) nodesByChain.set(chainId, sortEventNodesChronologically(chainNodes, "asc"));
   const projectStatuses = new Map<string, ProjectEffectiveStatus>();
   for (const entry of projects) {
     projectStatuses.set(entry.id, computeProjectEffectiveStatus(
@@ -165,6 +176,36 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
     onChanged();
   }
 
+  async function openJunkPreview(): Promise<void> {
+    const preview = await previewJunkEventChains(store);
+    setJunkPreview(preview);
+  }
+  async function confirmJunkCleanup(): Promise<void> {
+    await cleanJunkEventChains(store);
+    setJunkPreview(null);
+    onChanged();
+  }
+  function setChainMode(mode: EventChainGenerationMode): void {
+    void updateGlobalPreferences({ event_chain_mode: mode });
+  }
+  function renderModeToolbar(prefix: "settings" | "projects"): JSX.Element {
+    const value: EventChainGenerationMode = config?.global.event_chain_mode ?? "auto";
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.modeLabel")}</span>
+        <select
+          data-testid={prefix === "settings" ? "settings-event-chain-mode-select" : "projects-event-chain-mode-select"}
+          value={value}
+          onChange={(event) => setChainMode(event.target.value === "update_only" ? "update_only" : "auto")}
+          className={FIELD}
+        >
+          <option value="auto">{uiT(locale, "chains.modeAuto")}</option>
+          <option value="update_only">{uiT(locale, "chains.modeUpdateOnly")}</option>
+        </select>
+        <button type="button" data-testid="clean-junk-chains-btn" className={BUTTON} onClick={() => void openJunkPreview()}>{uiT(locale, "chains.cleanJunk")}</button>
+      </div>
+    );
+  }
   function renderSortToolbar(): JSX.Element {
     return (
       <div className="flex flex-wrap items-center gap-1">
@@ -232,6 +273,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                 <div className="flex flex-wrap items-center gap-1">
                   <button type="button" data-testid="new-event-chain-btn" className={BUTTON} onClick={() => setCreatingChain((value) => !value)}>{uiT(locale, "chains.newChain")}</button>
                   <button type="button" className={BUTTON} onClick={() => setQuickAddOpen((value) => !value)}>{uiT(locale, "chains.addStandalone")}</button>
+                  {renderModeToolbar("projects")}
                   {renderSortToolbar()}
                 </div>
               </div>
@@ -301,6 +343,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                 <div className="flex flex-wrap items-center gap-1">
                   <button type="button" data-testid="new-event-chain-btn" className={BUTTON} onClick={() => setCreatingChain((value) => !value)}>{uiT(locale, "chains.newChain")}</button>
                   <button type="button" className={BUTTON} onClick={() => setQuickAddOpen((value) => !value)}>{uiT(locale, "chains.addStandalone")}</button>
+                  {renderModeToolbar("projects")}
                   {renderSortToolbar()}
                 </div>
               ) : null}
@@ -318,6 +361,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                   emailsById={emailsById}
                   sortMode={sortMode}
                   viewProjectId={project.id}
+                  outputLanguage={outputLanguage}
                   onChanged={onChanged}
                 />
               ) : (
@@ -360,6 +404,37 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
           </>
         )}
       </div>
+      {junkPreview !== null ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-3" role="dialog" aria-modal="true">
+          <div data-testid="junk-chains-cleanup-modal" className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)]">
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-3 py-2">
+              <h2 className="text-sm font-semibold">{uiT(locale, "chains.cleanJunkTitle")}</h2>
+              <span className="text-[11px] ci-text-muted">{uiT(locale, "chains.cleanJunkPreview", { count: junkPreview.length })}</span>
+            </header>
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto ci-scroll p-3 text-[11px]">
+              {junkPreview.length === 0 ? <p className="ci-text-muted">{uiT(locale, "chains.cleanJunkEmpty")}</p> : null}
+              {junkPreview.map((entry) => {
+                const reason = entry.reason === "empty_ghost"
+                  ? uiT(locale, "chains.cleanJunkReasonEmpty")
+                  : entry.reason === "duplicate_shell"
+                    ? uiT(locale, "chains.cleanJunkReasonDuplicate")
+                    : uiT(locale, "chains.cleanJunkReasonSingle");
+                return (
+                  <div key={entry.chain.id} className="flex items-center justify-between gap-2 border border-[var(--ci-border-subtle)] p-1">
+                    <span className="min-w-0 truncate font-medium">{entry.chain.title}</span>
+                    <span className="shrink-0 ci-text-muted">{reason}</span>
+                  </div>
+                );
+              })}
+              <p className="mt-2 ci-text-muted">{uiT(locale, "chains.cleanJunkSafety")}</p>
+            </div>
+            <footer className="flex shrink-0 justify-end gap-1 border-t border-[var(--ci-border-default)] px-3 py-2">
+              <button type="button" className={BUTTON} onClick={() => setJunkPreview(null)}>{uiT(locale, "chains.cancel")}</button>
+              <button type="button" data-testid="confirm-clean-junk-chains-btn" className="ci-btn ci-btn-danger ci-btn-sm" disabled={junkPreview.length === 0} onClick={() => void confirmJunkCleanup()}>{uiT(locale, "chains.confirmCleanJunk")}</button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

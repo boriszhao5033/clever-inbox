@@ -30,6 +30,7 @@ export const uiWorkspaceZh = {
   "inbox.ignoredGroup": "已忽略邮件（{count}）",
   "inbox.emptyFiltered": "当前筛选条件下没有邮件。",
   "inbox.searchPlaceholder": "搜索发件人、主题或关键词",
+  "inbox.showMore": "显示更多（已显示 {shown} / {total}）",
   "inbox.lockedBadge": "已人工锁定",
   "inbox.unmatched": "未分类",
   "detail.emptySelect": "未选择邮件 · 从左侧列表点击任意邮件查看详情",

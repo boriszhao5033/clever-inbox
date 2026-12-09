@@ -1,8 +1,16 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.9. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.10. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.9
+## What's New in v0.1.10
+
+- **Default instructions upgrade on their own:** When the app ships improved built-in guidance, any stage you never edited is refreshed automatically and quietly. If you have written your own instructions, they are kept exactly as written; a clear notice tells you a newer built-in version is available, lets you compare the two, and lets you switch to the new version with one click when you are ready.
+- **A much faster first full organize and data repair:** Many messages are now handled at the same time with no artificial waiting. Ordinary promotions, settled receipts, and expired verification codes are finished in one quick step, while only genuinely detailed mail goes through deeper reading. A gentler protection option capped at 45 requests per minute is still available for free keys that need it.
+- **Data repair keeps running when you change pages:** Leaving the Data Repair area no longer interrupts it. When you come back, the live progress, counters, and controls are still there and continue exactly where they are.
+- **Richer event chain tools:** Choose whether the app discovers and updates event chains automatically or only updates chains you already have. View every chain strictly from oldest to newest or newest to oldest. Build a chain from a single email and let the app pull in closely related messages, open a detailed management window to change a node's date and time, add or remove linked mail, split one chain into two, merge several chains, and clean up empty or single-message clutter with one click.
+- **A Home page that opens instantly with thousands of messages:** The list shows the newest fifty messages first and quietly loads more as you scroll, so a mailbox with several thousand messages opens right away. Changing a search or account view returns to the top of the results almost instantly.
+
+### Carried over from v0.1.9
 
 - **Read mail right away on first import:** The first organize imports your local mail immediately so you can read and search it, then organizes from the newest message to the oldest so the last one to two weeks are ready first. If it is interrupted, it resumes automatically next time.
 - **Faster multi-message processing:** Similar messages are grouped into a batch, which dramatically cuts network round-trips and finishes sooner. If one unusual message cannot be read, it is handled on its own without disturbing the rest of its batch.
@@ -12,13 +20,11 @@
 
 ### Carried over from v0.1.8
 
-
 - **Much faster data repair:** A repair now checks many messages in parallel and skips anything that already meets your current instructions, so it finishes far sooner and uses less of your daily allowance.
 - **Accurate progress:** The progress bar shows exactly how many messages are done out of the real current scope, with a precise percentage, even after you change a filter partway through.
 - **No accidental changes while repairing:** While a repair is running or paused, the scope, account, mode, and manual-lock switch lock automatically so you cannot misfire.
 - **See the model in use:** The Data Repair area clearly shows which model is actually handling the audit and deep extraction right now.
 - **Save and resume:** Switching pages, reaching the daily usage reminder, or pressing pause saves your progress automatically. You can continue later in one click or discard it. The right-hand AI assistant can continue the last unfinished repair too.
-
 ## 1. Quick Start and the Four-Step First-Run Guide
 
 On first launch, Clever Inbox opens a four-step guide so you can get ready in a few minutes.
@@ -84,6 +90,7 @@ Common shortcuts:
 - Drag the horizontal handle at the bottom of the briefing to raise or tighten its height; double-click the handle to restore the default height.
 - When the briefing is expanded or taller, scroll down the whole Home page to browse and operate the three-pane mail workspace below.
 - The mail list and mail detail are never squeezed, and scrolling stays smooth.
+- The list opens with the newest fifty messages and quietly adds more as you scroll near the bottom, so a mailbox with thousands of messages opens instantly; changing the search text or account returns the list to the top almost immediately.
 
 - The priority radar collapses to a single line when nothing urgent needs attention, expands when urgent mail arrives, and can be resized with the drag handle.
 - Dismissed radar items stay hidden on the next visit until you clear the dismissed list.
@@ -186,6 +193,10 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - Add or remove columns, hide or order columns, and add or remove linked mail manually.
 
 - Each tracked matter can show a progress timeline that combines mail updates with offline progress.
+- Choose between automatic event discovery and update-only mode; in update-only mode new follow-up mail is added to an existing chain but no brand-new chain is created.
+- Every chain can be viewed strictly in time order, oldest to newest or newest to oldest, and each mail keeps its own distinct subject line inside the chain.
+- Build a chain from a single email and let the app pull in closely related messages, or open the detailed management window to change a node's date and time, add or remove linked mail, split one chain into two, or merge several chains.
+- Clean up empty or single-message clutter with one click; mail in the mail client is never touched.
 - Use clear status badges to see what is urgent, active, mostly done, or completed; matters with no activity for 14 days are marked.
 - Give each project its own color so it is easy to recognize across the workspace.
 
@@ -203,6 +214,7 @@ The following mail is skipped automatically during sync, batch rerun, and both t
 ## 9. Top Soft Usage Limit and One-Click Reset
 
 - Settings provides a daily soft limit for successful calls.
+- The fastest request profile is the default and runs without artificial pacing; if a free key needs protection, a gentler profile of at most 45 requests per minute is still available.
 - When the limit is reached, background calls pause automatically and the top bar shows a gentle notice.
 - You can:
   - click Reset Today's Count and Continue;
@@ -212,7 +224,7 @@ The following mail is skipped automatically during sync, batch rerun, and both t
 
 ### 10.1 Export External Knowledge Files
 
-- Export `.md` or `.json` files for notes tools or external large-model analysis.
+- Export Markdown files for notes tools or external large-model analysis.
 - Exports never contain keys.
 - Filter by time, account, tag, or sender first, then export the needed range.
 
@@ -273,7 +285,7 @@ In the Data Center you can choose the repair scope by time range, by a specific 
 - Smart layered audit and repair: checks from quick screening upward through deep extraction and tags. Messages that already comply with your current instructions are skipped without extra usage, so only the parts that truly need work are repaired.
 - Full re-clean: reprocesses the chosen scope completely under your current instructions.
 
-You can stop at any time and every completed repair is kept. **Data Repair only updates message extraction results and tags. It never alters any briefing that has already been generated, and it never touches original mail in the mail client.**
+You can stop at any time and every completed repair is kept. Switching to another page no longer interrupts a repair: return at any time and the live progress and controls are right where you left them. Routine promotions, settled receipts, and expired verification codes are finished in one quick step, while only genuinely detailed mail goes through deeper reading. **Data Repair only updates message extraction results and tags. It never alters any briefing that has already been generated, and it never touches original mail in the mail client.**
 
 ### 10.8 Tag Cleanup
 

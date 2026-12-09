@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.9
+**Version / 版本:** v0.1.10
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -109,6 +109,17 @@ interface PromptPolicyRecord {
 - **180s heartbeat-driven watchdog.** The active-job watchdog is raised to 180s and refreshed by `monitoredFetch`, governor sleep heartbeats, and per-email and per-window progress, so slow but healthy runs are never falsely aborted.
 - **Newest-first decoupled initial sync.** New mail is ingested locally first for immediate reading and search, then windows are processed strictly `receivedAt DESC` (first window 24, then 32) so the hot recent window finalizes first. Already `tier2_done` mail is never re-sent on resume because `prepareEmail` returns terminal for it.
 - **Zero-loss checkpoint retention.** User pause, soft-cap pause, interruption, and fatal authentication or billing errors persist pending/completed/failed ids; in-flight cancelled writes are restored from pre-repair snapshots, so completed plus pending always equals the original candidate set. `bypassSoftCap` is stored on the checkpoint and defaults to on for manual batch runs, while background auto-sync still yields to active repairs.
+
+### 1.10 v0.1.10 Runtime Additions / v0.1.10 运行时新增
+
+- **Factory prompt version migration.** `FACTORY_PROMPT_VERSION = "2026.12.v3"`. `PromptPolicyRecord` gains `factoryVersion?: string`. `CleverInboxStore.migratePromptPolicies()` upgrades untouched `source: "default"` rows to the current factory directive and version, returns `upgradedStages`, and flags outdated `manual` or `copilot` rows in `outdatedCustomStages` without touching their text. `PromptPolicySection` shows `prompt-factory-update-banner`, a factory diff, and `prompt-factory-sync-all-btn`, which calls `syncOutdatedPromptPoliciesToDefault()` and returns those stages to `source: "default"`.
+- **Stage 1 fast-track routing.** `Tier1AtomicEvent` adds `tags?: string[]` and `needs_deep_extraction?: boolean`. Promotions, settled receipts, verification codes older than 15 minutes, and routine low-priority notices with `needs_deep_extraction: false` commit directly as `ExtractedItem` with `ext.fast_tracked = true`, a BLUF summary, sanitized `ext.extra_tags`, and zero Stage 2 requests. Mail that belongs to an active chain or matches a custom-field rule never fast-tracks.
+- **Nullable Stage 2 event-chain envelope.** `Tier2OutputSchema` accepts `topic_key: null`, `chain_title: null`, `canonical_stage: null`, `status_label: null`, and `residual_note: null`; a null stage stays null and is never defaulted to `"active"`.
+- **Contextual active event-chain recall.** `buildActiveEventChainsCatalog` accepts `batchEmails` and returns at most 25 chains, ranked by bound email, project, sender organization, and subject overlap, inside a budget below 800 estimated tokens (about 2,800 characters).
+- **`turbo` default rate governor.** `ApiRateProfile` defaults to `turbo`: unlimited requests and tokens per minute, `pacingMs = 0`, initial concurrency 6, maximum 8. A real HTTP 429/503/529 halves concurrency down to 1, honors `Retry-After` and `retry-after-ms`, and recovers by adding one after three consecutive successes. `steady` remains the optional 45 requests-per-minute protection profile.
+- **`read_event_chains` additions.** Results now include the active `event_chain_mode` (`auto` or `update_only`), and every progress line carries `nodeId=...` so the Copilot can pass it to `update_event_node` or `delete_event_node`.
+- **Full event-chain operation surface.** `propose_event_chain_update` accepts all 16 supported event-chain capabilities (15 action names, because `create_chain` covers both blank creation and seed-email creation with related backfill): `add_standalone_event`, `update_chain_status`, `update_project_status`, `create_chain`, `rename_chain`, `archive_chain`, `merge_chains` (single or multi-source), `bind_emails`, `unbind_emails`, `move_and_reorder`, `set_chain_mode`, `update_event_node`, `delete_event_node`, `split_chain`, and `clean_junk_chains`. Undo restores every chain, every node, project state, and `global.event_chain_mode`.
+
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **13** registered tools.
@@ -456,16 +467,26 @@ Behavior:
       | "merge_chains"
       | "bind_emails"
       | "unbind_emails"
-      | "move_and_reorder";
+      | "move_and_reorder"
+      | "set_chain_mode"
+      | "update_event_node"
+      | "delete_event_node"
+      | "split_chain"
+      | "clean_junk_chains";
     // add_standalone_event: chainId? | topicKey? | chainTitle? | projectId? | title | note? | occurredAt? | canonicalStage? | statusLabel? | residualNote?
-    // update_chain_status: chainId? | topicKey? | canonicalStage | statusLabel? | residualNote?
+    // update_chain_status: chainId? | topicKey? | canonicalStage | statusLabel? | residualNote? | color?
     // update_project_status: projectId | canonicalStage | "auto" | statusLabel? | color?
-    // create_chain: title | topicKey? | projectId? | canonicalStage? | statusLabel? | residualNote? | initialNote?
+    // create_chain: title | topicKey? | projectId? | canonicalStage? | statusLabel? | residualNote? | initialNote? | seedEmailId? | emailIds? | autoBackfillRelated?
     // rename_chain: chainId | title
     // archive_chain: chainId | archived?
-    // merge_chains: sourceChainId | targetChainId | mergedTitle?
+    // merge_chains: sourceChainId | sourceChainIds? | targetChainId | mergedTitle?
     // bind_emails / unbind_emails: chainId | emailIds
     // move_and_reorder: chainId? | projectId? | targetProjectId? | manualRank?
+    // set_chain_mode: mode ("auto" | "update_only")
+    // update_event_node: nodeId | title? | note? | occurredAt? | canonicalStage? | statusLabel? | residualNote?
+    // delete_event_node: nodeId
+    // split_chain: sourceChainId | nodeIds? | emailIds? | newTitle | newTopicKey? | canonicalStage? | statusLabel? | projectId? | color?
+    // clean_junk_chains: chainIds? (empty or omitted cleans every previewed junk chain)
     [key: string]: unknown;
   }>;
 }
@@ -729,11 +750,12 @@ interface PromptPolicyRecord {
   version: number;
   updatedAt: number;
   source: "default" | "manual" | "copilot" | "rollback";
+  factoryVersion?: string;
 }
 ```
 
 - Stored in `CleverInboxDB.prompt_policies` with `&stage` as the primary key and an `updatedAt` index.
-- `getPromptPolicy(stage)`, `listPromptPolicies()`, `savePromptPolicy(stage, directive, source)`, `resetPromptPolicy(stage)`, and `resetAllPromptPolicies()` are the store surface. Saving increments `version`; reset returns the factory directive.
+- `getPromptPolicy(stage)`, `listPromptPolicies()`, `savePromptPolicy(stage, directive, source)`, `resetPromptPolicy(stage)`, `resetAllPromptPolicies()`, `migratePromptPolicies()`, and `acknowledgePromptFactoryVersion(stage?)` are the store surface. Saving increments `version`; reset returns the factory directive. Default rows whose `factoryVersion` differs from `FACTORY_PROMPT_VERSION` are upgraded in place; custom rows are only flagged, never rewritten.
 - `restorePromptPoliciesSnapshot(partial)` is used by checkpoint restore and chat rollback; it rewrites only the provided stages and preserves the record shape.
 - Directives never contain secrets. Forged untrusted-email fence markers are stripped on save.
 
@@ -841,7 +863,9 @@ The distilled block is injected only for the Tier 1 prompt when triggered.
       "excerpt": "string",
       "importance_score": 1,
       "matched_rule_id": "rule_id_or_null",
-      "link_keys": ["LINK_1"]
+      "link_keys": ["LINK_1"],
+      "tags": ["concise", "semantic"],
+      "needs_deep_extraction": false
     }
   ]
 }
@@ -865,7 +889,7 @@ The distilled block is injected only for the Tier 1 prompt when triggered.
 
 - Runs when `importance_score >= tier2_threshold` or the matched rule has `override_spam`.
 - Sees only the matched rule's `custom_fields` (or the default summary schema).
-- Optional event-chain-aware fields may be returned: `tags` (sanitized and capped), `topic_key`, `chain_title`, `canonical_stage`, `status_label`, and `residual_note`. Unknown or invalid values are ignored.
+- Optional event-chain-aware fields may be returned: `tags` (sanitized and capped), `topic_key`, `chain_title`, `canonical_stage`, `status_label`, and `residual_note`. Every event-chain field is nullable, and a null `canonical_stage` is preserved as null rather than defaulted. Unknown or invalid values are ignored.
 - Summary style is BLUF (bottom line up front): start with the fact, never with meta-narration such as “This email is about…”. Banned Chinese shells include “这是一封…”, “本邮件…”, “该邮件通知…”. Routine notices are one sentence of 15–35 characters; action mail is one or two sentences, at most 60 characters.
 - Fields with `exact_verify: true` must pass a normalized substring check against `rawPlainText` (`verified` / `mismatch` / `skipped`).
 

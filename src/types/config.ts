@@ -30,6 +30,9 @@ export const DisplayModeSchema = z.enum([
 ]);
 export type DisplayMode = z.infer<typeof DisplayModeSchema>;
 
+export const EventChainGenerationModeSchema = z.enum(["auto", "update_only"]);
+export type EventChainGenerationMode = z.infer<typeof EventChainGenerationModeSchema>;
+
 export const RuleSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -56,6 +59,7 @@ export const GlobalConfigSchema = z.object({
   included_folder_types: z.array(z.string()).default(["inbox"]),
   blocked_senders: z.array(z.string()).default([]),
   max_tags_per_email: z.number().int().min(10).max(60).default(25),
+  event_chain_mode: EventChainGenerationModeSchema.default("auto"),
 });
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
 
@@ -124,6 +128,7 @@ export interface PromptPolicyRecord {
   version: number;
   updatedAt: number;
   source: PromptUpdateSource;
+  factoryVersion?: string;
 }
 
 export interface GlobalCheckpointRecord {

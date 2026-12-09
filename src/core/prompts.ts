@@ -125,8 +125,10 @@ export const Tier1AtomicEventSchema = z.object({
   importance_score: z.number().min(1).max(10),
   matched_rule_id: z.string().nullable().default(null),
   link_keys: z.array(z.string()).default([]),
+  tags: z.array(z.string()).optional().default([]),
+  needs_deep_extraction: z.boolean().optional(),
 });
-export type Tier1AtomicEvent = z.infer<typeof Tier1AtomicEventSchema>;
+export type Tier1AtomicEvent = z.input<typeof Tier1AtomicEventSchema>;
 
 export const Tier1OutputSchema = z.object({
   is_pure_spam: z.boolean(),
@@ -241,6 +243,7 @@ export interface PromptBuildOptions {
   bootstrapPrompt?: string;
   nowIso?: string;
   activeEventChains?: string;
+  standardTagPool?: string;
 }
 
 interface ResolvedNow {
@@ -318,6 +321,10 @@ export function buildTier1Messages(
   if (bootstrapPrompt.trim().length > 0) {
     header.push(`Initial user organization guidance:\n${sanitizeEditableDirective(bootstrapPrompt)}`);
   }
+  const standardTagPool = (opts?.standardTagPool ?? "").trim();
+  if (standardTagPool.length > 0) {
+    header.push(`Preferred existing standard tags (reuse when applicable before coining new tags): ${standardTagPool}`);
+  }
   const directive = interpolatePromptVariables(
     resolveEffectiveDirective("stage1_screening", opts?.directive, config.global.output_language),
     vars,
@@ -326,7 +333,7 @@ export function buildTier1Messages(
     PREPROCESS_INPUT_GUIDE,
     "Preserve LINK_n keys in link_keys verbatim; never invent URLs or link keys.",
     injectionNotice(token),
-    'Return ONLY JSON: {"is_pure_spam": boolean, "atomic_events": [{"temp_title": string, "excerpt": string, "importance_score": 1-10, "matched_rule_id": string|null, "link_keys": string[]}]}.',
+    'Return ONLY JSON: {"is_pure_spam": boolean, "atomic_events": [{"temp_title": string, "excerpt": string, "importance_score": 1-10, "matched_rule_id": string|null, "link_keys": string[], "tags": string[], "needs_deep_extraction": boolean}]}.',
     buildOutputLanguageLock(config.global.output_language),
   ];
   const system = [...header, directive, ...envelope].join("\n\n");
@@ -346,6 +353,7 @@ export function buildTier2Messages(
 ): ChatMessage[] {
   const { token, block } = makeUntrustedBlock(`Event excerpt:\n${event.excerpt}\n\nEmail:\n${email.cleanMarkdown}`);
   const customFields = rule?.custom_fields ?? [];
+  const standardTagPool = (opts?.standardTagPool ?? "").trim();
   const schema = JSON.stringify({
     title: "string",
     summary: "string",
@@ -353,11 +361,13 @@ export function buildTier2Messages(
     deadline: "string or null",
     action_url: "LINK_n token or URL or null",
     fields: "object keyed by custom field key",
-    tags: "optional string[] of concise semantic tags",
-    topic_key: "normalized slug for the ongoing affair, or null",
-    chain_title: "short human-readable chain title, or null",
-    canonical_stage: "urgent | active | planning | mostly_done | completed",
-    status_label: "Chinese 3-7 chars or English 1-3 words",
+    tags: standardTagPool.length > 0
+      ? `2-5 concise semantic tags; reuse preferred existing standard tags (${standardTagPool}) when applicable, otherwise coin new tags`
+      : "2-5 concise semantic tags",
+    topic_key: "normalized slug ONLY for multi-step ongoing affairs, or null for standalone mail (OTP, single settled receipt, promo, routine single notice)",
+    chain_title: "short human-readable chain title when topic_key is non-null, or null",
+    canonical_stage: "urgent | active | planning | mostly_done | completed | null (MUST be null when topic_key is null)",
+    status_label: "Chinese 3-7 chars or English 1-3 words when canonical_stage is non-null, or null",
     residual_note: "remaining restriction when mostly_done, or null",
   });
   const now = resolveNow(opts?.nowIso ?? nowIso);

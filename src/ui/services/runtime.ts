@@ -268,6 +268,9 @@ export async function updateGlobalPreferences(changes: Partial<GlobalConfig>, su
 export function useJobState(): JobState {
   return useSyncExternalStore(subscribeJob, jobSnapshot, jobSnapshot);
 }
+export function subscribeJobState(listener: () => void): () => void {
+  return subscribeJob(listener);
+}
 export async function runReportJob(params: GenerateReportParams): Promise<StoredReport | null> {
   if (jobState.running || isCleanupRunning()) return null;
   return trackActiveJobPromise(runReportJobBody(params));

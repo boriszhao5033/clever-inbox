@@ -3,7 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { t, type LocaleCode } from "../index";
 import App from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
-import { DETECTED_BROWSER_LOCALE, queries } from "./services/runtime";
+import { DETECTED_BROWSER_LOCALE, queries, store } from "./services/runtime";
+import { hydrateDataRepairCheckpoint, isDataRepairRunning } from "./services/dataRepairEngine";
 
 function StartupError({ locale, message }: { locale: LocaleCode; message: string }): JSX.Element {
   const isZh = locale.toLowerCase().startsWith("zh");
@@ -42,6 +43,14 @@ export async function mountApp(container: HTMLElement): Promise<Root> {
   const locale = DETECTED_BROWSER_LOCALE;
   try {
     await queries.getConfig();
+    await store.migratePromptPolicies();
+    if (!isDataRepairRunning()) {
+      try {
+        await hydrateDataRepairCheckpoint(store);
+      } catch {
+        /* checkpoint hydration must never block startup */
+      }
+    }
   } catch (error) {
     const root = createRoot(container);
     root.render(<StartupError locale={locale} message={startupMessage(error)} />);

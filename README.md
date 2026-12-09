@@ -2,7 +2,7 @@
 
 [简体中文](./README.zh-CN.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md) | [UI Contract](./UI_CONTRACT.md)
 
-**Version:** v0.1.9 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
+**Version:** v0.1.10 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
 
 ## Overview
 
@@ -10,7 +10,7 @@
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
 
-## What changed from v0.1.1 to v0.1.9
+## What changed from v0.1.1 to v0.1.10
 
 | Version | Milestone |
 | --- | --- |
@@ -23,22 +23,23 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 | v0.1.7 | **Phase 5.6:** tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening for cleanup, rollback, backup, and Copilot output. |
 | v0.1.8 | **Phase 5.7:** parallel data repair with a three-worker pool and deterministic pre-check skip, Dexie v9 persistent resume checkpoints, precise scope-aligned progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, and the four-dimension v1.0 technical freeze audit across code, interaction, AI reachability, and docs. |
 | v0.1.9 | **Phase 5.8:** dual-stage adaptive micro-batching (`src/core/microBatchPrompts.ts`) that batches up to 8 emails / 28k chars in Stage 1 and 5 items / 22k chars in Stage 2 with binary-split fallback, a proactive per-endpoint LLM rate governor (`src/ui/services/llmRateGovernor.ts`) with sliding request/token windows, AIMD concurrency, `Retry-After` cooldown and fatal 401/402/403 pause, a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption and fatal errors. |
+| v0.1.10 | **Phase 5.9:** factory prompt migration (`2026.12.v3`) with a factory-update banner and one-click sync, Stage 1 `tags` and `needs_deep_extraction` fast-track routing with zero Stage 2 calls for promos, settled receipts, expired codes, and routine notices, contextual `active_event_chains` recall within 25 chains and under 800 tokens, a `turbo` default rate governor, live Data Repair remount hydration, dual-mode event chains with strict chronological nodes, manage/split/merge/clean tools, and full Copilot undo, and 50-card incremental inbox rendering for 4,200+ messages. |
 
 ## Workspace & Copilot Capabilities
 
-- **Home** — Adjustable Today Briefing with collapse, fit-content, and drag-to-resize; smooth whole-page scrolling; three-pane mail workspace; split mail detail with left/right and top/bottom resizing. A calmer priority radar auto-collapses when nothing urgent is waiting and remembers dismissed items.
+- **Home** — Adjustable Today Briefing with collapse, fit-content, and drag-to-resize; smooth whole-page scrolling; three-pane mail workspace; split mail detail with left/right and top/bottom resizing. A calmer priority radar auto-collapses when nothing urgent is waiting and remembers dismissed items. Lists load 50 cards at a time and append on scroll, so mailboxes with thousands of messages stay responsive.
 - **Reading** — Clean Layout with tables, calendar invites, attachments, and folded quotes; Original Mail safe sandbox with remote images blocked by default and a plain-text fallback. Cleaned-view translation is available on demand and cached locally.
 - **Items** — BLUF summaries, verified/mismatch field pills with copy, micro summaries for ordinary notices, and manual correction with user locks.
 - **Search & Filters** — Local multi-word fuzzy search plus combined rule, category, priority, sender, date, attachment, and manual-lock filters.
 - **Rules** — Form-based rule CRUD, colors, priorities, display modes, extraction fields, historical impact preview, and one-step rollback. Briefing tags use adaptive rule or project colors, with an optional fixed prefix.
-- **Projects** — Project-set tree grouping, ignored-project folding, timeline and comparison-table views, protected inline edits, and manual column/email management. Event timelines combine mail updates with offline progress, status badges, and project colors.
+- **Projects** — Project-set tree grouping, ignored-project folding, timeline and comparison-table views, protected inline edits, and manual column/email management. Event chains support auto and update-only modes, strict chronological order, one-email seed with related backfill, a detailed manage window, split/merge, and one-click junk cleanup.
 - **Data Center** — Secret-free exports, body backfill, briefing history, four-stage local cleanup, duplicate-prevention records, workspace backup, smart layered or full Data Repair, and one-click tag cleanup.
 - **Settings** — Kilo-style two-column searchable settings across seven modules: keys, models, appearance, account AI scope, usage guard, local rerun maintenance, and Cleaning & Briefing Instructions.
 - **Global Copilot** — Multi-session chat, context watermark and compression, scoped long-term memory, thirteen registered tools, instruction diagnosis with visual diffs, configuration checkpoints, chat-turn rollback, confirmation cards, and undo.
 
 ## Visual Tokens & Layout
 
-The v0.1.9 theme keeps a sharp editorial workspace with a neutral dark base:
+The v0.1.10 theme keeps a sharp editorial workspace with a neutral dark base:
 
 | Token | Light | Dark |
 | --- | --- | --- |
@@ -54,7 +55,7 @@ The v0.1.9 theme keeps a sharp editorial workspace with a neutral dark base:
 - The platform stays monochrome. Category colors come from user configuration; only verified, mismatch, and urgent states use semantic colors.
 - Appearance supports Light, Dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
 
-## Real Source Tree (v0.1.9)
+## Real Source Tree (v0.1.10)
 
 ```text
 clever-inbox/
@@ -64,7 +65,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 manifest
 ├── scripts/
 │   ├── smoke.ts                      # Offline/live CLI smoke run
-│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.9.xpi
+│   └── package-xpi.mjs               # Builds clever-inbox-v0.1.10.xpi
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 entry, binds store, adapter, engine, queries
@@ -92,7 +93,7 @@ clever-inbox/
 │   ├── types/                        # Config, email, adapter and i18n contracts
 │   └── ui/
 │       ├── App.tsx / main.tsx        # Workspace shell and entry
-│       ├── components/               # Panes, reading views, drawers, settings, prompt/checkpoint/repair editors
+│       ├── components/               # Panes, reading views, drawers, settings, prompt/checkpoint/repair editors, EventChainManageModal, CreateChainFromEmailModal
 │       ├── copilot/                  # Sidebar, tool specs, tool runner, apply/undo, confirm card
 │       │   ├── copilotToolSpecs.ts   # Single source of truth: COPILOT_TOOL_SPECS
 │       │   ├── copilotContext.ts     # System prompt + generated tool protocol
@@ -100,7 +101,7 @@ clever-inbox/
 │       │   └── copilotApply.ts       # Applies confirmed proposals and supports undo
 │       ├── pages/                    # Home, Rules, Projects, Data Center, Settings
 │       ├── services/                 # Pipeline bridge, micro-batch prompt enrichment, rate governor, checkpoints, chat deltas, repair, search, exports
-│       └── state/                    # UI, chat, memory, project, token and override stores
+│       └── state/                    # UI, chat, memory, project, token, override and workspaceLiveStore
 └── tests/                            # Vitest: core, pipeline, cleanup, packaging, UI, Copilot
 ```
 
@@ -119,11 +120,11 @@ Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offl
 npm run package:xpi
 ```
 
-This builds `dist/` and writes `clever-inbox-v0.1.9.xpi` to the project root. Install it in Thunderbird:
+This builds `dist/` and writes `clever-inbox-v0.1.10.xpi` to the project root. Install it in Thunderbird:
 
 1. Open **Add-ons and Themes**.
 2. Open the gear menu and choose **Install Add-on From File...**.
-3. Select `clever-inbox-v0.1.9.xpi`.
+3. Select `clever-inbox-v0.1.10.xpi`.
 4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
 
 Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
@@ -220,7 +221,7 @@ npm run smoke
 - `npm run typecheck` enforces strict TypeScript with zero errors.
 - `npm test` runs the full Vitest suite, including UI static compliance, cleanup, pipeline, Copilot, and `.xpi` packaging checks.
 - `npm run build` emits a clean MV3 `dist/` directory.
-- `npm run package:xpi` builds and writes `clever-inbox-v0.1.9.xpi` to the project root.
+- `npm run package:xpi` builds and writes `clever-inbox-v0.1.10.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock responder by default.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint:
@@ -234,8 +235,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## Documentation Index
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) — AI tool, data, pipeline, and export contract.
-- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.9 update notes.
+- [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.10 update notes.
 - [UI_SPEC.md](./UI_SPEC.md) — workspace, dark tokens, pages, onboarding, and phases.
-- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.9 addenda.
+- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.10 addenda.
 - [HANDOVER.md](./HANDOVER.md) — maintainer handover and freeze notes.
 - [AGENTS.md](./AGENTS.md) — engineering red lines and documentation index.

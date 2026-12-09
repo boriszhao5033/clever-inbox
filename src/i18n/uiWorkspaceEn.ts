@@ -30,6 +30,7 @@ export const uiWorkspaceEn = {
   "inbox.ignoredGroup": "Ignored messages ({count})",
   "inbox.emptyFiltered": "No messages match the current filters.",
   "inbox.searchPlaceholder": "Search sender, subject, or keyword",
+  "inbox.showMore": "Show more ({shown} / {total})",
   "inbox.lockedBadge": "Locked",
   "inbox.unmatched": "Uncategorized",
   "detail.emptySelect": "No message selected · Click any message in the list to view details",

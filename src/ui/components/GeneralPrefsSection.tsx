@@ -198,6 +198,20 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
             <TimezonePicker locale={locale} value={timezone} onChange={setTimezone} />
           </div>
           <label className="flex flex-col gap-1">
+            <span className={labelClass}>{uiT(locale, "pref.eventChainMode")}</span>
+            <select
+              data-testid="settings-event-chain-mode-select"
+              value={config?.global.event_chain_mode ?? "auto"}
+              disabled={busy || config === undefined}
+              onChange={(event) => void persist({ event_chain_mode: event.target.value === "update_only" ? "update_only" : "auto" })}
+              className={inputClass}
+            >
+              <option value="auto">{uiT(locale, "pref.eventChainModeAuto")}</option>
+              <option value="update_only">{uiT(locale, "pref.eventChainModeUpdateOnly")}</option>
+            </select>
+            <span className="text-[11px] ci-text-muted">{uiT(locale, "pref.eventChainModeHint")}</span>
+          </label>
+          <label className="flex flex-col gap-1">
             <span className={labelClass}>{uiT(locale, "pref.maxTags")}</span>
             <input
               type="number"

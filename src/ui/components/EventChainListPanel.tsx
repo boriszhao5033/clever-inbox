@@ -23,6 +23,7 @@ import {
   moveChainToProject,
   renameEventChain,
   setChainManualRank,
+  sortEventNodesChronologically,
   unbindEmailFromChain,
   updateChainStatus,
 } from "../services/eventChainService";
@@ -30,6 +31,7 @@ import { store } from "../services/runtime";
 import type { TrackedProject } from "../state/projectStore";
 import { uiActions } from "../state/uiStore";
 import { EventChainStatusBadge } from "./EventChainStatusBadge";
+import { EventChainManageModal } from "./EventChainManageModal";
 
 export interface EventChainListPanelProps {
   locale: LocaleCode;
@@ -41,6 +43,7 @@ export interface EventChainListPanelProps {
   sortMode: EventChainSortMode;
   viewProjectId: string | null;
   onChanged: () => void;
+  outputLanguage?: string;
 }
 
 const BUTTON = "ci-btn ci-btn-xs";
@@ -55,13 +58,17 @@ interface ChainCardProps {
   emailsById: ReadonlyMap<string, StoredEmail>;
   onChanged: () => void;
   onMove: (chainId: string, direction: -1 | 1) => void;
+  nodeTimeOrder: "asc" | "desc";
+  outputLanguage: string;
 }
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleString();
 }
 
-function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onChanged, onMove }: ChainCardProps) {
+function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onChanged, onMove, nodeTimeOrder, outputLanguage }: ChainCardProps) {
+  const [manageOpen, setManageOpen] = useState(false);
+  const orderedNodes = sortEventNodesChronologically(nodes, nodeTimeOrder);
   const [expanded, setExpanded] = useState(false);
   const [editingStatus, setEditingStatus] = useState(false);
   const [statusStage, setStatusStage] = useState<CanonicalEventStage>(chain.canonicalStage);
@@ -143,6 +150,9 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
 
   return (
     <article data-testid={`event-chain-card-${chain.id}`} className="ci-chain-card rounded p-2">
+      {chain.color !== undefined && chain.color.trim().length > 0 ? (
+        <span data-testid={`chain-color-accent-${chain.id}`} className="mb-1 block h-1 w-full rounded-sm" style={{ backgroundColor: chain.color }} />
+      ) : null}
       <div className="flex flex-wrap items-center gap-1">
         <span className="ci-chain-handle" draggable title={uiT(locale, "chains.moveUp")}>⋮⋮</span>
         <button type="button" className={BUTTON} aria-label={expanded ? uiT(locale, "briefing.collapse") : uiT(locale, "briefing.expand")} onClick={() => setExpanded((value) => !value)}>
@@ -171,6 +181,7 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
           onClick={() => setEditingStatus((value) => !value)}
           testId={`chain-status-badge-${chain.id}`}
         />
+        <button type="button" className={BUTTON} data-testid={`manage-chain-btn-${chain.id}`} onClick={() => setManageOpen(true)}>{uiT(locale, "chains.manage")}</button>
         <button type="button" className={BUTTON} data-testid={`chain-move-up-${chain.id}`} onClick={() => onMove(chain.id, -1)}>↑</button>
         <button type="button" className={BUTTON} data-testid={`chain-move-down-${chain.id}`} onClick={() => onMove(chain.id, 1)}>↓</button>
       </div>
@@ -196,7 +207,7 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
         <div className="mt-2 flex flex-col gap-2">
           <div className="flex flex-col gap-2">
             {nodes.length === 0 ? <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.noChains")}</p> : null}
-            {nodes.map((node) => {
+            {orderedNodes.map((node) => {
               const email = node.emailId === null ? undefined : emailsById.get(node.emailId);
               return (
                 <div key={node.id} className="ci-chain-node flex flex-col gap-1">
@@ -259,6 +270,17 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
           </div>
         </div>
       ) : null}
+      <EventChainManageModal
+        locale={locale}
+        chain={chain}
+        nodes={nodes}
+        allChains={allChains}
+        projects={projects}
+        outputLanguage={outputLanguage}
+        open={manageOpen}
+        onClose={() => setManageOpen(false)}
+        onChanged={onChanged}
+      />
     </article>
   );
 }
@@ -273,7 +295,9 @@ export function EventChainListPanel({
   sortMode,
   viewProjectId,
   onChanged,
+  outputLanguage = "en-US",
 }: EventChainListPanelProps) {
+  const [nodeTimeOrder, setNodeTimeOrder] = useState<"asc" | "desc">("asc");
   async function move(chainId: string, direction: -1 | 1): Promise<void> {
     const next = reorderChainsInPartition(chains, chainId, direction);
     for (const chain of next) {
@@ -290,6 +314,17 @@ export function EventChainListPanel({
   const ordered = [...chains];
   return (
     <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-end">
+        <button
+          type="button"
+          data-testid="chain-node-time-order-btn"
+          title={uiT(locale, "chains.nodeTimeOrderHint")}
+          className={BUTTON}
+          onClick={() => setNodeTimeOrder((value) => value === "asc" ? "desc" : "asc")}
+        >
+          {uiT(locale, nodeTimeOrder === "asc" ? "chains.nodeTimeOrderAsc" : "chains.nodeTimeOrderDesc")}
+        </button>
+      </div>
       {sortPartitionedChains(ordered, sortMode).map((chain) => (
         <ChainCard
           key={chain.id}
@@ -301,6 +336,8 @@ export function EventChainListPanel({
           emailsById={emailsById}
           onChanged={onChanged}
           onMove={(chainId, direction) => void move(chainId, direction)}
+          nodeTimeOrder={nodeTimeOrder}
+          outputLanguage={outputLanguage}
         />
       ))}
     </div>

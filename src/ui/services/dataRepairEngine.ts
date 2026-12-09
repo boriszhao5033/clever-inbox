@@ -11,6 +11,8 @@ import {
   sanitizeStatusLabel,
   buildTier2Messages,
   buildTier2BatchMessages,
+  buildActiveEventChainsCatalog,
+  buildStandardTagPoolHint,
   LLMHttpError,
   LLMTimeoutError,
   StructuredParseError,
@@ -144,6 +146,7 @@ export interface DataRepairRunOptions {
 
 export const AUDIT_BATCH_SIZE = 10;
 export const REPAIR_CONCURRENCY = 3;
+export const REPAIR_WAVE_SIZE = 108;
 
 const INITIAL_PROGRESS: DataRepairProgress = Object.freeze({
   running: false,
@@ -190,8 +193,15 @@ export function getDataRepairSnapshot(): DataRepairProgress {
   return repairProgress;
 }
 
+export function isDataRepairRunning(): boolean {
+  return repairProgress.running;
+}
+
 export function useDataRepairState(): DataRepairProgress {
   return useSyncExternalStore(subscribeRepair, getDataRepairSnapshot, getDataRepairSnapshot);
+}
+export function subscribeDataRepairState(listener: () => void): () => void {
+  return subscribeRepair(listener);
 }
 
 export function resetDataRepairState(): void {
@@ -661,7 +671,7 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
   );
   refreshActiveJobWatchdog();
   try {
-    await ctx.engine.rerunAI([email.id], { onProgress: () => refreshActiveJobWatchdog() });
+    await ctx.engine.rerunAI([email.id], { onProgress: () => refreshActiveJobWatchdog(), repairSignature: ctx.promptSignature });
   } catch (error) {
     if (ctx.signal.aborted) {
       await restoreEmailBackup(ctx, email.id, backupEmail, backupItems);
@@ -1059,11 +1069,26 @@ function buildUpdatedStage2Items(
   return updated;
 }
 
+async function runRepairPool<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return;
+  const width = Math.max(1, Math.min(limit, items.length));
+  let cursor = 0;
+  const runners = Array.from({ length: width }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor];
+      cursor += 1;
+      if (item !== undefined) await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
+
 async function runStage2RepairGroup(
   ctx: RepairContext,
   tasks: readonly Stage2BatchTask[],
   nowIso: string,
   outputs: Map<string, Tier2Output>,
+  standardTagPool: string,
 ): Promise<void> {
   if (tasks.length === 0) return;
   if (tasks.length === 1) {
@@ -1071,11 +1096,18 @@ async function runStage2RepairGroup(
     if (task === undefined) return;
     try {
       const slot = await resolveTier2ForRepair(ctx.store);
+      const activeEventChains = await buildActiveEventChainsCatalog(ctx.store, {
+        maxChains: 25,
+        maxTokensBudget: 750,
+        batchEmails: [task.email],
+      });
       const output = await callStructuredLLM(
         slot,
         buildTier2Messages(task.email, task.event, task.rule, ctx.config, nowIso, {
           directive: ctx.directives.stage2_extraction,
           bootstrapPrompt: ctx.bootstrap,
+          activeEventChains,
+          standardTagPool,
         }),
         Tier2OutputSchema,
         { fetchImpl: ctx.fetchImpl, signal: ctx.signal },
@@ -1088,9 +1120,16 @@ async function runStage2RepairGroup(
   }
   try {
     const slot = await resolveTier2ForRepair(ctx.store);
+    const activeEventChains = await buildActiveEventChainsCatalog(ctx.store, {
+      maxChains: 25,
+      maxTokensBudget: 750,
+      batchEmails: tasks.map((task) => task.email),
+    });
     const messages = buildTier2BatchMessages(tasks, ctx.config, nowIso, {
       directive: ctx.directives.stage2_extraction,
       bootstrapPrompt: ctx.bootstrap,
+      activeEventChains,
+      standardTagPool,
     });
     const raw = await callTextLLM(slot, messages, { fetchImpl: ctx.fetchImpl, signal: ctx.signal, jsonMode: true });
     const parsed = extractDirtyJson(raw);
@@ -1110,13 +1149,9 @@ async function runStage2RepairGroup(
   }
   const remaining = tasks.filter((task) => !outputs.has(task.itemKey));
   if (remaining.length === 0) return;
-  if (remaining.length >= 4) {
-    const middle = Math.floor(remaining.length / 2);
-    await runStage2RepairGroup(ctx, remaining.slice(0, middle), nowIso, outputs);
-    await runStage2RepairGroup(ctx, remaining.slice(middle), nowIso, outputs);
-    return;
-  }
-  for (const task of remaining) await runStage2RepairGroup(ctx, [task], nowIso, outputs);
+  await runRepairPool(remaining, 8, async (task) => {
+    await runStage2RepairGroup(ctx, [task], nowIso, outputs, standardTagPool);
+  });
 }
 
 async function runStage2RepairEmails(
@@ -1163,14 +1198,15 @@ async function runStage2RepairEmails(
       });
     });
   }
+  const standardTagPool = await buildStandardTagPoolHint(ctx.store, ctx.config);
   const outputs = new Map<string, Tier2Output>();
-  for (const batch of packStage2Batches(tasks)) {
+  await runRepairPool(packStage2Batches(tasks), 6, async (batch) => {
     if (flags.fatalError) return;
     if (ctx.signal.aborted) { flags.cancelled = true; return; }
     if (softCapReached(ctx)) { flags.stoppedBySoftCap = true; return; }
     refreshActiveJobWatchdog();
     try {
-      await runStage2RepairGroup(ctx, batch, nowIso, outputs);
+      await runStage2RepairGroup(ctx, batch, nowIso, outputs, standardTagPool);
     } catch (error) {
       if (isFatalAuthOrBillingError(error).fatal) {
         flags.fatalError = true;
@@ -1180,6 +1216,10 @@ async function runStage2RepairEmails(
       if (ctx.signal.aborted) { flags.cancelled = true; return; }
     }
     refreshActiveJobWatchdog();
+  });
+  if (flags.fatalError || ctx.signal.aborted || flags.stoppedBySoftCap) {
+    if (ctx.signal.aborted) flags.cancelled = true;
+    return;
   }
   for (const entry of entries) {
     if (flags.fatalError) return;
@@ -1293,16 +1333,16 @@ async function runFullRepairEmailsReal(
   flags: RepairFlags,
 ): Promise<void> {
   const ids = emails.map((email) => email.id);
-  for (let offset = 0; offset < ids.length; offset += AUDIT_BATCH_SIZE) {
+  for (let offset = 0; offset < ids.length; offset += REPAIR_WAVE_SIZE) {
     if (flags.fatalError) break;
     if (ctx.signal.aborted) { flags.cancelled = true; break; }
     if (softCapReached(ctx)) { flags.stoppedBySoftCap = true; break; }
-    const chunkIds = ids.slice(offset, offset + AUDIT_BATCH_SIZE);
+    const chunkIds = ids.slice(offset, offset + REPAIR_WAVE_SIZE);
     const backups = await snapshotChunk(ctx, chunkIds);
     refreshActiveJobWatchdog();
     let chunkError: unknown = null;
     try {
-      await ctx.engine.rerunAI(chunkIds, { onProgress: () => refreshActiveJobWatchdog() });
+      await ctx.engine.rerunAI(chunkIds, { onProgress: () => refreshActiveJobWatchdog(), repairSignature: ctx.promptSignature, skipReconcile: true });
     } catch (error) {
       chunkError = error;
     }
@@ -1758,10 +1798,16 @@ export async function hydrateDataRepairCheckpoint(
 ): Promise<DataRepairCheckpointRecord | null> {
   const stored = await targetStore.getRepairCheckpoint();
   if (stored === undefined) return null;
+  if (targetStore === runtimeStore && repairProgress.running) {
+    return stored;
+  }
   let checkpoint = stored;
   if (stored.pauseReason === "running" && !repairProgress.running) {
     checkpoint = { ...stored, pauseReason: "interrupted", updatedAt: Date.now() };
     await targetStore.putRepairCheckpoint(checkpoint);
+  }
+  if (targetStore !== runtimeStore && repairProgress.running) {
+    return checkpoint;
   }
   const remainingCount = checkpoint.pendingEmailIds.length + checkpoint.failedEmailIds.length;
   const fatalMessage = checkpoint.pauseReason === "fatal_error"

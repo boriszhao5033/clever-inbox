@@ -27,6 +27,7 @@ export function createDefaultConfig(opts?: CreateDefaultConfigOptions): RulesCon
       included_folder_types: ["inbox"],
       blocked_senders: [],
       max_tags_per_email: 25,
+      event_chain_mode: "auto",
     },
     rules: [],
   };

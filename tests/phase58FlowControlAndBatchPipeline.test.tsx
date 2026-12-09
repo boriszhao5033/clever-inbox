@@ -254,10 +254,10 @@ afterEach(async () => {
 });
 
 describe("Phase 5.8 continuous marathon data repair and dual-stage micro-batching", () => {
-  it("repairs 220 emails in one uninterrupted run across two passes (>160 calls, <100 per 220 pass)", async () => {
+  it("repairs 480 emails in one uninterrupted run across two passes (>160 calls, <100 per pass)", async () => {
     await seedSlots(runtimeStore);
     const now = Date.now();
-    const total = 220;
+    const total = 480;
     const highIds = new Set<string>();
     const emails: StoredEmail[] = [];
     const items: ExtractedItem[] = [];
@@ -308,8 +308,8 @@ describe("Phase 5.8 continuous marathon data repair and dual-stage micro-batchin
     const options = { mode: "full_reclean" as const, scope: { range: "all" as const, overwriteManualLocks: true }, bypassSoftCap: true, locale: "en-US" as const };
     const first = await runDataRepairJob(options);
     const firstPassRequests = requestCount;
-    expect(first.auditedCount).toBe(220);
-    expect(first.repairedCount).toBe(220);
+    expect(first.auditedCount).toBe(total);
+    expect(first.repairedCount).toBe(total);
     expect(first.failedCount).toBe(0);
     expect(first.paused).toBe(false);
     expect(first.cancelled).toBe(false);
@@ -317,18 +317,18 @@ describe("Phase 5.8 continuous marathon data repair and dual-stage micro-batchin
 
     const second = await runDataRepairJob(options);
     const totalRequests = requestCount;
-    expect(second.auditedCount).toBe(220);
-    expect(second.repairedCount).toBe(220);
+    expect(second.auditedCount).toBe(total);
+    expect(second.repairedCount).toBe(total);
     expect(second.failedCount).toBe(0);
     expect(second.paused).toBe(false);
 
     expect(firstPassRequests).toBeLessThan(100);
     expect(totalRequests).toBeGreaterThan(160);
-    expect((440 - firstPassRequests) / 440).toBeGreaterThan(0.75);
+    expect((total * 2 - firstPassRequests) / (total * 2)).toBeGreaterThan(0.75);
     expect(stage1Sizes.length).toBeGreaterThan(0);
     expect(stage2Sizes.length).toBeGreaterThan(0);
     const done = await runtimeStore.emails.filter((email) => email.status === "tier2_done").toArray();
-    expect(done.length).toBe(220);
+    expect(done.length).toBe(total);
   }, 240_000);
 });
 

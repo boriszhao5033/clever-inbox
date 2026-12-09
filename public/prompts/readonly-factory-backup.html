@@ -80,6 +80,8 @@
         <li>严禁「这是一封……」「本邮件……」等元叙述开头，直接写核心事实。</li>
         <li>推广须提取品牌、具体产品、优惠码与截止时间；账单须提取商家、币种金额与付款状态；通知须提取设施或机构、状态变化、时间与限制。</li>
         <li>验证码按邮件到达时间判断：15 分钟内高重要性并写出验证码与用途；超过 15 分钟视为已过期，重要性最低。</li>
+        <li>每个原子事件生成 2 至 5 个简洁高信号标签，优先复用已有标准标签，禁止日期、金额、订单号或长句。</li>
+        <li>输出深度提取路由标记：纯广告、已结清普通收据、已过期验证码与无待办的常规通知 / 论坛帖走快速完成；带待办、截止、未付账单、设施停运或安全警告、多步事务进展才进入深度提取。</li>
       </ul>
 
       <h3>阶段 2：深度提取与标签 (stage2_extraction)</h3>
@@ -87,7 +89,9 @@
         <li>先匹配持续事件链，复用已有事件主题；新事件输出规范化主题标识与简洁标题。</li>
         <li>五档事件阶段：紧急、进行中、规划中、基本办结、已办结；状态标签中文严格 3 至 7 字。</li>
         <li>明确区分「基本办结」（仍有降速或余留限制，需记录余留说明）与「已办结」（彻底完成、无余留影响）。</li>
-        <li>标签由来源、业务类型与关键状态组成，3 至 8 个短标签，禁止日期、金额、单号或长句。</li>
+        <li>标签由来源、业务类型与关键状态组成，3 至 8 个短标签，禁止日期、金额、单号或长句；并优先复用已有高频标准标签。</li>
+        <li>事件链判定：仅具有因果或流程连续性的多步事务归入事件链；单次或连续验证码、单张已付收据、一次性促销广告、单次常规登录提醒的主题标识、事件标题、事件阶段与状态标签必须全部为空。</li>
+        <li>时间跨度默认规则：同一设施或机构前次事务已彻底办结且相隔超过 60 天再次发生独立新事件时，默认视为新的独立事件链，生成带年月或批次区分的新主题标识；用户可自行修改本段或让助手拆分、合并事件链。</li>
       </ul>
 
       <h3>阶段 3：简报生成 (stage3_briefing)</h3>
@@ -108,6 +112,8 @@
         <li>Never open with meta-narration such as "This email is about...". Start with the core fact.</li>
         <li>Promotions must capture brand, concrete product, promo code, and deadline; bills must capture merchant, currency and amount, and payment status; notices must capture facility or institution, status change, time anchor, and restrictions.</li>
         <li>Verification codes use email age: within 15 minutes are high importance with the code and purpose; older than 15 minutes are expired and lowest importance.</li>
+        <li>Emit 2 to 5 concise, high-signal tags per atomic event, reusing existing standard tags first and never using dates, amounts, order numbers, or long phrases.</li>
+        <li>Emit the deep-extraction routing flag: pure ads, settled ordinary receipts, expired verification codes, and routine notices or forum posts without to-dos take the fast path; to-dos, deadlines, unpaid bills, facility outages or safety warnings, and multi-step affairs require deep extraction.</li>
       </ul>
 
       <h3>Stage 2: Deep Extraction &amp; Tagging (stage2_extraction)</h3>
@@ -115,7 +121,9 @@
         <li>Match active event chains first and reuse an existing topic when the mail continues the same affair; for a new affair emit a normalized topic key and concise chain title.</li>
         <li>Five-tier canonical stage: urgent, active, planning, mostly done, completed; English status labels are 1 to 3 words and at most 22 characters.</li>
         <li>Distinguish mostly done (residual restrictions remain and are recorded as a residual note) from completed (fully resolved with zero residual impact).</li>
-        <li>Tags combine source, business type, and key state into 3 to 8 short tags; never use dates, amounts, order numbers, or long sentences.</li>
+        <li>Tags combine source, business type, and key state into 3 to 8 short tags; never use dates, amounts, order numbers, or long sentences, and reuse existing high-frequency standard tags first.</li>
+        <li>Event chain eligibility: only multi-step affairs with causal or procedural continuity belong to a chain; single or repeated verification codes, a single settled receipt, one-off promotional ads, and single routine login alerts must keep topic key, chain title, canonical stage, and status label empty.</li>
+        <li>Default time-span rule: when a prior affair at the same facility or institution is fully closed and a new independent incident recurs after more than 60 days, treat it as a new independent event chain with a month- or batch-qualified topic key; users can edit this section or ask the assistant to split or merge chains.</li>
       </ul>
 
       <h3>Stage 3: Briefing Generation (stage3_briefing)</h3>

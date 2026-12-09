@@ -1,5 +1,5 @@
 import { inspectAndCleanStoreTags, normalizeTopicKey, sanitizeEditableDirective, uiT } from "../../index";
-import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority } from "../../index";
+import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig } from "../../index";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store } from "../services/runtime";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "../services/runtimeSupport";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
@@ -300,21 +300,31 @@ async function applyEventChainUpdate(
   const previousChains: EventChainRecord[] = await store.event_chains.toArray();
   const previousNodes: EventNodeRecord[] = await store.event_nodes.toArray();
   const previousProjects = getProjectsSnapshot();
+  const previousConfig = await store.getConfig();
   if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
     await recordProposalDelta({
       sessionId: options.sessionId,
       turnId: options.turnId,
       label: "Apply event chain update",
+      captureConfig: true,
       captureProjects: true,
       captureEventChains: true,
     });
   }
   const service = await import("../services/eventChainService");
-  const config = await store.getConfig();
+  const config: RulesConfig = { ...previousConfig, global: { ...previousConfig.global } };
   const language = config.global.output_language;
   let applied = 0;
   for (const operation of operations) {
     const action = asString(operation["action"]);
+    if (action === "set_chain_mode") {
+      const rawMode = asString(operation["mode"]).trim();
+      if (rawMode !== "auto" && rawMode !== "update_only") continue;
+      config.global.event_chain_mode = rawMode;
+      await store.config.put({ key: "active", config, updatedAt: Date.now() });
+      applied += 1;
+      continue;
+    }
     if (action === "add_standalone_event") {
       const title = asString(operation["title"]).trim();
       if (title.length === 0) continue;
@@ -350,6 +360,9 @@ async function applyEventChainUpdate(
         ...(typeof operation["residualNote"] === "string" ? { residualNote: operation["residualNote"] } : {}),
         outputLanguage: language,
       });
+      if (typeof operation["color"] === "string") {
+        await service.updateEventChainMeta(store, chainId, { color: operation["color"], outputLanguage: language });
+      }
       applied += 1;
       continue;
     }
@@ -366,11 +379,34 @@ async function applyEventChainUpdate(
       continue;
     }
     if (action === "create_chain") {
-      const title = asString(operation["title"]).trim();
-      if (title.length === 0) continue;
       const stage = service.isEventChainStage(operation["canonicalStage"]) ? operation["canonicalStage"] as CanonicalEventStage : undefined;
       const projectId = optionalProjectId(operation, "projectId");
-      await service.createEventChain(store, {
+      const color = asString(operation["color"]).trim();
+      const seedEmailId = asString(operation["seedEmailId"]).trim();
+      const emailIds = stringList(operation["emailIds"]);
+      const autoBackfill = operation["autoBackfillRelated"] === true;
+      const title = asString(operation["title"]).trim();
+      if (seedEmailId.length > 0) {
+        let related = emailIds;
+        if (autoBackfill) {
+          const found = await service.findRelatedEmailsForChainSeed(store, seedEmailId);
+          related = [...new Set([...related, ...found.map((email) => email.id)])];
+        }
+        await service.createChainFromEmail(store, {
+          seedEmailId,
+          relatedEmailIds: related,
+          title: title || seedEmailId,
+          ...(projectId !== undefined ? { projectId } : {}),
+          ...(stage !== undefined ? { canonicalStage: stage } : {}),
+          ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabel: asString(operation["statusLabel"]).trim() } : {}),
+          ...(color.length > 0 ? { color } : {}),
+          outputLanguage: language,
+        });
+        applied += 1;
+        continue;
+      }
+      if (title.length === 0) continue;
+      const created = await service.createEventChain(store, {
         title,
         ...(asString(operation["topicKey"]).trim().length > 0 ? { topicKey: asString(operation["topicKey"]).trim() } : {}),
         ...(projectId !== undefined ? { projectId } : {}),
@@ -378,17 +414,23 @@ async function applyEventChainUpdate(
         ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabel: asString(operation["statusLabel"]).trim() } : {}),
         ...(asString(operation["residualNote"]).trim().length > 0 ? { residualNote: asString(operation["residualNote"]).trim() } : {}),
         ...(asString(operation["initialNote"]).trim().length > 0 ? { initialNote: asString(operation["initialNote"]).trim() } : {}),
+        ...(color.length > 0 ? { color } : {}),
         outputLanguage: language,
         source: "copilot",
       });
+      if (emailIds.length > 0) await service.bindEmailsToChain(store, created.chain.id, emailIds);
       applied += 1;
       continue;
     }
     if (action === "rename_chain") {
       const chainId = await resolveChainId(operation);
       const title = asString(operation["title"]).trim();
-      if (chainId === null || title.length === 0) continue;
-      await service.renameEventChain(store, chainId, title);
+      if (chainId === null) continue;
+      if (title.length > 0) await service.renameEventChain(store, chainId, title);
+      if (typeof operation["color"] === "string") {
+        await service.updateEventChainMeta(store, chainId, { color: operation["color"], outputLanguage: language });
+      }
+      if (title.length === 0 && typeof operation["color"] !== "string") continue;
       applied += 1;
       continue;
     }
@@ -401,9 +443,17 @@ async function applyEventChainUpdate(
     }
     if (action === "merge_chains") {
       const sourceId = asString(operation["sourceChainId"]).trim();
+      const sourceIds = stringList(operation["sourceChainIds"]);
       const targetId = asString(operation["targetChainId"]).trim();
-      if (sourceId.length === 0 || targetId.length === 0) continue;
-      await service.mergeEventChains(store, sourceId, targetId, asString(operation["mergedTitle"]).trim() || undefined);
+      const mergedTitle = asString(operation["mergedTitle"]).trim() || undefined;
+      if (targetId.length === 0) continue;
+      if (sourceIds.length > 0) {
+        await service.mergeMultipleEventChains(store, sourceIds, targetId, mergedTitle);
+        applied += 1;
+        continue;
+      }
+      if (sourceId.length === 0) continue;
+      await service.mergeEventChains(store, sourceId, targetId, mergedTitle);
       applied += 1;
       continue;
     }
@@ -432,6 +482,66 @@ async function applyEventChainUpdate(
       const manualRank = asNumber(operation["manualRank"]);
       if (manualRank !== null) await service.setChainManualRank(store, chainId, manualRank);
       applied += 1;
+      continue;
+    }
+    if (action === "update_event_node") {
+      const nodeId = asString(operation["nodeId"]).trim();
+      if (nodeId.length === 0) continue;
+      const rawStage = operation["canonicalStage"];
+      const stageAfter = rawStage === null ? null : (service.isEventChainStage(rawStage) ? rawStage as CanonicalEventStage : undefined);
+      const occurredAtRaw = operation["occurredAt"];
+      const occurredAt = typeof occurredAtRaw === "number" || typeof occurredAtRaw === "string" ? occurredAtRaw : undefined;
+      await service.updateEventNode(store, nodeId, {
+        ...(asString(operation["title"]).trim().length > 0 ? { title: asString(operation["title"]).trim() } : {}),
+        ...(typeof operation["note"] === "string" ? { note: operation["note"] } : {}),
+        ...(occurredAt !== undefined ? { occurredAt } : {}),
+        ...(stageAfter !== undefined ? { stageAfter } : {}),
+        ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabelAfter: asString(operation["statusLabel"]).trim() } : {}),
+        ...(typeof operation["residualNote"] === "string" ? { residualNoteAfter: operation["residualNote"] } : {}),
+        outputLanguage: language,
+      });
+      applied += 1;
+      continue;
+    }
+    if (action === "delete_event_node") {
+      const nodeId = asString(operation["nodeId"]).trim();
+      if (nodeId.length === 0) continue;
+      await service.removeNodeFromChain(store, nodeId);
+      applied += 1;
+      continue;
+    }
+    if (action === "split_chain") {
+      const sourceChainId = asString(operation["sourceChainId"]).trim() || asString(operation["chainId"]).trim();
+      if (sourceChainId.length === 0) continue;
+      let nodeIds = stringList(operation["nodeIds"]);
+      const emailIds = stringList(operation["emailIds"]);
+      if (nodeIds.length === 0 && emailIds.length > 0) {
+        const emailIdSet = new Set(emailIds);
+        const chainNodes = await store.listEventNodes(sourceChainId);
+        nodeIds = chainNodes.filter((node) => node.emailId !== null && emailIdSet.has(node.emailId)).map((node) => node.id);
+      }
+      if (nodeIds.length === 0) continue;
+      const rawStage = operation["canonicalStage"];
+      const stage = service.isEventChainStage(rawStage) ? rawStage as CanonicalEventStage : undefined;
+      const projectId = optionalProjectId(operation, "projectId");
+      await service.splitEventChain(store, {
+        sourceChainId,
+        nodeIds,
+        newTitle: asString(operation["newTitle"]).trim() || asString(operation["title"]).trim(),
+        ...(asString(operation["newTopicKey"]).trim().length > 0 ? { newTopicKey: asString(operation["newTopicKey"]).trim() } : {}),
+        ...(stage !== undefined ? { canonicalStage: stage } : {}),
+        ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabel: asString(operation["statusLabel"]).trim() } : {}),
+        ...(projectId !== undefined ? { projectId } : {}),
+        ...(asString(operation["color"]).trim().length > 0 ? { color: asString(operation["color"]).trim() } : {}),
+        outputLanguage: language,
+      });
+      applied += 1;
+      continue;
+    }
+    if (action === "clean_junk_chains") {
+      const chainIds = stringList(operation["chainIds"]);
+      await service.cleanJunkEventChains(store, chainIds.length > 0 ? chainIds : undefined);
+      applied += 1;
     }
   }
   await service.reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: language });
@@ -441,6 +551,7 @@ async function applyEventChainUpdate(
       previousEventChainsJson: JSON.stringify(previousChains),
       previousEventNodesJson: JSON.stringify(previousNodes),
       previousProjects,
+      previousRulesConfig: previousConfig,
     },
     resultNote: uiT(locale, "tool.eventChainOps", { count: applied }),
   };
@@ -790,6 +901,10 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       }
       const previousProjects = proposal.undoData?.["previousProjects"];
       if (Array.isArray(previousProjects)) projectActions.replaceAllProjects(previousProjects);
+      const previousRulesConfig = proposal.undoData?.["previousRulesConfig"];
+      if (isRecord(previousRulesConfig)) {
+        await store.config.put({ key: "active", config: previousRulesConfig as unknown as RulesConfig, updatedAt: Date.now() });
+      }
     } else if (proposal.kind === "data_repair" || proposal.tool === "propose_data_repair") {
       const undoData = proposal.undoData ?? {};
       const deltaId = asString(undoData["deltaId"]);

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type Rule } from "../../index";
 import { RuleEditorForm } from "../components/RuleEditorForm";
@@ -14,7 +14,8 @@ import {
   type MergedMailRow,
 } from "../components/ruleFormHelpers";
 import { engine, formatCoreError, queries, store } from "../services/runtime";
-import { mergeEmailItemsWithOverride, useManualOverrides } from "../state/manualOverrideStore";
+import { useManualOverrides } from "../state/manualOverrideStore";
+import { useMergedWorkspaceItems, useWorkspaceLiveData } from "../state/workspaceLiveStore";
 import { uiActions } from "../state/uiStore";
 
 export interface RulesPageProps {
@@ -29,18 +30,16 @@ const BADGE_CLASS = "ci-badge-neutral px-1.5 py-0.5 text-[10px]";
 const SECTION_CLASS = "ci-card mt-4 overflow-hidden";
 
 export function RulesPage({ locale }: RulesPageProps) {
-  const emailRows = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
-  const itemRows = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
-  const config = useLiveQuery(() => queries.getConfig(), []);
+  const workspace = useWorkspaceLiveData();
+  const { itemsByEmail } = useMergedWorkspaceItems();
   const snapshots = useLiveQuery(() => queries.listSnapshots(), []);
   const overrides = useManualOverrides();
   const [filters, setFilters] = useState<MailFilterState>(EMPTY_MAIL_FILTERS);
   const [editorRule, setEditorRule] = useState<Rule | null | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const emails = emailRows ?? [];
-  const items = itemRows ?? [];
-  const rules = config?.rules ?? [];
+  const emails = workspace?.emails ?? [];
+  const rules = workspace?.config?.rules ?? [];
 
   useEffect(() => {
     uiActions.setViewportContext({
@@ -64,14 +63,13 @@ export function RulesPage({ locale }: RulesPageProps) {
   const rows = useMemo(() => {
     const result: MergedMailRow[] = [];
     for (const email of emails) {
-      const own = items.filter((item) => item.emailId === email.id);
-      const merged = mergeEmailItemsWithOverride(email, own, overrides[email.id]);
+      const merged = itemsByEmail.get(email.id) ?? [];
       if (!matchesMailFilters(email, merged, filters, rules, overrides[email.id]?.priority)) continue;
       result.push({ email, items: merged, title: merged[0]?.title ?? email.subject });
     }
     result.sort((left, right) => right.email.receivedAt - left.email.receivedAt);
     return result;
-  }, [emails, items, overrides, filters, rules]);
+  }, [emails, itemsByEmail, overrides, filters, rules]);
 
   function updateFilters(changes: Partial<MailFilterState>): void {
     setFilters((current) => ({ ...current, ...changes }));

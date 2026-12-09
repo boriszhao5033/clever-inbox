@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { uiT, type ExtractedItem, type LocaleCode, type StoredEmail } from "../../index";
+import { createDefaultConfig, uiT, type LocaleCode, type StoredEmail } from "../../index";
 import { EmailDetailSplitPane } from "../components/EmailDetailSplitPane";
 import { HighPriorityRadar } from "../components/HighPriorityRadar";
 import { InboxListPane } from "../components/InboxListPane";
 import { OnboardingWizard } from "../components/OnboardingWizard";
 import { ResizablePane } from "../components/ResizablePane";
 import { TodayBriefingPanel } from "../components/TodayBriefingPanel";
-import { isMailClientEnv, loadOfflineDemoWorkspace, openEmailInClient, queries, store } from "../services/runtime";
-import { mergeEmailItemsWithOverride, useManualOverrides } from "../state/manualOverrideStore";
+import { isMailClientEnv, loadOfflineDemoWorkspace, openEmailInClient, store } from "../services/runtime";
+import { useMergedWorkspaceItems, useWorkspaceLiveData } from "../state/workspaceLiveStore";
 import { uiActions, useUiState } from "../state/uiStore";
 
 export interface HomePageProps {
@@ -19,24 +19,22 @@ const BUTTON_CLASS = "ci-btn ci-btn-sm";
 const PRIMARY_CLASS = "ci-btn ci-btn-primary ci-btn-sm";
 
 export function HomePage({ locale }: HomePageProps) {
-  const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
-  const items = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
-  const reports = useLiveQuery(() => queries.listReports(), []);
-  const namedKeys = useLiveQuery(() => queries.listNamedKeys(), []);
-  const config = useLiveQuery(() => queries.getConfig(), []);
-  const chainRows = useLiveQuery(() => store.event_chains.toArray(), []);
-  const nodeRows = useLiveQuery(() => store.event_nodes.toArray(), []);
+  const data = useWorkspaceLiveData();
+  const { itemsByEmail, effectiveItems } = useMergedWorkspaceItems();
   const uiState = useUiState();
-  const overrides = useManualOverrides();
   const [clientWarning, setClientWarning] = useState(false);
   const selectedEmailId = uiState.viewportContext.selected_email_id;
   const activeAccount = uiState.viewportContext.active_account;
+  const selectedEmail = useLiveQuery<StoredEmail | undefined>(
+    () => (selectedEmailId === null ? Promise.resolve(undefined) : store.emails.get(selectedEmailId)),
+    [selectedEmailId],
+  );
 
   useEffect(() => {
     uiActions.setViewportContext({ active_account: activeAccount, selected_email_id: selectedEmailId });
   }, [activeAccount, selectedEmailId]);
 
-  if (emails === undefined || items === undefined || reports === undefined || config === undefined || namedKeys === undefined) {
+  if (data === undefined) {
     return (
       <main className="ci-canvas flex h-full items-center justify-center text-xs ci-text-muted">
         {uiT(locale, "common.loading")}
@@ -44,6 +42,13 @@ export function HomePage({ locale }: HomePageProps) {
     );
   }
 
+  const config = data.config ?? createDefaultConfig({ uiLocale: locale });
+  const emails = data.emails;
+  const items = data.items;
+  const reports = data.reports;
+  const namedKeys = data.namedKeys;
+  const chainRows = data.eventChains;
+  const nodeRows = data.eventNodes;
   const emailCount = emails.length;
   const reportCount = reports.length;
   const hasConfiguredKey = namedKeys.some((key) => key.hasApiKey);
@@ -57,20 +62,8 @@ export function HomePage({ locale }: HomePageProps) {
     return <OnboardingWizard locale={locale} config={config} />;
   }
 
-  const rawByEmail = new Map<string, ExtractedItem[]>();
-  for (const item of items) {
-    const existing = rawByEmail.get(item.emailId);
-    if (existing === undefined) rawByEmail.set(item.emailId, [item]);
-    else existing.push(item);
-  }
-  const itemsByEmail = new Map<string, ExtractedItem[]>();
-  for (const email of emails) {
-    itemsByEmail.set(email.id, mergeEmailItemsWithOverride(email, rawByEmail.get(email.id) ?? [], overrides[email.id]));
-  }
-  const effectiveItems = emails.flatMap((email) => itemsByEmail.get(email.id) ?? []);
   const rules = config.rules;
   const emptyWorkspace = emailCount === 0 && reportCount === 0;
-  const selectedEmail = emails.find((email) => email.id === selectedEmailId);
 
   function reopenGuide(): void {
     uiActions.setOnboardingCompleted(false);
@@ -128,8 +121,8 @@ export function HomePage({ locale }: HomePageProps) {
           locale={locale}
           onSelectEmail={selectEmail}
           onOpenClient={(email) => void handleOpenClient(email)}
-          eventChains={chainRows ?? []}
-          eventNodes={nodeRows ?? []}
+          eventChains={chainRows}
+          eventNodes={nodeRows}
         />
       </div>
       <div className="shrink-0 px-4 pt-2">

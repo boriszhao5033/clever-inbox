@@ -11,7 +11,7 @@ import type { EmailTranslationRecord, EventChainRecord, EventNodeRecord, Extract
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
 import { sanitizeEditableDirective } from "./prompts";
-import { getFactoryStageDirective } from "../config/defaultPrompts";
+import { FACTORY_PROMPT_VERSION, getFactoryStageDirective } from "../config/defaultPrompts";
 import { MAX_TAGS_PER_EMAIL, sanitizeExtractedItemsForEmail } from "./tagHygiene";
 import {
   deleteNamedKeyImpl, deleteSlotBindingImpl, listMaskedSlotsImpl, listNamedKeysImpl,
@@ -341,9 +341,21 @@ export class CleverInboxStore extends Dexie {
     const lang = await this.resolveActiveOutputLanguage();
     const row = await this.prompt_policies.get(stage);
     if (row === undefined) {
-      return { stage, directive: getFactoryStageDirective(stage, lang), version: 1, updatedAt: 0, source: "default" };
+      return { stage, directive: getFactoryStageDirective(stage, lang), version: 1, updatedAt: 0, source: "default", factoryVersion: FACTORY_PROMPT_VERSION };
     }
-    if (row.source === "default") return { ...row, directive: getFactoryStageDirective(stage, lang) };
+    if (row.source === "default") {
+      if (row.factoryVersion !== FACTORY_PROMPT_VERSION) {
+        const upgraded: PromptPolicyRecord = {
+          ...row,
+          directive: getFactoryStageDirective(stage, lang),
+          factoryVersion: FACTORY_PROMPT_VERSION,
+          updatedAt: Date.now(),
+        };
+        await this.prompt_policies.put(upgraded);
+        return upgraded;
+      }
+      return { ...row, directive: getFactoryStageDirective(stage, lang) };
+    }
     return row;
   }
   async listPromptPolicies(): Promise<Record<PromptStageId, PromptPolicyRecord>> {
@@ -354,14 +366,58 @@ export class CleverInboxStore extends Dexie {
     for (const stage of PROMPT_STAGE_IDS) {
       const stored = byStage.get(stage);
       if (stored === undefined) {
-        result[stage] = { stage, directive: getFactoryStageDirective(stage, lang), version: 1, updatedAt: 0, source: "default" };
+        result[stage] = { stage, directive: getFactoryStageDirective(stage, lang), version: 1, updatedAt: 0, source: "default", factoryVersion: FACTORY_PROMPT_VERSION };
       } else if (stored.source === "default") {
-        result[stage] = { ...stored, directive: getFactoryStageDirective(stage, lang) };
+        result[stage] = {
+          ...stored,
+          directive: getFactoryStageDirective(stage, lang),
+          factoryVersion: FACTORY_PROMPT_VERSION,
+        };
       } else {
         result[stage] = stored;
       }
     }
     return result;
+  }
+  async migratePromptPolicies(): Promise<{ upgradedStages: PromptStageId[]; outdatedCustomStages: PromptStageId[] }> {
+    const lang = await this.resolveActiveOutputLanguage();
+    const rows = await this.prompt_policies.toArray();
+    const byStage = new Map<PromptStageId, PromptPolicyRecord>(rows.map((row) => [row.stage, row] as const));
+    const upgradedStages: PromptStageId[] = [];
+    const outdatedCustomStages: PromptStageId[] = [];
+    for (const stage of PROMPT_STAGE_IDS) {
+      const stored = byStage.get(stage);
+      if (stored === undefined) continue;
+      if (stored.source === "default") {
+        if (stored.factoryVersion !== FACTORY_PROMPT_VERSION) {
+          await this.prompt_policies.put({
+            ...stored,
+            directive: getFactoryStageDirective(stage, lang),
+            factoryVersion: FACTORY_PROMPT_VERSION,
+            updatedAt: Date.now(),
+          });
+          upgradedStages.push(stage);
+        }
+      } else if (stored.factoryVersion !== FACTORY_PROMPT_VERSION) {
+        outdatedCustomStages.push(stage);
+      }
+    }
+    return { upgradedStages, outdatedCustomStages };
+  }
+  async acknowledgePromptFactoryVersion(stage?: PromptStageId): Promise<void> {
+    const lang = await this.resolveActiveOutputLanguage();
+    const stages: readonly PromptStageId[] = stage === undefined ? PROMPT_STAGE_IDS : [stage];
+    for (const id of stages) {
+      const existing = await this.prompt_policies.get(id);
+      await this.prompt_policies.put({
+        stage: id,
+        directive: getFactoryStageDirective(id, lang),
+        version: (existing?.version ?? 1) + (existing === undefined ? 0 : 1),
+        updatedAt: Date.now(),
+        source: "default",
+        factoryVersion: FACTORY_PROMPT_VERSION,
+      });
+    }
   }
   async getPromptDirectives(): Promise<Record<PromptStageId, string>> {
     const lang = await this.resolveActiveOutputLanguage();
@@ -377,6 +433,7 @@ export class CleverInboxStore extends Dexie {
     stage: PromptStageId,
     directive: string,
     source: Exclude<PromptUpdateSource, "default"> = "manual",
+    opts?: { preserveFactoryVersion?: boolean },
   ): Promise<PromptPolicyRecord> {
     const existing = await this.prompt_policies.get(stage);
     const record: PromptPolicyRecord = {
@@ -385,6 +442,9 @@ export class CleverInboxStore extends Dexie {
       version: (existing?.version ?? 1) + 1,
       updatedAt: Date.now(),
       source,
+      factoryVersion: opts?.preserveFactoryVersion === true && existing !== undefined
+        ? existing.factoryVersion
+        : FACTORY_PROMPT_VERSION,
     };
     await this.prompt_policies.put(record);
     return record;
@@ -398,6 +458,7 @@ export class CleverInboxStore extends Dexie {
       version: (existing?.version ?? 1) + 1,
       updatedAt: Date.now(),
       source,
+      factoryVersion: FACTORY_PROMPT_VERSION,
     };
     await this.prompt_policies.put(record);
     return record;

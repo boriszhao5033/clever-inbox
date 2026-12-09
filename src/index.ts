@@ -75,6 +75,7 @@ export {
 } from "./core/microBatchPrompts";
 export type { Stage1BatchResult, Stage2BatchResult, Stage2BatchTask } from "./core/microBatchPrompts";
 export {
+  FACTORY_PROMPT_VERSION,
   FACTORY_STAGE_DIRECTIVES,
   getFactoryStageDirectives,
   getFactoryStageDirective,
@@ -120,6 +121,7 @@ export {
   topicKeyFromSubject,
   neutralizeFenceMarkers,
   buildActiveEventChainsCatalog,
+  buildStandardTagPoolHint,
   listStandaloneReportNodes,
 } from "./core/eventChains";
 export type {
@@ -132,6 +134,8 @@ export { createDefaultConfig, getBootstrapPrompt } from "./presets/defaultRules"
 
 export * from "./types/adapter";
 export * from "./types/config";
+export { EventChainGenerationModeSchema } from "./types/config";
+export type { EventChainGenerationMode } from "./types/config";
 export type { NamedKeyMeta, NamedKeySummary, NamedKeySecretRow, SlotBinding } from "./types/config";
 export * from "./types/email";
 export * from "./types/i18n";

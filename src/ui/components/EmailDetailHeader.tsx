@@ -12,6 +12,7 @@ export interface EmailDetailHeaderProps {
   tab: DetailTab;
   onTabChange: (tab: DetailTab) => void;
   onOpenClient: (email: StoredEmail) => void;
+  onCreateChain?: (email: StoredEmail) => void;
   onClose?: () => void;
 }
 
@@ -22,7 +23,7 @@ const STOP_CLASS = "ci-btn ci-btn-danger ci-btn-xs";
 const BANNER_CLASS =
   "mt-1 flex items-start justify-between gap-2 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-1.5 py-1 text-[11px] text-[var(--ci-danger-text)]   ";
 
-export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClient, onClose }: EmailDetailHeaderProps) {
+export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClient, onCreateChain, onClose }: EmailDetailHeaderProps) {
   const jobState = useJobState();
   const [reprocessing, setReprocessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -102,6 +103,17 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
         >
           {reprocessing ? <Loader size={11} className="animate-spin" /> : <RotateCcw size={11} />}
           {uiT(locale, reprocessing ? "detail.reprocessing" : "detail.reprocess")}
+        </button>
+        <button
+          type="button"
+          data-testid="detail-create-chain-btn"
+          className={BUTTON_CLASS}
+          onClick={() => {
+            if (onCreateChain !== undefined) { onCreateChain(email); return; }
+            if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ci:create-chain-from-email", { detail: { emailId: email.id } }));
+          }}
+        >
+          {uiT(locale, "chains.createFromEmail")}
         </button>
         <button type="button" onClick={() => void toggleIgnore()} className={BUTTON_CLASS}>
           {uiT(locale, email.isIgnored ? "detail.unignoreMail" : "detail.ignoreMail")}

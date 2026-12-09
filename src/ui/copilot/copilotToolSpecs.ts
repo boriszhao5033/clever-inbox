@@ -1,4 +1,4 @@
-import type { ToolName } from "../state/chatStore";
+﻿import type { ToolName } from "../state/chatStore";
 
 export type CopilotToolPermission = "read-only" | "propose-then-confirm";
 
@@ -86,13 +86,13 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
     permission: "read-only",
     args: "{ projectId?: string | null; onlyFreeChains?: boolean; stages?: (\"urgent\"|\"active\"|\"planning\"|\"mostly_done\"|\"completed\")[]; query?: string; onlyInactive14d?: boolean; includeNodes?: boolean; includeArchived?: boolean; limit?: number }",
     summary: "Read tracked event chains and their progress nodes, including offline manual or assistant progress nodes, partitioned active first. Supports project, free-chain, stage, fuzzy text, and 14-day inactive filters.",
-    returns: "Partitioned event chain summaries with project status, status badges, 14-day inactive flags, and recent node timelines. Mail-derived text is fenced as untrusted data.",
+    returns: "Partitioned event chain summaries with project status, status badges, 14-day inactive flags, chain and node ids, manual markers, and recent node timelines. Mail-derived text is fenced as untrusted data.",
   },
   {
     name: "propose_event_chain_update",
     permission: "propose-then-confirm",
-    args: "{ rationale?: string; operations: ({ action: \"add_standalone_event\"|\"update_chain_status\"|\"update_project_status\"|\"create_chain\"|\"rename_chain\"|\"archive_chain\"|\"merge_chains\"|\"bind_emails\"|\"unbind_emails\"|\"move_and_reorder\"; ... })[] } (a single flat action object is also accepted)",
-    summary: "Prepare event chain changes: log offline progress, update chain or project status (optionally setting a project color as hex #RRGGBB or an empty string to clear it), create, rename, archive, merge, bind or unbind messages, and move chains between projects with ordering.",
+    args: "{ rationale?: string; operations: ({ action: \"add_standalone_event\"|\"update_chain_status\"|\"update_project_status\"|\"create_chain\"|\"rename_chain\"|\"archive_chain\"|\"merge_chains\"|\"bind_emails\"|\"unbind_emails\"|\"move_and_reorder\"|\"set_chain_mode\"|\"update_event_node\"|\"delete_event_node\"|\"split_chain\"|\"clean_junk_chains\"; ... })[] } (a single flat action object is also accepted)",
+    summary: "Prepare event chain changes: log offline progress, switch auto or update-only mode, update chain or project status with optional colors, create chains (blank or from a seed email with related backfill), edit or delete nodes, split or merge chains, clean junk chains, bind or unbind messages, and move chains between projects with ordering.",
     returns: "A localized confirmation card listing every operation. On confirm the changes are written and a one-click undo plus conversation rollback snapshot are retained. Original mail is never deleted.",
   },
   {

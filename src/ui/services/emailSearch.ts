@@ -30,11 +30,13 @@ function scoreField(field: string, token: string): number {
 }
 
 interface WeightedField { text: string; weight: number; }
+const SEARCH_PREVIEW_MAX_CHARS = 200;
 function baseFields(email: StoredEmail): WeightedField[] {
   return [
     { text: email.subject, weight: 4 }, { text: email.sender, weight: 4 },
     { text: email.accountName, weight: 2 }, { text: email.folderName, weight: 2 },
-    { text: email.cleanMarkdown, weight: 1 }, { text: email.rawPlainText, weight: 1 },
+    { text: email.cleanMarkdown.slice(0, SEARCH_PREVIEW_MAX_CHARS), weight: 1 },
+    { text: email.rawPlainText.slice(0, SEARCH_PREVIEW_MAX_CHARS), weight: 1 },
     ...email.attachments.map((attachment) => ({ text: attachment.name, weight: 2 })),
   ];
 }
@@ -92,6 +94,15 @@ function matchesFilters(email: StoredEmail, items: readonly ExtractedItem[], rul
 export interface InboxFilterOptions { activeAccount: string | null; searchQuery: string; filters: InboxFilterState; }
 export function filterAndRankEmails(emails: readonly StoredEmail[], itemsByEmail: ReadonlyMap<string, readonly ExtractedItem[]>, rules: readonly Rule[], opts: InboxFilterOptions): StoredEmail[] {
   const query = opts.searchQuery.trim();
+  if (query.length === 0 && countActiveInboxFilters(opts.filters) === 0) {
+    const fast: StoredEmail[] = [];
+    for (const email of emails) {
+      if (opts.activeAccount !== null && email.accountId !== opts.activeAccount) continue;
+      fast.push(email);
+    }
+    fast.sort((left, right) => right.receivedAt - left.receivedAt);
+    return fast;
+  }
   const scored: { email: StoredEmail; score: number }[] = [];
   for (const email of emails) {
     if (opts.activeAccount !== null && email.accountId !== opts.activeAccount) continue;

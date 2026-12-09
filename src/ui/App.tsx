@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
+import { startTransition, useEffect, useState } from "react";
 import {
   BookOpen,
   Database,
@@ -26,9 +25,10 @@ import { HomePage } from "./pages/HomePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { RulesPage } from "./pages/RulesPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { DETECTED_BROWSER_LOCALE, isMailClientEnv, queries, useJobState } from "./services/runtime";
+import { DETECTED_BROWSER_LOCALE, isMailClientEnv, useJobState } from "./services/runtime";
 import { tokenActions, useTokenTelemetry } from "./state/tokenStore";
 import { getUiSnapshot, resolveIsDarkTheme, uiActions, useUiState, type ActivePage } from "./state/uiStore";
+import { useWorkspaceConfig } from "./state/workspaceLiveStore";
 
 interface NavItem {
   page: ActivePage;
@@ -60,14 +60,16 @@ function readCopilotCollapsed(): boolean {
 }
 
 export default function App() {
-  const config = useLiveQuery(() => queries.getConfig(), []);
+  const config = useWorkspaceConfig();
   const uiState = useUiState();
   const isDarkTheme = resolveIsDarkTheme(uiState.theme);
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
   const [copilotCollapsed, setCopilotCollapsed] = useState<boolean>(readCopilotCollapsed);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [optimisticPage, setOptimisticPage] = useState<ActivePage | null>(null);
   const locale: LocaleCode = config?.global.ui_locale ?? DETECTED_BROWSER_LOCALE;
+  const displayedPage = optimisticPage ?? uiState.activePage;
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent): void {
@@ -112,6 +114,18 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKey);
   }, [jobState.running, syncModalOpen]);
 
+  useEffect(() => {
+    setOptimisticPage(null);
+  }, [uiState.activePage]);
+
+  function navigate(page: ActivePage): void {
+    if (page === uiState.activePage) return;
+    setOptimisticPage(page);
+    startTransition(() => {
+      uiActions.setActivePage(page);
+    });
+  }
+
   function renderPage(): JSX.Element {
     switch (uiState.activePage) {
       case "rules":
@@ -131,14 +145,14 @@ export default function App() {
     <div className="flex flex-col items-center gap-1">
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
-        const active = uiState.activePage === item.page;
+        const active = displayedPage === item.page;
         return (
           <button
             key={item.page}
             type="button"
             aria-label={uiT(locale, item.key)}
             title={uiT(locale, item.key)}
-            onClick={() => uiActions.setActivePage(item.page)}
+            onClick={() => navigate(item.page)}
             className={`ci-nav-item justify-center p-1.5 ${active ? "ci-nav-item-active" : ""}`}
           >
             <Icon size={14} />
@@ -213,12 +227,12 @@ export default function App() {
           <nav className="flex flex-col gap-1 px-1.5 pb-1.5 pt-9">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              const active = uiState.activePage === item.page;
+              const active = displayedPage === item.page;
               return (
                 <button
                   key={item.page}
                   type="button"
-                  onClick={() => uiActions.setActivePage(item.page)}
+                  onClick={() => navigate(item.page)}
                   className={`ci-nav-item text-xs ${active ? "ci-nav-item-active" : ""}`}
                 >
                   <Icon size={14} />

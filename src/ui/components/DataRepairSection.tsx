@@ -74,10 +74,16 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const jobState = useJobState();
   const cleanupRunning = useCleanupRunning();
   const governor = useRateGovernorState();
-  const [range, setRange] = useState<RepairRangeChoice>("7d");
-  const [accountId, setAccountId] = useState("");
-  const [mode, setMode] = useState<DataRepairMode>("smart_layered_audit");
-  const [overwriteLocked, setOverwriteLocked] = useState(false);
+  const liveRepairScope = repairState.running || repairState.paused ? repairState.activeScope : null;
+  const [range, setRange] = useState<RepairRangeChoice>(() => {
+    if (liveRepairScope === null) return "7d";
+    if (liveRepairScope.isFilteredSelection === true && (liveRepairScope.explicitEmailIds?.length ?? 0) > 0) return "filtered";
+    return liveRepairScope.range;
+  });
+  const [accountId, setAccountId] = useState(() => liveRepairScope?.accountId ?? "");
+  const [mode, setMode] = useState<DataRepairMode>(() =>
+    (repairState.running || repairState.paused) && repairState.mode !== null ? repairState.mode : "smart_layered_audit");
+  const [overwriteLocked, setOverwriteLocked] = useState(() => liveRepairScope?.overwriteManualLocks ?? false);
   const [bypassSoftCap, setBypassSoftCap] = useState(true);
   const [hasUndo, setHasUndo] = useState(false);
   const [undoNotice, setUndoNotice] = useState<string | null>(null);
@@ -86,7 +92,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const [tagReport, setTagReport] = useState<DirtyTagAuditReport | null>(null);
   const [tagBusy, setTagBusy] = useState(false);
   const [tagNotice, setTagNotice] = useState<string | null>(null);
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(() => repairState.running || repairState.paused);
   const [runError, setRunError] = useState<string | null>(null);
   const [checkpoint, setCheckpoint] = useState<DataRepairCheckpointRecord | null>(null);
   const [currentPromptSignature, setCurrentPromptSignature] = useState<string | null>(null);

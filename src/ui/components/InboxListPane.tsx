@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
 import {
   EMPTY_INBOX_FILTERS, countActiveInboxFilters, filterAndRankEmails, type InboxFilterState,
@@ -19,8 +19,17 @@ export interface InboxListPaneProps {
   locale: LocaleCode;
 }
 
+export const INBOX_PAGE_CHUNK_SIZE = 50;
+
 const BUTTON_CLASS = "ci-seg-btn";
 const ACTIVE_CLASS = "ci-seg-btn ci-seg-btn-active";
+const SENTINEL_CLASS = "flex items-center justify-center border-b border-[var(--ci-border-default)] px-2 py-1.5";
+
+interface InboxPageState {
+  key: string;
+  normalVisible: number;
+  ignoredVisible: number;
+}
 
 function viewportFilters(filters: InboxFilterState): Record<string, string | boolean | null> {
   return {
@@ -52,22 +61,105 @@ export function InboxListPane({
   const [filterOpen, setFilterOpen] = useState(false);
   const [filters, setFilters] = useState<InboxFilterState>(EMPTY_INBOX_FILTERS);
   const activeCount = countActiveInboxFilters(filters);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const normalSentinelRef = useRef<HTMLDivElement | null>(null);
+  const ignoredSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     uiActions.setViewportContext({ active_filters: viewportFilters(filters) });
   }, [filters]);
 
-  const accounts: { id: string; label: string }[] = [];
-  const seen = new Set<string>();
-  for (const email of emails) {
-    if (seen.has(email.accountId)) continue;
-    seen.add(email.accountId);
-    accounts.push({ id: email.accountId, label: email.accountName || email.accountId });
-  }
-  const filtered = filterAndRankEmails(emails, itemsByEmail, rules, { activeAccount, searchQuery: search, filters });
-  const normal = filtered.filter((email) => !email.isIgnored);
-  const ignored = filtered.filter((email) => email.isIgnored);
+  const accounts = useMemo(() => {
+    const result: { id: string; label: string }[] = [];
+    const seen = new Set<string>();
+    for (const email of emails) {
+      if (seen.has(email.accountId)) continue;
+      seen.add(email.accountId);
+      result.push({ id: email.accountId, label: email.accountName || email.accountId });
+    }
+    return result;
+  }, [emails]);
+
+  const filtered = useMemo(
+    () => filterAndRankEmails(emails, itemsByEmail, rules, { activeAccount, searchQuery: search, filters }),
+    [emails, itemsByEmail, rules, activeAccount, search, filters],
+  );
+  const normal = useMemo(() => filtered.filter((email) => !email.isIgnored), [filtered]);
+  const ignored = useMemo(() => filtered.filter((email) => email.isIgnored), [filtered]);
   const showIgnored = uiState.ignoredDisplayMode === "collapsed" && ignored.length > 0;
+
+  const paginationKey = useMemo(
+    () => JSON.stringify({ activeAccount, search, view, filters }),
+    [activeAccount, search, view, filters],
+  );
+  const [pageState, setPageState] = useState<InboxPageState>(() => ({
+    key: paginationKey,
+    normalVisible: INBOX_PAGE_CHUNK_SIZE,
+    ignoredVisible: INBOX_PAGE_CHUNK_SIZE,
+  }));
+  const visibleCount = pageState.key === paginationKey ? pageState.normalVisible : INBOX_PAGE_CHUNK_SIZE;
+  const ignoredVisibleCount = pageState.key === paginationKey ? pageState.ignoredVisible : INBOX_PAGE_CHUNK_SIZE;
+
+  useEffect(() => {
+    setPageState((previous) => previous.key === paginationKey
+      ? previous
+      : { key: paginationKey, normalVisible: INBOX_PAGE_CHUNK_SIZE, ignoredVisible: INBOX_PAGE_CHUNK_SIZE });
+    const container = scrollContainerRef.current;
+    if (container !== null) container.scrollTop = 0;
+  }, [paginationKey]);
+
+  function loadMoreNormal(): void {
+    setPageState((previous) => {
+      const base = previous.key === paginationKey ? previous.normalVisible : INBOX_PAGE_CHUNK_SIZE;
+      return {
+        key: paginationKey,
+        normalVisible: Math.min(normal.length, base + INBOX_PAGE_CHUNK_SIZE),
+        ignoredVisible: previous.key === paginationKey ? previous.ignoredVisible : INBOX_PAGE_CHUNK_SIZE,
+      };
+    });
+  }
+
+  function loadMoreIgnored(): void {
+    setPageState((previous) => {
+      const base = previous.key === paginationKey ? previous.ignoredVisible : INBOX_PAGE_CHUNK_SIZE;
+      return {
+        key: paginationKey,
+        normalVisible: previous.key === paginationKey ? previous.normalVisible : INBOX_PAGE_CHUNK_SIZE,
+        ignoredVisible: Math.min(ignored.length, base + INBOX_PAGE_CHUNK_SIZE),
+      };
+    });
+  }
+
+  function handleScroll(event: UIEvent<HTMLDivElement>): void {
+    const container = event.currentTarget;
+    if (container.scrollHeight - container.scrollTop - container.clientHeight > 200) return;
+    if (visibleCount < normal.length) loadMoreNormal();
+    if (showIgnored && ignoredExpanded && ignoredVisibleCount < ignored.length) loadMoreIgnored();
+  }
+
+  useEffect(() => {
+    const sentinel = normalSentinelRef.current;
+    const root = scrollContainerRef.current;
+    if (sentinel === null || root === null || typeof IntersectionObserver === "undefined") return;
+    if (visibleCount >= normal.length) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMoreNormal();
+    }, { root, rootMargin: "0px 0px 200px 0px", threshold: 0 });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [normal.length, visibleCount, paginationKey]);
+
+  useEffect(() => {
+    const sentinel = ignoredSentinelRef.current;
+    const root = scrollContainerRef.current;
+    if (sentinel === null || root === null || typeof IntersectionObserver === "undefined") return;
+    if (ignoredVisibleCount >= ignored.length) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMoreIgnored();
+    }, { root, rootMargin: "0px 0px 200px 0px", threshold: 0 });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [ignored.length, ignoredVisibleCount, showIgnored, ignoredExpanded, paginationKey]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -120,8 +212,13 @@ export function InboxListPane({
           ))}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {normal.map((email) => (
+      <div
+        ref={scrollContainerRef}
+        data-testid="inbox-scroll-container"
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        {normal.slice(0, visibleCount).map((email) => (
           <InboxEmailRow
             key={email.id}
             email={email}
@@ -134,6 +231,13 @@ export function InboxListPane({
             onOpenClient={onOpenClient}
           />
         ))}
+        {visibleCount < normal.length ? (
+          <div ref={normalSentinelRef} data-testid="inbox-scroll-sentinel" className={SENTINEL_CLASS}>
+            <button type="button" data-testid="inbox-load-more" onClick={loadMoreNormal} className={BUTTON_CLASS}>
+              {uiT(locale, "inbox.showMore", { shown: visibleCount, total: normal.length })}
+            </button>
+          </div>
+        ) : null}
         {normal.length === 0 && ignored.length === 0 ? (
           <p className="px-2 py-3 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "inbox.emptyFiltered")}</p>
         ) : null}
@@ -144,7 +248,7 @@ export function InboxListPane({
               {uiT(locale, "inbox.ignoredGroup", { count: ignored.length })}
             </button>
             {ignoredExpanded
-              ? ignored.map((email) => (
+              ? ignored.slice(0, ignoredVisibleCount).map((email) => (
                   <InboxEmailRow
                     key={email.id}
                     email={email}
@@ -158,6 +262,13 @@ export function InboxListPane({
                   />
                 ))
               : null}
+            {ignoredExpanded && ignoredVisibleCount < ignored.length ? (
+              <div ref={ignoredSentinelRef} data-testid="inbox-scroll-sentinel-ignored" className={SENTINEL_CLASS}>
+                <button type="button" data-testid="inbox-load-more-ignored" onClick={loadMoreIgnored} className={BUTTON_CLASS}>
+                  {uiT(locale, "inbox.showMore", { shown: ignoredVisibleCount, total: ignored.length })}
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

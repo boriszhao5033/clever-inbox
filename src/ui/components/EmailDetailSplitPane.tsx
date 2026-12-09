@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { t, uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
-import { backfillSingleEmailBody, queries } from "../services/runtime";
+import { backfillSingleEmailBody } from "../services/runtime";
 import { getEmailBodyExt, needsLegacyBodyBackfill } from "../services/emailBodyStore";
 import { buildDeterministicMicroSummary } from "../services/microSummaryService";
 import { EmailCleanedBodyView } from "./EmailCleanedBodyView";
@@ -11,6 +11,9 @@ import { ManualOverrideDrawer } from "./ManualOverrideDrawer";
 import { TagBadgeGroup } from "./TagBadgeGroup";
 import { VerifiedFieldPill } from "./VerifiedFieldPill";
 import { EmailDetailHeader, type DetailTab } from "./EmailDetailHeader";
+import { CreateChainFromEmailModal } from "./CreateChainFromEmailModal";
+import { useProjectState } from "../state/projectStore";
+import { useWorkspaceConfig } from "../state/workspaceLiveStore";
 import {
   clampSplit,
   getExtraTags,
@@ -90,6 +93,8 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   const [relatedCollapsed, setRelatedCollapsed] = useState(readRelatedCollapsed);
   const [tab, setTab] = useState<DetailTab>("cleaned");
   const [relatedMode, setRelatedMode] = useState<RelatedMode>("contact");
+  const [showCreateChain, setShowCreateChain] = useState(false);
+  const projects = useProjectState();
   const [leftDragging, setLeftDragging] = useState(false);
   const [rightDragging, setRightDragging] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +103,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   const rightDragRef = useRef<{ startY: number; startRatio: number } | null>(null);
   const extQuery = useLiveQuery(() => (email ? getEmailBodyExt(email.id).then((row) => row ?? null) : Promise.resolve(null)), [email?.id], EXT_LOADING);
   const ext = extQuery === EXT_LOADING ? undefined : (extQuery ?? undefined);
-  const outputLanguage = useLiveQuery(() => queries.getConfig(), [])?.global.output_language;
+  const outputLanguage = useWorkspaceConfig()?.global.output_language;
 
   useEffect(() => {
     saveSplitPercent(split);
@@ -165,6 +170,11 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
     };
   }, []);
 
+  const related = useMemo(() => {
+    if (relatedCollapsed || email === undefined) return [];
+    return relatedMode === "contact" ? relatedByContact(email, allEmails) : relatedByRule(email, allEmails, itemsByEmail);
+  }, [relatedCollapsed, email, allEmails, itemsByEmail, relatedMode]);
+
   if (email === undefined) {
     return (
       <div className="flex h-full min-h-0 flex-1 items-center justify-center text-xs ci-text-muted">
@@ -179,7 +189,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   const rawCategory = primaryItem?.ext["categoryLabel"];
   const itemCategory = typeof rawCategory === "string" ? rawCategory : (!email.isIgnored ? fallbackMicro?.categoryLabel ?? "" : "");
   const categoryLabel = primaryItem?.reason?.trim() || itemCategory;
-  const related = relatedMode === "contact" ? relatedByContact(email, allEmails) : relatedByRule(email, allEmails, itemsByEmail);
+
   const fields = primaryItem === undefined ? [] : resolveFields(primaryItem, rules);
 
   function startDrag(event: ReactMouseEvent<HTMLDivElement>): void {
@@ -211,7 +221,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 ci-canvas">
       <section style={{ width: `${split}%` }} className="flex min-h-0 shrink-0 flex-col">
-        <EmailDetailHeader email={email} locale={locale} tab={tab} onTabChange={setTab} onOpenClient={onOpenClient} onClose={onCloseEmail} />
+        <EmailDetailHeader email={email} locale={locale} tab={tab} onTabChange={setTab} onOpenClient={onOpenClient} onCreateChain={() => setShowCreateChain(true)} onClose={onCloseEmail} />
         <div className="min-h-0 flex-1 overflow-y-auto ci-scroll px-2 py-1.5">
           {tab === "cleaned" ? (
             <EmailCleanedBodyView email={email} ext={ext} locale={locale} />
@@ -323,6 +333,16 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
           )}
         </div>
       </section>
+      <CreateChainFromEmailModal
+        locale={locale}
+        email={email}
+        suggestedTitle={primaryItem?.title?.trim() || email.subject}
+        projects={projects}
+        outputLanguage={outputLanguage ?? "en-US"}
+        open={showCreateChain}
+        onClose={() => setShowCreateChain(false)}
+        onCreated={() => undefined}
+      />
     </div>
   );
 }

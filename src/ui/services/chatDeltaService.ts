@@ -38,6 +38,7 @@ export interface RecordChatTurnDeltaInput {
   capturePrompts?: readonly PromptStageId[];
   captureBootstrap?: boolean;
   captureRulesConfig?: boolean;
+  captureConfig?: boolean;
   captureMemories?: boolean;
   captureProjects?: boolean;
   captureEventChains?: boolean;
@@ -296,7 +297,7 @@ export async function recordChatTurnDelta(input: RecordChatTurnDeltaInput): Prom
     record.prevBootstrapPrompt = getUiSnapshot().bootstrapPrompt;
     captured = true;
   }
-  if (input.captureRulesConfig === true) {
+  if (input.captureRulesConfig === true || input.captureConfig === true) {
     record.prevRulesConfig = await store.getConfig();
     captured = true;
   }

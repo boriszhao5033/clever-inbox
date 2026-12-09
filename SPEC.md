@@ -1,6 +1,6 @@
-## 0. v0.1.9 Update / v0.1.9 更新说明（Current，覆盖下文历史内容）
+## 0. v0.1.10 Update / v0.1.10 更新说明（Current，覆盖下文历史内容）
 
-**Status / 状态：** v0.1.9 Phase 5.8 complete, the flow-control and batch-pipeline hardening release. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
+**Status / 状态：** v0.1.10 Phase 5.9 complete, the prompt-version migration, fast-track throughput, live-remount, event-chain management, and large-mailbox rendering release. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
 
 **EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the ten model slots, the local database schema, and the `MailAdapter` contract remain compatible.
 
@@ -9,7 +9,7 @@
 **Storage / 存储：** The main `CleverInboxDB` has migrated losslessly through Dexie v9 to **19 tables**, including `chat_delta_chunks`, `event_chains`, `event_nodes`, `email_translations`, and `repair_checkpoints`; the extended body store `CleverInboxBodyDB` stays at schema v2.
 **存储：** 主库 `CleverInboxDB` 已通过无损版本迁移演进至 **Dexie v9（19 张表）**，含 `chat_delta_chunks`、`event_chains`、`event_nodes`、`email_translations` 与 `repair_checkpoints`；扩展正文库 `CleverInboxBodyDB` 维持 schema v2。
 
-### 0.1 v0.1.1 → v0.1.9 Evolution / 演进记录
+### 0.1 v0.1.1 → v0.1.10 Evolution / 演进记录
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -22,8 +22,15 @@
 | v0.1.7 | Phase 5.6: tracked event timelines with offline progress and project colors, adaptive colored briefing tags with fixed rule prefixes, a calmer auto-dismiss priority radar, cached cleaned-view translation, and Milestone 5 audit hardening across cleanup, rollback, workspace backup, and Copilot output. |
 | v0.1.8 | Phase 5.7: parallel data repair with a three-worker pool, deterministic `repair_sig` pre-check skip, Dexie v9 `repair_checkpoints` persistent resume, precise scope-aligned progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, an optional `email_translate` slot (ten slots total), and a 25-tag default ceiling (configurable 10..60); the four-dimension v1.0 technical freeze audit. |
 | v0.1.9 | Phase 5.8: dual-stage adaptive micro-batching (`src/core/microBatchPrompts.ts`), a proactive per-endpoint LLM rate governor with AIMD concurrency and Retry-After cooldown (`src/ui/services/llmRateGovernor.ts`), a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption, and fatal auth/billing errors. |
+| v0.1.10 | Phase 5.9: default factory-prompt version migration (`2026.12.v3`) with outdated-custom comparison, Stage 1 fast-track routing for promos/settled receipts/expired codes with zero Stage 2 calls, contextual `active_event_chains` recall (max 25 chains, under 800 tokens), a `turbo` default rate governor, live Data Repair remount hydration, dual-mode event chains with chronological nodes and manage/split/merge/clean tools, and 50-card incremental inbox rendering for 4,200+ messages. |
 
-### 0.1.1 v0.1.9 Architecture / v0.1.9 架构要点
+### 0.1.1 v0.1.10 Architecture / v0.1.10 架构要点
+- **Factory prompt migration.** `FACTORY_PROMPT_VERSION = "2026.12.v3"`. `PromptPolicyRecord.factoryVersion` lets `migratePromptPolicies()` silently upgrade default rows, flag outdated custom rows for the factory-update banner, and sync them back to default on demand.
+- **Fast-track short circuit.** Stage 1 emits `tags` and `needs_deep_extraction`; promos, settled receipts, expired codes past 15 minutes, and routine low-priority notices commit directly as `ext.fast_tracked` items with BLUF summaries and sanitized tags, while custom-field and active-chain mail still runs Stage 2.
+- **Contextual chain recall and turbo pacing.** `buildActiveEventChainsCatalog` ranks batch-relevant chains within 25 entries and under 800 tokens. The rate governor defaults to `turbo` (pacing 0, initial 6, max 8, unlimited RPM), halves concurrency on a real 429, and recovers without dropping mail.
+- **Live repair remount.** `hydrateDataRepairCheckpoint` never flips a running checkpoint to `interrupted`; `DataRepairSection` remounts directly into live progress.
+- **Event-chain management.** Auto and update-only modes, strict chronological node sorting with distinct node titles, canonical institution clustering with a 60-day completed split, and split, multi-source merge, one-email seed with related backfill, junk cleanup, and full Copilot apply/undo.
+- **Incremental inbox rendering.** `InboxListPane` mounts 50 cards, appends 50 on scroll, and resets to at most 50 on search or account changes, keeping 4,200-message Home pages responsive.架构要点
 
 - **Dual-stage adaptive micro-batching.** Stage 1 batches up to 8 emails / 28k chars and Stage 2 batches up to 5 items / 22k chars; oversized mail and 3+ event emails are singletons. Forged fence and section markers are neutralized, and a partially valid batch keeps its valid results while binary-splitting only the remainder down to single-email retries.
 - **Proactive LLM rate governor.** Per-endpoint 60-second request and token sliding windows, staggered pacing, AIMD concurrency (halve on 429/503/529, add one after six successes), a Retry-After / retry-after-ms cooldown barrier, and immediate no-retry handling for HTTP 401/402/403.
@@ -46,11 +53,11 @@ clever-inbox/
 │   ├── types/{adapter,config,email,i18n}.ts
 │   └── ui/
 │       ├── App.tsx, main.tsx, bootstrap.tsx, styles.css
-│       ├── components/   # panes, reading views, drawers, onboarding, settings, prompt/checkpoint/repair editors
+│       ├── components/   # panes, reading views, drawers, onboarding, settings, prompt/checkpoint/repair editors, EventChainManageModal, CreateChainFromEmailModal
 │       ├── copilot/      # CopilotSidebar, copilotToolSpecs, copilotContext, copilotToolRunner, copilotApply, ToolConfirmCard
 │       ├── pages/        # HomePage, RulesPage, ProjectsPage, DataCenterPage, SettingsPage
 │       ├── services/     # pipeline bridge, dynamic prompts, llmRateGovernor, checkpoints, chat deltas, data repair, search, exports
-│       └── state/        # uiStore, chatStore, memoryStore, projectStore, tokenStore, manualOverrideStore
+│       └── state/        # uiStore, chatStore, memoryStore, projectStore, tokenStore, manualOverrideStore, workspaceLiveStore
 └── tests/                # core, pipeline, cleanup, packaging, UI, Copilot
 ```
 

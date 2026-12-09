@@ -1,5 +1,5 @@
 import {
-  DEFAULT_STAGE_DIRECTIVES, getBootstrapPrompt, getFactoryStageDirective, isStockFactoryDirective, sanitizeEditableDirective,
+  DEFAULT_STAGE_DIRECTIVES, FACTORY_PROMPT_VERSION, PROMPT_STAGE_IDS, getBootstrapPrompt, getFactoryStageDirective, isStockFactoryDirective, sanitizeEditableDirective,
   type LocaleCode, type PromptPolicyRecord, type PromptStageId, type PromptUpdateSource,
 } from "../../index";
 import { getUiSnapshot } from "../state/uiStore";
@@ -77,12 +77,34 @@ export function listPromptPolicies(): Promise<Record<PromptStageId, PromptPolicy
   return store.listPromptPolicies();
 }
 
+export function isPromptPolicyOutdatedCustom(record: PromptPolicyRecord): boolean {
+  return record.source !== "default" && record.factoryVersion !== FACTORY_PROMPT_VERSION;
+}
+
+export function listOutdatedCustomStages(policies: Record<PromptStageId, PromptPolicyRecord>): PromptStageId[] {
+  const stages: PromptStageId[] = [];
+  for (const stage of PROMPT_STAGE_IDS) {
+    if (isPromptPolicyOutdatedCustom(policies[stage])) stages.push(stage);
+  }
+  return stages;
+}
+
+export async function syncOutdatedPromptPoliciesToDefault(stages?: readonly PromptStageId[]): Promise<Record<PromptStageId, PromptPolicyRecord>> {
+  const current = await store.listPromptPolicies();
+  const targets = stages === undefined ? listOutdatedCustomStages(current) : [...stages];
+  for (const stage of targets) {
+    await resetPromptPolicy(stage, "default");
+  }
+  return store.listPromptPolicies();
+}
+
 export function savePromptPolicy(
   stage: PromptStageId,
   directive: string,
   source: Exclude<PromptUpdateSource, "default"> = "manual",
+  opts?: { preserveFactoryVersion?: boolean },
 ): Promise<PromptPolicyRecord> {
-  return store.savePromptPolicy(stage, directive, source);
+  return store.savePromptPolicy(stage, directive, source, opts);
 }
 
 export function resetPromptPolicy(

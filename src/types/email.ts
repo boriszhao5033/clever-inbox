@@ -92,6 +92,8 @@ export interface EventChainRecord {
   residualNote?: string;
   manualRank: number;
   isArchived?: boolean;
+  isManualChain?: boolean;
+  color?: string;
   boundEmailIds: string[];
   unboundEmailIds: string[];
   lastActivityAt: number;
@@ -108,6 +110,8 @@ export interface EventNodeRecord {
   title: string;
   note?: string;
   occurredAt: number;
+  timeManualOverride?: boolean;
+  titleManualOverride?: boolean;
   stageAfter?: CanonicalEventStage;
   statusLabelAfter?: string;
   residualNoteAfter?: string;
@@ -186,11 +190,20 @@ export interface CoreEngineAPI {
     limitPerAccount?: number;
     background?: boolean;
     bypassSoftCap?: boolean;
+    projectEmailIds?: ReadonlySet<string>;
+    repairSignature?: string;
+    resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
   }): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
 
   rerunAI(
     emailIds: string[],
-    opts?: { onProgress?: (event: SyncProgressEvent) => void }
+    opts?: {
+      onProgress?: (event: SyncProgressEvent) => void;
+      projectEmailIds?: ReadonlySet<string>;
+      repairSignature?: string;
+      resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
+      skipReconcile?: boolean;
+    }
   ): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
 
   setIgnored(

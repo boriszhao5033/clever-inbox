@@ -9,11 +9,11 @@ import {
 import type {
   CanonicalEventStage,
   CleverInboxStore,
+  EventChainGenerationMode,
   EventChainRecord,
   EventChainSortMode,
   EventNodeRecord,
   ExtractedItem,
-  LocaleCode,
   StoredEmail,
 } from "../../index";
 import { getOverridesSnapshot, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
@@ -21,11 +21,15 @@ import { projectActions, resolveProjectEmails, type TrackedProject } from "../st
 import { store as runtimeStore } from "./runtime";
 
 const FIFTEEN_MINUTES_MS = 15 * 60_000;
+const DAY_MS = 86_400_000;
+const SIXTY_DAYS_MS = 60 * DAY_MS;
+const FORTY_FIVE_DAYS_MS = 45 * DAY_MS;
 
 export interface ReconcileEventChainsOptions {
   projects?: readonly TrackedProject[];
   outputLanguage?: string;
   nowMs?: number;
+  mode?: EventChainGenerationMode;
 }
 
 export interface ReconcileEventChainsResult {
@@ -37,12 +41,15 @@ interface Candidate {
   email: StoredEmail;
   item: ExtractedItem;
   topicKey: string;
+  hasExplicitTopic: boolean;
+  senderOrgKey: string | undefined;
   projectId: string | null;
   stage: CanonicalEventStage;
   explicitStage: CanonicalEventStage | undefined;
   statusLabel: string;
   residualNote: string | undefined;
-  title: string;
+  chainTitle: string;
+  nodeTitle: string;
   occurredAt: number;
 }
 
@@ -82,8 +89,169 @@ function resolveExplicitStage(item: ExtractedItem): CanonicalEventStage | undefi
   return isCanonicalEventStage(value) ? value : undefined;
 }
 
-function resolveCandidateTitle(email: StoredEmail, item: ExtractedItem): string {
-  return extString(item.ext, "chain_title") ?? (item.title.trim() || email.subject);
+function normalizeTitleKey(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function resolveCandidateChainTitle(email: StoredEmail, item: ExtractedItem): string {
+  return extString(item.ext, "chain_title") ?? (item.title.trim() || email.subject.trim());
+}
+
+function resolveCandidateNodeTitle(email: StoredEmail, item: ExtractedItem, chainTitle: string, chainTitleExt: string | undefined): string {
+  const itemTitle = item.title.trim();
+  const itemKey = normalizeTitleKey(itemTitle);
+  const differsFromChain = itemTitle.length > 0 && itemKey !== normalizeTitleKey(chainTitle);
+  const differsFromExt = chainTitleExt === undefined || itemKey !== normalizeTitleKey(chainTitleExt);
+  if (differsFromChain && differsFromExt) return itemTitle;
+  return email.subject.trim() || itemTitle || "Email update";
+}
+
+const OTP_PATTERN = /(verification code|one[ -]?time (?:password|passcode|code)|\botp\b|passcode|验证码|动态码|校验码|一次性密码|登录码|短信码)/i;
+const ACCOUNT_COMPROMISE_PATTERN = /(account takeover|account compromise|suspicious activity|unauthorized access|security alert|account locked|账号被盗|账号异常|账号安全|可疑登录|未经授权|安全警报|账户被盗)/i;
+const PROMO_PATTERN = /(unsubscribe|\bpromo(?:tion|tional)?\b|discount|coupon|voucher|limited[ -]time|newsletter|marketing|促销|折扣|优惠券|特惠|限时|订阅|推广|广告)/i;
+const RECEIPT_PATTERN = /(\breceipt\b|tax invoice|order confirmation|payment received|invoice paid|收据|已支付|付款成功|支付成功|订单已完成|交易成功)/i;
+const UNSETTLED_PATTERN = /(unpaid|outstanding|payment due|pending payment|refund|dispute|待付款|未支付|欠款|纠纷|退款)/i;
+const LOGIN_PATTERN = /(new sign[ -]?in|login notification|sign[ -]?in alert|new device (?:login|sign[ -]?in)|新设备登录|登录提醒|新登录)/i;
+const LOGIN_FOLLOWUP_PATTERN = /(reset|confirm|verify|action required|password change|确认|验证|重置|后续|处理)/i;
+
+const FREEMAIL_DOMAINS = new Set<string>([
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+  "qq.com", "foxmail.com", "163.com", "126.com", "sina.com", "sohu.com",
+  "icloud.com", "me.com", "yahoo.com", "yahoo.com.au", "aol.com", "proton.me", "protonmail.com",
+  "gmx.com", "gmx.de", "mail.com", "yandex.com", "zoho.com",
+]);
+
+const GENERIC_SENDER_LABELS = new Set<string>([
+  "mail", "email", "notifications", "notification", "noreply", "no-reply", "info", "news",
+  "newsletter", "support", "service", "services", "hello", "team", "admin", "automated",
+  "bounce", "updates", "update", "system", "postmaster", "do-not-reply", "donotreply",
+]);
+
+const STOP_TOKENS = new Set<string>([
+  "the", "and", "for", "with", "from", "your", "you", "our", "this", "that", "these",
+  "those", "has", "have", "was", "were", "are", "will", "would", "can", "could", "should",
+  "update", "updates", "updated", "email", "emails", "mail", "notification", "notifications",
+  "reminder", "reminders", "notice", "alert", "alerts", "new", "status", "action", "required",
+]);
+
+function senderHost(sender: string): string {
+  const trimmed = sender.trim().toLowerCase();
+  const at = trimmed.lastIndexOf("@");
+  const host = at >= 0 ? trimmed.slice(at + 1) : "";
+  return host.replace(/[^a-z0-9.-]+/g, "").replace(/^\.+|\.+$/g, "");
+}
+
+function registrableDomain(host: string): string {
+  const labels = host.split(".").filter((label) => label.length > 0);
+  if (labels.length <= 2) return labels.join(".");
+  const last = labels[labels.length - 1] ?? "";
+  const secondLast = labels[labels.length - 2] ?? "";
+  if (last.length === 2 && secondLast.length <= 3) return labels.slice(-3).join(".");
+  return labels.slice(-2).join(".");
+}
+
+export function extractSenderOrgKey(sender: string): string | undefined {
+  const host = senderHost(sender);
+  if (host.length === 0) return undefined;
+  if (FREEMAIL_DOMAINS.has(host) || FREEMAIL_DOMAINS.has(registrableDomain(host))) return undefined;
+  const labels = host.split(".").filter((label) => label.length > 0);
+  for (let index = 0; index < labels.length - 1; index += 1) {
+    const token = (labels[index] ?? "").replace(/[^a-z0-9]/g, "");
+    if (token.length >= 3 && !GENERIC_SENDER_LABELS.has(token)) return token;
+  }
+  return undefined;
+}
+
+function affairTokens(text: string): string[] {
+  const raw = text.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/);
+  const tokens: string[] = [];
+  for (const entry of raw) {
+    const token = entry.trim();
+    if (token.length === 0) continue;
+    const isCjk = /^[\u4e00-\u9fff]+$/.test(token);
+    if (isCjk ? token.length < 2 : token.length < 3) continue;
+    if (STOP_TOKENS.has(token)) continue;
+    if (!tokens.includes(token)) tokens.push(token);
+  }
+  return tokens;
+}
+
+function sharedTokenCount(left: string[], right: readonly string[]): number {
+  const rightSet = new Set(right);
+  const unique = new Set(left.filter((token) => rightSet.has(token)));
+  return unique.size;
+}
+
+function chainEntityKeys(chain: EventChainRecord): Set<string> {
+  const tokens = affairTokens(`${chain.topicKey} ${chain.title}`);
+  const keys = new Set<string>(tokens);
+  if (tokens.length >= 2) keys.add(`${tokens[0]}${tokens[1]}`);
+  if (tokens.length >= 3) keys.add(`${tokens[0]}${tokens[1]}${tokens[2]}`);
+  return keys;
+}
+
+function hasTrackedFieldDetail(item: ExtractedItem): boolean {
+  if (item.ruleId !== null && item.ruleId !== undefined) return true;
+  return Object.values(item.fields).some((value) => {
+    if (typeof value === "string") return value.trim().length > 0;
+    return value !== null && value !== undefined;
+  });
+}
+
+export function isAutoChainNoiseCandidate(email: StoredEmail, item: ExtractedItem): boolean {
+  const text = `${email.subject} ${item.title} ${item.summary}`;
+  const otpField = item.fields["otp_or_ref"];
+  const otpSignal = email.specialType === "otp_fasttrack"
+    || typeof otpField === "string"
+    || OTP_PATTERN.test(text);
+  if (otpSignal) {
+    if (ACCOUNT_COMPROMISE_PATTERN.test(text)) return false;
+    return true;
+  }
+  const fastTrackType = extString(item.ext, "fast_track_type");
+  const tracked = hasTrackedFieldDetail(item);
+  if (fastTrackType === "promo" && !tracked) return true;
+  if (PROMO_PATTERN.test(text) && !tracked) return true;
+  if (RECEIPT_PATTERN.test(text) && !UNSETTLED_PATTERN.test(text)) return true;
+  if (LOGIN_PATTERN.test(text) && !ACCOUNT_COMPROMISE_PATTERN.test(text) && !LOGIN_FOLLOWUP_PATTERN.test(text)) return true;
+  return false;
+}
+
+function projectsCompatible(candidate: Candidate, chain: EventChainRecord): boolean {
+  if (chain.projectId === candidate.projectId) return true;
+  return chain.projectId === null && candidate.projectId !== null;
+}
+
+function withinCompletedBoundary(candidate: Candidate, chain: EventChainRecord): boolean {
+  if (chain.canonicalStage !== "completed") return true;
+  return Math.abs(candidate.occurredAt - chain.lastActivityAt) <= SIXTY_DAYS_MS;
+}
+
+function canonicalChainsMatch(candidate: Candidate, chain: EventChainRecord): boolean {
+  if (chain.unboundEmailIds.includes(candidate.email.id)) return false;
+  if (!projectsCompatible(candidate, chain)) return false;
+  if (!withinCompletedBoundary(candidate, chain)) return false;
+  const candidateTokens = affairTokens(`${candidate.topicKey} ${candidate.chainTitle}`);
+  const chainTokens = affairTokens(`${chain.topicKey} ${chain.title}`);
+  if (candidate.topicKey === chain.topicKey && candidate.topicKey.length > 0) return true;
+  if (sharedTokenCount(candidateTokens, chainTokens) >= 2) return true;
+  const left = candidate.topicKey;
+  const right = chain.topicKey;
+  if (left.length >= 5 && right.length >= 5) {
+    const shorter = left.length <= right.length ? left : right;
+    const longer = left.length <= right.length ? right : left;
+    if (longer.startsWith(shorter)) return true;
+  }
+  if (candidate.senderOrgKey !== undefined) {
+    const org = candidate.senderOrgKey;
+    const keys = chainEntityKeys(chain);
+    const orgMatch = [...keys].some((key) =>
+      key === org
+      || (org.length >= 4 && key.startsWith(org))
+      || (key.length >= 4 && org.startsWith(key)));
+    if (orgMatch && Math.abs(candidate.occurredAt - chain.lastActivityAt) <= FORTY_FIVE_DAYS_MS) return true;
+  }
+  return false;
 }
 
 function buildCandidates(
@@ -101,19 +269,25 @@ function buildCandidates(
       if (item.ext["tier1Pending"] === true) continue;
       if (item.isIgnored) continue;
       const rawTopic = extString(item.ext, "topic_key");
+      const hasExplicitTopic = rawTopic !== undefined;
       const topicKey = rawTopic !== undefined ? normalizeTopicKey(rawTopic) : topicKeyFromSubject(email.subject);
       const resolvedTopic = topicKey.length > 0 ? topicKey : topicKeyFromSubject(email.subject);
       const stage = inferStage(email, item, nowMs);
+      const chainTitle = resolveCandidateChainTitle(email, item);
+      const chainTitleExt = extString(item.ext, "chain_title");
       const candidate: Candidate = {
         email,
         item,
         topicKey: resolvedTopic,
+        hasExplicitTopic,
+        senderOrgKey: extractSenderOrgKey(email.sender),
         projectId: projectByEmail.get(email.id) ?? null,
         stage,
         explicitStage: resolveExplicitStage(item),
         statusLabel: sanitizeStatusLabel(extString(item.ext, "status_label"), stage, outputLanguage) ?? defaultStageLabel(stage, outputLanguage),
         residualNote: extString(item.ext, "residual_note"),
-        title: resolveCandidateTitle(email, item),
+        chainTitle,
+        nodeTitle: resolveCandidateNodeTitle(email, item, chainTitle, chainTitleExt),
         occurredAt: item.receivedAt > 0 ? item.receivedAt : email.receivedAt,
       };
       const existing = byTopic.get(resolvedTopic);
@@ -128,7 +302,7 @@ function nextManualRank(chains: readonly EventChainRecord[]): number {
   return chains.reduce((max, chain) => Math.max(max, chain.manualRank), 0) + 10;
 }
 
-function freshChain(params: {
+interface FreshChainParams {
   topicKey: string;
   title: string;
   projectId: string | null;
@@ -137,9 +311,13 @@ function freshChain(params: {
   residualNote?: string;
   manualRank: number;
   occurredAt: number;
-}): EventChainRecord {
+  isManualChain?: boolean;
+  color?: string;
+}
+
+function freshChain(params: FreshChainParams): EventChainRecord {
   const now = Date.now();
-  return {
+  const chain: EventChainRecord = {
     id: `chain_${now}_${randomSuffix()}`,
     topicKey: params.topicKey,
     title: params.title,
@@ -154,6 +332,9 @@ function freshChain(params: {
     createdAt: now,
     updatedAt: now,
   };
+  if (params.isManualChain === true) chain.isManualChain = true;
+  if (params.color !== undefined && params.color.trim().length > 0) chain.color = params.color.trim();
+  return chain;
 }
 
 function nodeIdForEmail(emailId: string, itemId: string): string {
@@ -192,6 +373,7 @@ export function normalizeEventChainRecords(
     if (id.length === 0) continue;
     const stageRaw = rec["canonicalStage"];
     const statusUpdatedAtRaw = rec["statusUpdatedAt"];
+    const colorRaw = rec["color"];
     normalizedChains.push({
       id,
       topicKey: asString(rec["topicKey"]),
@@ -204,6 +386,8 @@ export function normalizeEventChainRecords(
       residualNote: typeof rec["residualNote"] === "string" ? rec["residualNote"] : undefined,
       manualRank: asFiniteNumber(rec["manualRank"], 0),
       isArchived: rec["isArchived"] === true ? true : undefined,
+      isManualChain: rec["isManualChain"] === true ? true : undefined,
+      color: typeof colorRaw === "string" && colorRaw.trim().length > 0 ? colorRaw.trim() : undefined,
       boundEmailIds: asStringArray(rec["boundEmailIds"]),
       unboundEmailIds: asStringArray(rec["unboundEmailIds"]),
       lastActivityAt: asFiniteNumber(rec["lastActivityAt"], 0),
@@ -228,6 +412,8 @@ export function normalizeEventChainRecords(
       title: asString(rec["title"]),
       note: typeof rec["note"] === "string" ? rec["note"] : undefined,
       occurredAt: asFiniteNumber(rec["occurredAt"], now),
+      timeManualOverride: rec["timeManualOverride"] === true ? true : undefined,
+      titleManualOverride: rec["titleManualOverride"] === true ? true : undefined,
       stageAfter: isCanonicalEventStage(stageAfterRaw) ? stageAfterRaw : undefined,
       statusLabelAfter: typeof rec["statusLabelAfter"] === "string" ? rec["statusLabelAfter"] : undefined,
       residualNoteAfter: typeof rec["residualNoteAfter"] === "string" ? rec["residualNoteAfter"] : undefined,
@@ -245,9 +431,24 @@ function sameNodeRecord(left: EventNodeRecord, right: EventNodeRecord): boolean 
     && left.title === right.title
     && left.note === right.note
     && left.occurredAt === right.occurredAt
+    && left.timeManualOverride === right.timeManualOverride
+    && left.titleManualOverride === right.titleManualOverride
     && left.stageAfter === right.stageAfter
     && left.statusLabelAfter === right.statusLabelAfter
     && left.residualNoteAfter === right.residualNoteAfter;
+}
+
+export function sortEventNodesChronologically(
+  nodes: readonly EventNodeRecord[],
+  direction: "asc" | "desc" = "asc",
+): EventNodeRecord[] {
+  return [...nodes].sort((left, right) => {
+    const time = direction === "asc" ? left.occurredAt - right.occurredAt : right.occurredAt - left.occurredAt;
+    if (time !== 0) return time;
+    const created = direction === "asc" ? left.createdAt - right.createdAt : right.createdAt - left.createdAt;
+    if (created !== 0) return created;
+    return left.id.localeCompare(right.id);
+  });
 }
 
 const reconcileQueues = new WeakMap<CleverInboxStore, Promise<void>>();
@@ -265,12 +466,28 @@ export function reconcileEventChains(
   return task;
 }
 
+async function pruneEmptyGhostChains(store: CleverInboxStore): Promise<void> {
+  const [chains, nodes] = await Promise.all([
+    store.listEventChains({ includeArchived: true }),
+    store.event_nodes.toArray(),
+  ]);
+  const counts = new Map<string, number>();
+  for (const node of nodes) counts.set(node.chainId, (counts.get(node.chainId) ?? 0) + 1);
+  for (const chain of chains) {
+    if ((counts.get(chain.id) ?? 0) === 0 && chain.isManualChain !== true) {
+      await store.event_chains.delete(chain.id);
+    }
+  }
+}
+
 async function reconcileEventChainsBody(
   store: CleverInboxStore,
   opts?: ReconcileEventChainsOptions,
 ): Promise<ReconcileEventChainsResult> {
   const nowMs = opts?.nowMs ?? Date.now();
   const outputLanguage = opts?.outputLanguage ?? "en-US";
+  const config = await store.getConfig();
+  const mode = opts?.mode ?? config.global.event_chain_mode ?? "auto";
   const projects = (opts?.projects ?? []).filter((project) => project.isIgnored !== true);
   const tombstones = await store.getTombstoneIdSet();
   const allEmails = await store.emails.toArray();
@@ -309,8 +526,27 @@ async function reconcileEventChainsBody(
   }
 
   const candidates = buildCandidates(emails, itemsByEmail, projectByEmail, outputLanguage, nowMs);
-  const pendingGroups = new Map<string, Candidate[]>();
   const assignments: { candidate: Candidate; chain: EventChainRecord }[] = [];
+  const virtualChains: EventChainRecord[] = [];
+  const virtualById = new Map<string, EventChainRecord>();
+  const virtualGroups = new Map<string, Candidate[]>();
+  const knownChains: EventChainRecord[] = [...chains];
+
+  function healProject(candidate: Candidate, chain: EventChainRecord): void {
+    if (chain.projectId === null && candidate.projectId !== null) chain.projectId = candidate.projectId;
+  }
+
+  function findCanonical(candidate: Candidate): EventChainRecord | undefined {
+    let best: EventChainRecord | undefined;
+    let bestScore = -1;
+    for (const chain of knownChains) {
+      if (!canonicalChainsMatch(candidate, chain)) continue;
+      const score = chain.topicKey === candidate.topicKey ? 3
+        : sharedTokenCount(affairTokens(candidate.chainTitle), affairTokens(chain.title));
+      if (score > bestScore) { best = chain; bestScore = score; }
+    }
+    return best;
+  }
 
   for (const candidate of candidates) {
     const bound = boundChainByEmail.get(candidate.email.id);
@@ -318,37 +554,69 @@ async function reconcileEventChainsBody(
       assignments.push({ candidate, chain: bound });
       continue;
     }
+    const noise = isAutoChainNoiseCandidate(candidate.email, candidate.item);
+    if (noise && candidate.projectId === null) continue;
     const key = chainKey(candidate.projectId, candidate.topicKey);
-    const existing = chainByKey.get(key);
-    if (existing !== undefined) {
-      if (existing.unboundEmailIds.includes(candidate.email.id)) continue;
-      assignments.push({ candidate, chain: existing });
+    const exact = chainByKey.get(key);
+    if (exact !== undefined) {
+      if (exact.unboundEmailIds.includes(candidate.email.id)) continue;
+      assignments.push({ candidate, chain: exact });
       continue;
     }
-    const bucket = pendingGroups.get(key);
-    if (bucket === undefined) pendingGroups.set(key, [candidate]);
-    else bucket.push(candidate);
+    const canonical = findCanonical(candidate);
+    if (canonical !== undefined) {
+      healProject(candidate, canonical);
+      if (canonical.id.startsWith("__pending_")) {
+        const group = virtualGroups.get(canonical.id);
+        if (group === undefined) virtualGroups.set(canonical.id, [candidate]);
+        else group.push(candidate);
+      } else {
+        assignments.push({ candidate, chain: canonical });
+      }
+      continue;
+    }
+    if (mode === "update_only") continue;
+    const virtual = freshChain({
+      topicKey: candidate.topicKey,
+      title: candidate.chainTitle,
+      projectId: candidate.projectId,
+      stage: candidate.stage,
+      statusLabel: sanitizeStatusLabel(candidate.statusLabel, candidate.stage, outputLanguage) ?? defaultStageLabel(candidate.stage, outputLanguage),
+      residualNote: candidate.residualNote,
+      manualRank: 0,
+      occurredAt: candidate.occurredAt,
+    });
+    virtual.id = `__pending_${virtualChains.length}_${randomSuffix()}`;
+    virtualChains.push(virtual);
+    virtualById.set(virtual.id, virtual);
+    virtualGroups.set(virtual.id, [candidate]);
+    knownChains.push(virtual);
   }
 
   let maxRank = nextManualRank(chains) - 10;
   const newChainIds = new Set<string>();
   const chainsToWrite = new Map<string, EventChainRecord>();
-  for (const group of pendingGroups.values()) {
-    const first = group[0];
-    if (first === undefined) continue;
+  for (const virtual of virtualChains) {
+    const group = virtualGroups.get(virtual.id) ?? [];
+    if (group.length === 0) continue;
     const uniqueEmailIds = new Set(group.map((candidate) => candidate.email.id));
     const hasActiveStage = group.some((candidate) =>
       candidate.stage === "urgent" || candidate.stage === "active" || candidate.stage === "planning");
-    const freeChain = first.projectId === null;
-    if (freeChain && uniqueEmailIds.size < 2 && !hasActiveStage) continue;
-    const latest = latestBy(group) ?? first;
+    const freeChain = virtual.projectId === null;
+    const hasExplicitTopic = group.some((candidate) => candidate.hasExplicitTopic);
+    if (freeChain) {
+      if (uniqueEmailIds.size < 2 && !hasActiveStage) continue;
+      if (uniqueEmailIds.size < 2 && !hasExplicitTopic) continue;
+    }
+    const latest = latestBy(group) ?? group[0];
+    if (latest === undefined) continue;
     const explicit = latestBy(group.filter((candidate) => candidate.explicitStage !== undefined));
     const stage = explicit?.explicitStage ?? latest.stage;
     maxRank += 10;
     const chain = freshChain({
-      topicKey: first.topicKey,
-      title: latest.title,
-      projectId: first.projectId,
+      topicKey: virtual.topicKey,
+      title: latest.chainTitle || virtual.title,
+      projectId: virtual.projectId,
       stage,
       statusLabel: sanitizeStatusLabel(explicit?.statusLabel ?? latest.statusLabel, stage, outputLanguage) ?? defaultStageLabel(stage, outputLanguage),
       residualNote: explicit?.residualNote ?? latest.residualNote,
@@ -357,8 +625,8 @@ async function reconcileEventChainsBody(
     });
     chainsToWrite.set(chain.id, chain);
     newChainIds.add(chain.id);
-    chainByKey.set(chainKey(chain.projectId, chain.topicKey), chain);
     chainById.set(chain.id, chain);
+    chainByKey.set(chainKey(chain.projectId, chain.topicKey), chain);
     for (const candidate of group) assignments.push({ candidate, chain });
   }
 
@@ -373,21 +641,25 @@ async function reconcileEventChainsBody(
   const affectedChainIds = new Set<string>();
   for (const assignment of assignments) {
     const { candidate, chain } = assignment;
+    const existing = existingNodeById.get(nodeIdForEmail(candidate.email.id, candidate.item.id));
+    const title = existing?.titleManualOverride === true ? existing.title : candidate.nodeTitle;
+    const occurredAt = existing?.timeManualOverride === true ? existing.occurredAt : candidate.occurredAt;
     const node: EventNodeRecord = {
       id: nodeIdForEmail(candidate.email.id, candidate.item.id),
       chainId: chain.id,
       emailId: candidate.email.id,
       itemId: candidate.item.id,
       source: "email",
-      title: candidate.title,
+      title,
       note: candidate.item.summary.trim().length > 0 ? candidate.item.summary : undefined,
-      occurredAt: candidate.occurredAt,
+      occurredAt,
       stageAfter: candidate.explicitStage,
       statusLabelAfter: candidate.explicitStage !== undefined ? candidate.statusLabel : undefined,
       residualNoteAfter: candidate.explicitStage !== undefined ? candidate.residualNote : undefined,
-      createdAt: Date.now(),
+      createdAt: existing?.createdAt ?? Date.now(),
     };
-    const existing = existingNodeById.get(node.id);
+    if (existing?.timeManualOverride === true) node.timeManualOverride = true;
+    if (existing?.titleManualOverride === true) node.titleManualOverride = true;
     if (existing === undefined || !sameNodeRecord(existing, node)) nodesToWrite.push(node);
     const previousActivity = activityByChain.get(chain.id) ?? 0;
     if (node.occurredAt > previousActivity) activityByChain.set(chain.id, node.occurredAt);
@@ -420,6 +692,8 @@ async function reconcileEventChainsBody(
   }
   if (chainsToWrite.size > 0) await store.event_chains.bulkPut([...chainsToWrite.values()]);
 
+  await pruneEmptyGhostChains(store);
+
   return { chainCount: affectedChainIds.size, nodeCount: assignments.length };
 }
 
@@ -435,6 +709,7 @@ export interface AddStandaloneEventNodeInput {
   stageAfter?: CanonicalEventStage;
   statusLabelAfter?: string;
   residualNoteAfter?: string;
+  color?: string;
   outputLanguage?: string;
 }
 
@@ -479,6 +754,8 @@ export async function addStandaloneEventNode(
       residualNote: input.residualNoteAfter,
       manualRank: nextManualRank(all),
       occurredAt,
+      isManualChain: true,
+      color: input.color,
     });
     if (input.stageAfter !== undefined) chain.statusUpdatedAt = occurredAt;
     await store.putEventChain(chain);
@@ -487,6 +764,7 @@ export async function addStandaloneEventNode(
     id: `en_${now}_${randomSuffix()}`,
     chainId: chain.id,
     emailId: null,
+    itemId: null,
     source: input.source ?? "manual",
     title,
     note,
@@ -544,6 +822,134 @@ function normalizeProjectColor(value: string): string | undefined {
   return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toUpperCase() : undefined;
 }
 
+function normalizeChainColor(value: string | null): string | undefined {
+  if (value === null) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export async function updateEventChainMeta(
+  store: CleverInboxStore,
+  chainId: string,
+  input: {
+    title?: string;
+    projectId?: string | null;
+    color?: string | null;
+    stage?: CanonicalEventStage;
+    statusLabel?: string;
+    residualNote?: string;
+    outputLanguage?: string;
+  },
+): Promise<EventChainRecord | null> {
+  const chain = await store.event_chains.get(chainId);
+  if (chain === undefined) return null;
+  const language = input.outputLanguage ?? "en-US";
+  const now = Date.now();
+  if (input.title !== undefined) {
+    const trimmed = input.title.trim();
+    if (trimmed.length > 0) chain.title = trimmed;
+  }
+  if (input.projectId !== undefined) {
+    chain.projectId = input.projectId !== null && input.projectId.trim().length > 0 ? input.projectId.trim() : null;
+  }
+  if (input.color !== undefined) chain.color = normalizeChainColor(input.color);
+  if (input.stage !== undefined) {
+    chain.canonicalStage = input.stage;
+    chain.statusLabel = sanitizeStatusLabel(input.statusLabel, input.stage, language) ?? defaultStageLabel(input.stage, language);
+    chain.statusManualOverride = true;
+    chain.statusUpdatedAt = now;
+  } else if (input.statusLabel !== undefined) {
+    chain.statusLabel = sanitizeStatusLabel(input.statusLabel, chain.canonicalStage, language) ?? defaultStageLabel(chain.canonicalStage, language);
+    chain.statusManualOverride = true;
+    chain.statusUpdatedAt = now;
+  }
+  if (input.residualNote !== undefined) {
+    const trimmed = input.residualNote.trim();
+    chain.residualNote = trimmed.length > 0 ? trimmed : undefined;
+  }
+  chain.updatedAt = now;
+  await store.putEventChain(chain);
+  return chain;
+}
+
+async function recomputeChainActivity(store: CleverInboxStore, chainId: string): Promise<void> {
+  const chain = await store.event_chains.get(chainId);
+  if (chain === undefined) return;
+  const nodes = await store.listEventNodes(chainId);
+  const lastActivityAt = nodes.reduce((max, node) => Math.max(max, node.occurredAt), 0);
+  chain.lastActivityAt = lastActivityAt > 0 ? lastActivityAt : chain.lastActivityAt;
+  chain.updatedAt = Date.now();
+  await store.putEventChain(chain);
+}
+
+export async function updateEventNode(
+  store: CleverInboxStore,
+  nodeId: string,
+  input: {
+    title?: string;
+    note?: string;
+    occurredAt?: number | string;
+    stageAfter?: CanonicalEventStage | null;
+    statusLabelAfter?: string;
+    residualNoteAfter?: string;
+    outputLanguage?: string;
+  },
+): Promise<EventNodeRecord | null> {
+  const node = await store.event_nodes.get(nodeId);
+  if (node === undefined) return null;
+  const language = input.outputLanguage ?? "en-US";
+  if (input.title !== undefined) {
+    const trimmed = input.title.trim();
+    if (trimmed.length > 0) {
+      node.title = trimmed;
+      node.titleManualOverride = true;
+    }
+  }
+  if (input.note !== undefined) {
+    const trimmed = input.note.trim();
+    node.note = trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (input.occurredAt !== undefined) {
+    node.occurredAt = resolveOccurredAt(input.occurredAt);
+    node.timeManualOverride = true;
+  }
+  if (input.stageAfter !== undefined) {
+    if (input.stageAfter === null) {
+      node.stageAfter = undefined;
+      node.statusLabelAfter = undefined;
+      node.residualNoteAfter = undefined;
+    } else {
+      node.stageAfter = input.stageAfter;
+      if (input.statusLabelAfter !== undefined) {
+        node.statusLabelAfter = sanitizeStatusLabel(input.statusLabelAfter, input.stageAfter, language) ?? defaultStageLabel(input.stageAfter, language);
+      }
+      if (input.residualNoteAfter !== undefined) {
+        const trimmed = input.residualNoteAfter.trim();
+        node.residualNoteAfter = trimmed.length > 0 ? trimmed : undefined;
+      }
+    }
+  } else {
+    if (input.statusLabelAfter !== undefined) node.statusLabelAfter = input.statusLabelAfter.trim() || undefined;
+    if (input.residualNoteAfter !== undefined) {
+      const trimmed = input.residualNoteAfter.trim();
+      node.residualNoteAfter = trimmed.length > 0 ? trimmed : undefined;
+    }
+  }
+  await store.putEventNode(node);
+  await recomputeChainActivity(store, node.chainId);
+  return node;
+}
+
+export async function removeNodeFromChain(store: CleverInboxStore, nodeId: string): Promise<void> {
+  const node = await store.event_nodes.get(nodeId);
+  if (node === undefined) return;
+  if (node.emailId !== null) {
+    await unbindEmailFromChain(store, node.chainId, [node.emailId]);
+    return;
+  }
+  await store.deleteEventNode(nodeId);
+}
+
 export async function updateProjectStatus(
   projectId: string,
   stage: CanonicalEventStage | "auto",
@@ -570,6 +976,7 @@ export interface CreateEventChainInput {
   statusLabel?: string;
   residualNote?: string;
   initialNote?: string;
+  color?: string;
   outputLanguage?: string;
   source?: "manual" | "copilot";
 }
@@ -591,6 +998,8 @@ export async function createEventChain(
     residualNote: input.residualNote,
     manualRank: nextManualRank(all),
     occurredAt: now,
+    isManualChain: true,
+    color: input.color,
   });
   await store.putEventChain(chain);
   if (input.initialNote !== undefined && input.initialNote.trim().length > 0) {
@@ -700,6 +1109,10 @@ export async function unbindEmailFromChain(
     if (node.emailId !== null && ids.has(node.emailId)) await store.event_nodes.delete(node.id);
   }
   const remaining = await store.listEventNodes(chainId);
+  if (remaining.length === 0 && chain.isManualChain !== true) {
+    await store.event_chains.delete(chain.id);
+    return null;
+  }
   chain.lastActivityAt = remaining.reduce((max, node) => Math.max(max, node.occurredAt), 0) || chain.lastActivityAt;
   chain.updatedAt = Date.now();
   await store.putEventChain(chain);
@@ -770,4 +1183,287 @@ export async function snapshotEventState(store: CleverInboxStore): Promise<Chain
 
 export function isEventChainStage(value: unknown): value is CanonicalEventStage {
   return typeof value === "string" && (CANONICAL_EVENT_STAGES as readonly string[]).includes(value);
+}
+
+export interface SplitEventChainInput {
+  sourceChainId: string;
+  nodeIds: readonly string[];
+  newTitle: string;
+  newTopicKey?: string;
+  canonicalStage?: CanonicalEventStage;
+  statusLabel?: string;
+  projectId?: string | null;
+  color?: string;
+  outputLanguage?: string;
+}
+
+export async function splitEventChain(
+  store: CleverInboxStore,
+  input: SplitEventChainInput,
+): Promise<{ sourceChain: EventChainRecord | null; newChain: EventChainRecord } | null> {
+  const source = await store.event_chains.get(input.sourceChainId);
+  if (source === undefined) return null;
+  const nodeIdSet = new Set(input.nodeIds);
+  const sourceNodes = await store.listEventNodes(source.id);
+  const moving = sourceNodes.filter((node) => nodeIdSet.has(node.id));
+  if (moving.length === 0) return null;
+  const language = input.outputLanguage ?? "en-US";
+  const stage = input.canonicalStage ?? source.canonicalStage;
+  const title = input.newTitle.trim() || source.title;
+  const projectId = input.projectId !== undefined ? input.projectId : source.projectId;
+  const chain = freshChain({
+    topicKey: normalizeTopicKey(input.newTopicKey ?? "") || source.topicKey,
+    title,
+    projectId,
+    stage,
+    statusLabel: sanitizeStatusLabel(input.statusLabel, stage, language) ?? defaultStageLabel(stage, language),
+    residualNote: undefined,
+    manualRank: nextManualRank(await store.listEventChains({})),
+    occurredAt: moving.reduce((max, node) => Math.max(max, node.occurredAt), 0) || Date.now(),
+    isManualChain: true,
+    color: input.color,
+  });
+  if (input.canonicalStage !== undefined || input.statusLabel !== undefined) chain.statusUpdatedAt = Date.now();
+  await store.putEventChain(chain);
+  const movedEmailIds: string[] = [];
+  for (const node of moving) {
+    await store.putEventNode({ ...node, chainId: chain.id });
+    if (node.emailId !== null && !movedEmailIds.includes(node.emailId)) movedEmailIds.push(node.emailId);
+  }
+  const movedSet = new Set(movedEmailIds);
+  chain.boundEmailIds = movedEmailIds;
+  chain.unboundEmailIds = [];
+  const remaining = await store.listEventNodes(source.id);
+  const remainingEmails = remaining.filter((node) => node.emailId !== null).map((node) => node.emailId as string);
+  source.boundEmailIds = source.boundEmailIds.filter((id) => !movedSet.has(id));
+  source.unboundEmailIds = [...new Set([...source.unboundEmailIds, ...movedEmailIds])].filter((id) => !remainingEmails.includes(id));
+  source.lastActivityAt = remaining.reduce((max, node) => Math.max(max, node.occurredAt), 0) || source.lastActivityAt;
+  source.updatedAt = Date.now();
+  chain.lastActivityAt = moving.reduce((max, node) => Math.max(max, node.occurredAt), 0) || chain.lastActivityAt;
+  chain.updatedAt = Date.now();
+  await store.putEventChain(chain);
+  if (remaining.length === 0 && source.isManualChain !== true) {
+    await store.event_chains.delete(source.id);
+    return { sourceChain: null, newChain: chain };
+  }
+  await store.putEventChain(source);
+  return { sourceChain: source, newChain: chain };
+}
+
+export async function mergeMultipleEventChains(
+  store: CleverInboxStore,
+  sourceChainIds: readonly string[],
+  targetChainId: string,
+  mergedTitle?: string,
+): Promise<EventChainRecord | null> {
+  const target = await store.event_chains.get(targetChainId);
+  if (target === undefined) return null;
+  const unique = [...new Set(sourceChainIds.map((id) => id.trim()).filter((id) => id.length > 0 && id !== targetChainId))];
+  for (const sourceId of unique) {
+    await mergeEventChains(store, sourceId, targetChainId);
+  }
+  const refreshed = await store.event_chains.get(targetChainId);
+  if (refreshed === undefined) return null;
+  if (mergedTitle !== undefined && mergedTitle.trim().length > 0) {
+    refreshed.title = mergedTitle.trim();
+    refreshed.updatedAt = Date.now();
+    await store.putEventChain(refreshed);
+  }
+  return refreshed;
+}
+
+export async function findRelatedEmailsForChainSeed(
+  store: CleverInboxStore,
+  seedEmailId: string,
+  limit = 30,
+): Promise<StoredEmail[]> {
+  const seed = await store.emails.get(seedEmailId);
+  if (seed === undefined) return [];
+  const tombstones = await store.getTombstoneIdSet();
+  const [allEmails, allItems] = await Promise.all([store.emails.toArray(), store.items.toArray()]);
+  const primaryByEmail = new Map<string, ExtractedItem>();
+  for (const item of allItems) {
+    const existing = primaryByEmail.get(item.emailId);
+    if (existing === undefined || item.importanceScore > existing.importanceScore) primaryByEmail.set(item.emailId, item);
+  }
+  const seedItem = primaryByEmail.get(seed.id);
+  const seedSubjectKey = normalizeTopicKey(seed.subject);
+  const seedOrgKey = extractSenderOrgKey(seed.sender);
+  const seedDomain = senderHost(seed.sender);
+  const seedTopicKey = seedItem === undefined ? undefined : extString(seedItem.ext, "topic_key");
+  const seedTokens = affairTokens(`${seed.subject} ${seedItem?.title ?? ""} ${seedItem?.summary ?? ""}`);
+  const related: StoredEmail[] = [];
+  for (const email of allEmails) {
+    if (email.id === seed.id) continue;
+    if (email.isIgnored || tombstones.has(email.id)) continue;
+    const item = primaryByEmail.get(email.id);
+    let matched = false;
+    if (seedSubjectKey !== "misc" && normalizeTopicKey(email.subject) === seedSubjectKey) matched = true;
+    if (!matched && seedOrgKey !== undefined && extractSenderOrgKey(email.sender) === seedOrgKey) matched = true;
+    if (!matched && seedDomain.length > 0 && !FREEMAIL_DOMAINS.has(seedDomain) && senderHost(email.sender) === seedDomain) matched = true;
+    if (!matched && seedTopicKey !== undefined && item !== undefined && extString(item.ext, "topic_key") === seedTopicKey) matched = true;
+    if (!matched) {
+      const tokens = affairTokens(`${email.subject} ${item?.title ?? ""} ${item?.summary ?? ""}`);
+      if (sharedTokenCount(seedTokens, tokens) >= 2) matched = true;
+    }
+    if (matched) related.push(email);
+  }
+  related.sort((left, right) => right.receivedAt - left.receivedAt);
+  const max = Math.max(1, Math.min(200, Math.floor(limit)));
+  return related.slice(0, max);
+}
+
+export interface CreateChainFromEmailInput {
+  seedEmailId: string;
+  relatedEmailIds?: readonly string[];
+  title: string;
+  projectId?: string | null;
+  canonicalStage?: CanonicalEventStage;
+  statusLabel?: string;
+  color?: string;
+  outputLanguage?: string;
+}
+
+export async function createChainFromEmail(
+  store: CleverInboxStore,
+  input: CreateChainFromEmailInput,
+): Promise<{ chain: EventChainRecord; boundCount: number }> {
+  const seed = await store.emails.get(input.seedEmailId);
+  if (seed === undefined) throw new Error("Seed email not found");
+  const language = input.outputLanguage ?? "en-US";
+  const stage = input.canonicalStage ?? "planning";
+  const requested = [input.seedEmailId, ...(input.relatedEmailIds ?? [])]
+    .map((id) => id.trim())
+    .filter((id, index, list) => id.length > 0 && list.indexOf(id) === index);
+  const emails: StoredEmail[] = [];
+  for (const id of requested) {
+    const email = await store.emails.get(id);
+    if (email !== undefined) emails.push(email);
+  }
+  const items = await store.items.toArray();
+  const itemsByEmail = new Map<string, ExtractedItem[]>();
+  for (const item of items) {
+    const bucket = itemsByEmail.get(item.emailId);
+    if (bucket === undefined) itemsByEmail.set(item.emailId, [item]);
+    else bucket.push(item);
+  }
+  const seedItems = itemsByEmail.get(seed.id) ?? [];
+  const seedPrimary = seedItems.reduce<ExtractedItem | undefined>((best, item) => best === undefined || item.importanceScore > best.importanceScore ? item : best, undefined);
+  const title = input.title.trim() || seedPrimary?.title.trim() || seed.subject.trim() || "Untitled chain";
+  const chain = freshChain({
+    topicKey: topicKeyFromSubject(title),
+    title,
+    projectId: input.projectId ?? null,
+    stage,
+    statusLabel: sanitizeStatusLabel(input.statusLabel, stage, language) ?? defaultStageLabel(stage, language),
+    manualRank: nextManualRank(await store.listEventChains({})),
+    occurredAt: emails.reduce((max, email) => Math.max(max, email.receivedAt), 0) || Date.now(),
+    isManualChain: true,
+    color: input.color,
+  });
+  await store.putEventChain(chain);
+  const boundEmailIds: string[] = [];
+  for (const email of emails) {
+    const own = (itemsByEmail.get(email.id) ?? [])
+      .slice()
+      .sort((left, right) => right.importanceScore - left.importanceScore);
+    const primary = own[0];
+    const nodeTitle = email.subject.trim() || primary?.title.trim() || chain.title;
+    const occurredAt = primary !== undefined && primary.receivedAt > 0 ? primary.receivedAt : email.receivedAt;
+    const node: EventNodeRecord = {
+      id: nodeIdForEmail(email.id, primary?.id ?? "manual"),
+      chainId: chain.id,
+      emailId: email.id,
+      itemId: primary?.id ?? null,
+      source: "email",
+      title: nodeTitle,
+      note: primary !== undefined && primary.summary.trim().length > 0 ? primary.summary.trim() : undefined,
+      occurredAt,
+      createdAt: Date.now(),
+    };
+    await store.putEventNode(node);
+    boundEmailIds.push(email.id);
+  }
+  chain.boundEmailIds = boundEmailIds;
+  chain.unboundEmailIds = [];
+  chain.lastActivityAt = emails.reduce((max, email) => Math.max(max, email.receivedAt), 0) || chain.lastActivityAt;
+  chain.updatedAt = Date.now();
+  await store.putEventChain(chain);
+  return { chain, boundCount: boundEmailIds.length };
+}
+
+export type JunkChainReason = "empty_ghost" | "single_noise" | "duplicate_shell";
+
+export interface JunkEventChainPreview {
+  chain: EventChainRecord;
+  nodeCount: number;
+  reason: JunkChainReason;
+}
+
+export async function previewJunkEventChains(store: CleverInboxStore): Promise<JunkEventChainPreview[]> {
+  const [chains, nodes, emails, items] = await Promise.all([
+    store.listEventChains({ includeArchived: true }),
+    store.event_nodes.toArray(),
+    store.emails.toArray(),
+    store.items.toArray(),
+  ]);
+  const nodesByChain = new Map<string, EventNodeRecord[]>();
+  for (const node of nodes) {
+    const bucket = nodesByChain.get(node.chainId);
+    if (bucket === undefined) nodesByChain.set(node.chainId, [node]);
+    else bucket.push(node);
+  }
+  const emailById = new Map(emails.map((email) => [email.id, email] as const));
+  const itemsByEmail = new Map<string, ExtractedItem[]>();
+  for (const item of items) {
+    const bucket = itemsByEmail.get(item.emailId);
+    if (bucket === undefined) itemsByEmail.set(item.emailId, [item]);
+    else bucket.push(item);
+  }
+  const healthyKeys = new Set<string>();
+  for (const chain of chains) {
+    const count = nodesByChain.get(chain.id)?.length ?? 0;
+    if (count > 0 || chain.isManualChain === true) healthyKeys.add(chainKey(chain.projectId, chain.topicKey));
+  }
+  const preview: JunkEventChainPreview[] = [];
+  for (const chain of chains) {
+    if (chain.isManualChain === true) continue;
+    const chainNodes = nodesByChain.get(chain.id) ?? [];
+    if (chainNodes.length === 0) {
+      const key = chainKey(chain.projectId, chain.topicKey);
+      preview.push({ chain, nodeCount: 0, reason: healthyKeys.has(key) ? "duplicate_shell" : "empty_ghost" });
+      continue;
+    }
+    if (chainNodes.length !== 1) continue;
+    const only = chainNodes[0];
+    if (only === undefined || only.emailId === null) continue;
+    const email = emailById.get(only.emailId);
+    const emailItems = email === undefined ? [] : itemsByEmail.get(email.id) ?? [];
+    const item = emailItems.find((entry) => entry.id === only.itemId) ?? emailItems[0];
+    const noise = email !== undefined && item !== undefined ? isAutoChainNoiseCandidate(email, item) : false;
+    const settledOrphan = chain.canonicalStage === "completed" && chain.projectId === null && chain.boundEmailIds.length === 0;
+    if (noise || settledOrphan) preview.push({ chain, nodeCount: 1, reason: "single_noise" });
+  }
+  return preview;
+}
+
+export async function cleanJunkEventChains(
+  store: CleverInboxStore,
+  chainIds?: readonly string[],
+): Promise<{ removedChainCount: number; removedNodeCount: number }> {
+  const allowed = chainIds === undefined ? null : new Set(chainIds);
+  const preview = await previewJunkEventChains(store);
+  let removedChainCount = 0;
+  let removedNodeCount = 0;
+  for (const entry of preview) {
+    if (allowed !== null && !allowed.has(entry.chain.id)) continue;
+    const nodes = await store.listEventNodes(entry.chain.id);
+    for (const node of nodes) {
+      await store.event_nodes.delete(node.id);
+      removedNodeCount += 1;
+    }
+    await store.event_chains.delete(entry.chain.id);
+    removedChainCount += 1;
+  }
+  return { removedChainCount, removedNodeCount };
 }

@@ -14,9 +14,9 @@ export interface ApiRateProfileConfig {
 }
 
 const PROFILES: Readonly<Record<ApiRateProfile, ApiRateProfileConfig>> = {
+  turbo: { rpmLimit: Number.POSITIVE_INFINITY, tpmLimit: Number.POSITIVE_INFINITY, pacingMs: 0, initialConcurrency: 6, maxConcurrency: 8, minConcurrency: 1 },
+  balanced: { rpmLimit: 180, tpmLimit: 600_000, pacingMs: 40, initialConcurrency: 4, maxConcurrency: 6, minConcurrency: 1 },
   steady: { rpmLimit: 45, tpmLimit: 120_000, pacingMs: 280, initialConcurrency: 2, maxConcurrency: 3, minConcurrency: 1 },
-  balanced: { rpmLimit: 90, tpmLimit: 240_000, pacingMs: 180, initialConcurrency: 2, maxConcurrency: 4, minConcurrency: 1 },
-  turbo: { rpmLimit: Number.POSITIVE_INFINITY, tpmLimit: Number.POSITIVE_INFINITY, pacingMs: 50, initialConcurrency: 3, maxConcurrency: 4, minConcurrency: 1 },
 };
 
 const PROFILE_STORAGE_KEY = "ci.apiRateProfile";
@@ -70,13 +70,13 @@ export function setRateGovernorHeartbeat(fn: () => void): void {
 
 function readStoredProfile(): ApiRateProfile {
   try {
-    if (typeof localStorage === "undefined") return "steady";
+    if (typeof localStorage === "undefined") return "turbo";
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
     if (raw === "steady" || raw === "balanced" || raw === "turbo") return raw;
   } catch {
-    return "steady";
+    return "turbo";
   }
-  return "steady";
+  return "turbo";
 }
 
 export function getApiRateProfile(): ApiRateProfile {
@@ -381,7 +381,7 @@ function applyCooldown(endpoint: EndpointState, response: Response, limits: { pa
 function noteSuccess(endpoint: EndpointState): void {
   const config = profileConfig();
   endpoint.consecutiveSuccesses += 1;
-  if (endpoint.consecutiveSuccesses >= 6) {
+  if (endpoint.consecutiveSuccesses >= 3) {
     endpoint.currentConcurrency = Math.min(config.maxConcurrency, endpoint.currentConcurrency + 1);
     endpoint.consecutiveSuccesses = 0;
     emit();

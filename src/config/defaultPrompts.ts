@@ -1,6 +1,8 @@
-﻿import type { PromptStageId } from "../types/config";
+import type { PromptStageId } from "../types/config";
 
 export type FactoryPromptLocale = "zh-CN" | "en-US";
+
+export const FACTORY_PROMPT_VERSION = "2026.12.v3";
 
 export function resolveFactoryPromptLocale(language?: string): FactoryPromptLocale {
   const normalized = (language ?? "").trim().toLowerCase();
@@ -38,6 +40,12 @@ const STAGE1_ZH = [
   "- 通知 / 物业 / 学术：必须提取 设施/机构/课程 + 状态变化 + 时间锚点 + 额外限制或所需行动。",
   "- 验证码 / 安全：结合 {{email_age_minutes}}；若 <= 15 分钟，以【验证码 XXXXXX】+ 平台与用途 开头，并给予高重要性（8–10）；若 > 15 分钟，归类为已过期验证码，重要性最低（1–2）；异常登录 / 账户安全告警始终为高重要性（9–10）。",
   "",
+  "标签与深度提取路由：",
+  "- 为每个 atomic_event 生成 2–5 个简洁的高信号语义标签写入 tags：优先复用上下文中已有的标准标签，避免生造零碎的一次性标签；严禁使用日期、金额、订单号或长句作为标签。",
+  "- 同时输出布尔路由标记 needs_deep_extraction：",
+  "  - 纯商业推广 / 广告、已结清的普通购物或餐饮收据、已过期（> 15 分钟）的验证码，以及没有待办、没有未付账单、没有持续风险、也不属于持续多步事务或自定义字段规则的常规通知 / 论坛帖，一律设为 false（走快速通道直接完成）。",
+  "  - 仅当邮件包含可执行待办 / 截止日期 / 未付账单、设施停运或安全警告、多步持续事务进展，或命中需要结构化字段提取的规则时，才设为 true。",
+  "",
   BLUF_SHARED_BLOCK,
   "",
   "对于没有截止日期或任务的简单非垃圾邮件，仍需输出至少 1 个 atomic_event：其 excerpt 必须是事实优先、15–45 个字符（复杂截止/限制可到 65 个字符）的单句 BLUF，temp_title 必须带简短分类标签。",
@@ -56,6 +64,12 @@ const STAGE1_EN = [
   "- Notices / Property / Academic: MUST capture facility/institution/course + status change + time anchor + extra restrictions or required action.",
   "- Verification Codes / Security: use {{email_age_minutes}}; if <= 15 minutes, open with [Code XXXXXX] + platform & purpose and assign high importance (8–10); if > 15 minutes, classify as an expired verification code with the lowest importance (1–2); abnormal login / account security alerts are ALWAYS high importance (9–10).",
   "",
+  "Tags and deep-extraction routing:",
+  "- Emit 2–5 concise, high-signal semantic tags in tags for each atomic_event: reuse existing standard tags from context before coining fragmented one-off tags, and never use dates, amounts, order numbers, or long phrases as tags.",
+  "- Also emit the boolean routing flag needs_deep_extraction:",
+  "  - Set needs_deep_extraction: false for pure commercial promos/ads, settled ordinary shopping/dining receipts, expired verification codes (> 15 minutes), and routine FYI notices/forum posts that have no pending to-do, no unpaid bill, no active risk, and do not belong to an ongoing multi-step affair or a custom-field rule.",
+  "  - Set needs_deep_extraction: true ONLY when the email has actionable to-dos/deadlines/unpaid bills, facility outage/safety warnings, multi-step ongoing affair progress, or matches a rule requiring structured field extraction.",
+  "",
   BLUF_SHARED_BLOCK,
   "",
   "For simple non-spam messages without deadlines or tasks, still emit at least 1 atomic_event: its excerpt MUST be a BLUF telegraph-style single sentence (15-35 characters in Chinese, fact first, no meta-narration), and its temp_title MUST carry a short category tag.",
@@ -69,9 +83,15 @@ const STAGE2_ZH = [
   "- 多维标签：按 来源/实体 + 业务类型 + 关键状态 组合 3–8 个短标签（每次最多 10）；严禁用日期、金额、订单号/参考号或长句作为标签。",
   "- 精确提取可执行事实：日期、金额、参考码、所需行动与截止时间；reason 用一句简洁说明为什么重要。",
   "",
+  "事件链判定与时间跨度准则：",
+  "- 只有具有因果或流程连续性的多步事务才归入事件链（填写规范化 topic_key），例如：设施故障→抢修→恢复、租房签约→押金→拿钥匙→验房报告、课程报名→提交 USI/材料→开课→拿证、无犯罪证明审核→补材料→下载。",
+  "- 单次或连续验证码（OTP）、单张已付购物/餐饮收据、一次性促销广告、单次常规登录提醒严禁生成事件链：此时 topic_key、chain_title、canonical_stage、status_label 必须全部设为 null。",
+  "- 时间跨度默认规则：同一设施或机构若前次事件已彻底办结（completed），且相隔超过 60 天再次发生独立新事件（如三个月后的新一轮电梯故障或新学期常规通知），默认视为新的独立事件链，生成带年月或批次区分的新 topic_key（例如 building-b-elevator-2026-12）。你可以直接修改本段指令，或让智能助手自由调整该时间跨度，也可让助手直接拆分或合并事件链。",
+  "",
   BLUF_SHARED_BLOCK,
   "",
   "标签规则：生成 0–8 个简洁、高信号的语义标签（品牌、主题、行动状态）；避免通用噪音、重复或长短语。",
+  "标签收敛：优先复用上下文中已有的高频标准标签，而不是生造零碎的一次性标签；每次生成 2–5 个简洁的高信号标签。",
 ].join("\n");
 
 const STAGE2_EN = [
@@ -82,9 +102,15 @@ const STAGE2_EN = [
   "- Multi-dimensional tags: combine source/entity + business type + key state into 3–8 short tags per run (max 10); strictly forbid dates, monetary amounts, order/reference numbers, or long sentences as tags.",
   "- Extract actionable facts precisely: dates, amounts, reference codes, required actions, and deadlines; write the reason as one concise sentence explaining why it matters.",
   "",
+  "Event chain eligibility and time-span policy:",
+  "- Only multi-step affairs with causal or procedural continuity belong to an event chain (emit a normalized topic_key), e.g. facility outage→repair→restore, rental signing→deposit→keys→inspection report, course enrollment→submit USI/materials→start→certificate, police check review→resubmit materials→download.",
+  "- Single or repeated verification codes (OTP), a single settled shopping/dining receipt, one-off promotional ads, and single routine login alerts MUST NEVER create an event chain: set topic_key, chain_title, canonical_stage, and status_label all to null.",
+  "- Default time-span rule: when a prior affair at the same facility or institution is fully closed (completed) and a new independent incident recurs after more than 60 days (e.g. a fresh elevator fault three months later or a new-semester routine notice), treat it as a new independent event chain by default and generate a month- or batch-qualified topic_key (e.g. building-b-elevator-2026-12). You can edit this section directly, ask the assistant to freely adjust the time span, or ask it to split or merge event chains directly.",
+  "",
   BLUF_SHARED_BLOCK,
   "",
   "Tagging rules: generate 0–8 concise, high-signal semantic tags (brand, topic, action state); avoid generic noise, duplicates, or long phrases.",
+  "Tag convergence: prioritize reusing existing high-frequency standard tags from context rather than inventing fragmented one-off tags; emit 2–5 concise high-signal tags.",
 ].join("\n");
 
 const STAGE3_ZH = [
