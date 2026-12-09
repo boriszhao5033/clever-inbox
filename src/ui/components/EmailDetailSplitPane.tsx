@@ -29,6 +29,7 @@ export interface EmailDetailSplitPaneProps {
   locale: LocaleCode;
   onSelectEmail: (emailId: string) => void;
   onOpenClient: (email: StoredEmail) => void;
+  onCloseEmail?: () => void;
 }
 
 type RelatedMode = "contact" | "rule";
@@ -83,7 +84,7 @@ function readRelatedCollapsed(): boolean {
 }
 
 export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
-  const { email, allEmails, itemsByEmail, rules, locale, onSelectEmail, onOpenClient } = props;
+  const { email, allEmails, itemsByEmail, rules, locale, onSelectEmail, onOpenClient, onCloseEmail } = props;
   const [split, setSplit] = useState(readSplitPercent);
   const [rightRatio, setRightRatio] = useState(readRightRatio);
   const [relatedCollapsed, setRelatedCollapsed] = useState(readRelatedCollapsed);
@@ -210,7 +211,7 @@ export function EmailDetailSplitPane(props: EmailDetailSplitPaneProps) {
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 ci-canvas">
       <section style={{ width: `${split}%` }} className="flex min-h-0 shrink-0 flex-col">
-        <EmailDetailHeader email={email} locale={locale} tab={tab} onTabChange={setTab} onOpenClient={onOpenClient} />
+        <EmailDetailHeader email={email} locale={locale} tab={tab} onTabChange={setTab} onOpenClient={onOpenClient} onClose={onCloseEmail} />
         <div className="min-h-0 flex-1 overflow-y-auto ci-scroll px-2 py-1.5">
           {tab === "cleaned" ? (
             <EmailCleanedBodyView email={email} ext={ext} locale={locale} />

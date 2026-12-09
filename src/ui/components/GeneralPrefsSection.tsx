@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { getRegisteredLocales, uiT, type GlobalConfig, type LocaleCode, type UiKey } from "../../index";
 import { queries, updateGlobalPreferences } from "../services/runtime";
 import { AccentColorPickerCard } from "./AccentColorPickerCard";
+import { TimezonePicker } from "./TimezonePicker";
 import { uiActions, useUiState, type UiTheme } from "../state/uiStore";
 
 export interface GeneralPrefsSectionProps {
@@ -11,16 +12,17 @@ export interface GeneralPrefsSectionProps {
 
 type SaveStatus = "idle" | "saved" | "error";
 
-const AI_LANGUAGES = ["zh-CN", "en-US", "ja-JP", "de-DE"];
-const COMMON_TIMEZONES = [
-  "Asia/Shanghai",
-  "Asia/Tokyo",
-  "Europe/Berlin",
-  "Europe/London",
-  "America/New_York",
-  "America/Los_Angeles",
-  "UTC",
+const AI_LANGUAGE_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "zh-CN", label: "简体中文 (zh-CN)" },
+  { value: "zh-TW", label: "繁體中文 (zh-TW)" },
+  { value: "en-US", label: "English (en-US)" },
+  { value: "ja-JP", label: "日本語 (ja-JP)" },
+  { value: "ko-KR", label: "한국어 (ko-KR)" },
+  { value: "fr-FR", label: "Français (fr-FR)" },
+  { value: "de-DE", label: "Deutsch (de-DE)" },
+  { value: "es-ES", label: "Español (es-ES)" },
 ];
+const KNOWN_AI_LANGUAGES: readonly string[] = AI_LANGUAGE_OPTIONS.map((option) => option.value);
 const THEME_OPTIONS: readonly { id: UiTheme; key: UiKey }[] = [
   { id: "light", key: "pref.themeLight" },
   { id: "dark", key: "pref.themeDark" },
@@ -40,15 +42,15 @@ function localeLabel(code: string): string {
 export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
   const config = useLiveQuery(() => queries.getConfig(), []);
   const uiState = useUiState();
+  const uiLocale = config?.global.ui_locale ?? locale;
   const [outputLanguage, setOutputLanguage] = useState("");
+  const [customLanguageMode, setCustomLanguageMode] = useState(false);
   const [timezone, setTimezone] = useState("");
   const [maxTagsInput, setMaxTagsInput] = useState("");
   const [blockedInput, setBlockedInput] = useState("");
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [busy, setBusy] = useState(false);
   const initialized = useRef(false);
-  const detectedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const timezones = [detectedTimezone, ...COMMON_TIMEZONES.filter((zone) => zone !== detectedTimezone)];
   const blockedSenders = config?.global.blocked_senders ?? [];
 
   useEffect(() => {
@@ -82,6 +84,15 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
     void persist({ output_language: language, timezone: zone });
   }
 
+  function handleLanguageSelect(value: string): void {
+    if (value === "__custom__") {
+      setCustomLanguageMode(true);
+      return;
+    }
+    setCustomLanguageMode(false);
+    setOutputLanguage(value === "follow" ? uiLocale : value);
+  }
+
   function saveMaxTags(): void {
     const parsed = Number.parseInt(maxTagsInput, 10);
     if (!Number.isFinite(parsed)) {
@@ -101,6 +112,16 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
     if (blockedSenders.includes(value)) return;
     void persist({ blocked_senders: [...blockedSenders, value] });
   }
+
+  const trimmedLanguage = outputLanguage.trim();
+  const languageSelectValue = customLanguageMode
+    ? "__custom__"
+    : trimmedLanguage === uiLocale
+      ? "follow"
+      : KNOWN_AI_LANGUAGES.includes(trimmedLanguage)
+        ? trimmedLanguage
+        : "__custom__";
+  const showCustomLanguage = config !== undefined && languageSelectValue === "__custom__";
 
   return (
     <section className="ci-card overflow-hidden" data-testid="general-prefs-section">
@@ -145,34 +166,37 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
           </label>
           <label className="flex flex-col gap-1">
             <span className={labelClass}>{uiT(locale, "pref.aiLanguage")}</span>
-            <input
-              type="text"
-              list="ci-ai-languages"
-              value={outputLanguage}
-              onChange={(event) => setOutputLanguage(event.target.value)}
+            <select
+              data-testid="pref-ai-language-select"
+              value={languageSelectValue}
+              disabled={busy || config === undefined}
+              onChange={(event) => handleLanguageSelect(event.target.value)}
               className={inputClass}
-            />
-            <datalist id="ci-ai-languages">
-              {AI_LANGUAGES.map((code) => (
-                <option key={code} value={code}>{localeLabel(code)}</option>
+            >
+              <option value="follow">{uiT(locale, "pref.aiLanguageFollow")}</option>
+              {AI_LANGUAGE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
               ))}
-            </datalist>
+              <option value="__custom__">{uiT(locale, "pref.aiLanguageCustom")}</option>
+            </select>
+            {showCustomLanguage ? (
+              <input
+                type="text"
+                data-testid="pref-ai-language-custom-input"
+                value={outputLanguage}
+                placeholder={uiT(locale, "pref.aiLanguageCustomPlaceholder")}
+                onChange={(event) => {
+                  setCustomLanguageMode(true);
+                  setOutputLanguage(event.target.value);
+                }}
+                className={inputClass}
+              />
+            ) : null}
           </label>
-          <label className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 md:col-span-2">
             <span className={labelClass}>{uiT(locale, "pref.timezone")}</span>
-            <input
-              type="text"
-              list="ci-timezones"
-              value={timezone}
-              onChange={(event) => setTimezone(event.target.value)}
-              className={inputClass}
-            />
-            <datalist id="ci-timezones">
-              {timezones.map((zone) => (
-                <option key={zone} value={zone} />
-              ))}
-            </datalist>
-          </label>
+            <TimezonePicker locale={locale} value={timezone} onChange={setTimezone} />
+          </div>
           <label className="flex flex-col gap-1">
             <span className={labelClass}>{uiT(locale, "pref.maxTags")}</span>
             <input

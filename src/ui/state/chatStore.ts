@@ -421,6 +421,33 @@ export function computeSessionContextPercent(session: ChatSession, extraChars = 
   for (const turn of session.turns) chars += turn.content.length;
   return Math.max(0, Math.min(100, Math.round((chars / SESSION_WINDOW_CHARS) * 100)));
 }
+export interface ContextBreakdown {
+  basePercent: number;
+  focusPercent: number;
+  conversationPercent: number;
+  totalPercent: number;
+}
+export function computeSessionContextBreakdown(
+  session: ChatSession,
+  opts?: { baselineChars?: number; focusChars?: number },
+): ContextBreakdown {
+  const baselineChars = Math.max(0, opts?.baselineChars ?? 800);
+  const focusChars = Math.max(0, opts?.focusChars ?? 0);
+  let conversationChars = session.compressedSummary.length;
+  for (const turn of session.turns) conversationChars += turn.content.length;
+  const toPercent = (chars: number): number => Math.round((chars / SESSION_WINDOW_CHARS) * 100);
+  const basePercent = toPercent(baselineChars);
+  const focusPercent = toPercent(focusChars);
+  const conversationPercent = toPercent(conversationChars);
+  const totalPercent = Math.max(0, Math.min(100, toPercent(baselineChars + focusChars + conversationChars)));
+  return { basePercent, focusPercent, conversationPercent, totalPercent };
+}
+export function canCompressSession(session: ChatSession): boolean {
+  if (session.turns.length === 0) return false;
+  let chars = 0;
+  for (const turn of session.turns) chars += turn.content.length;
+  return chars >= 200;
+}
 export function createTurn(role: "user" | "assistant", content: string, opts?: { createdAt?: number; error?: ChatTurnError }): ChatTurn {
   const turn: ChatTurn = { id: nextId("turn"), role, content, createdAt: opts?.createdAt ?? Date.now() };
   if (opts?.error !== undefined) turn.error = opts.error;

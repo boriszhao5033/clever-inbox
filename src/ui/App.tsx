@@ -28,7 +28,7 @@ import { RulesPage } from "./pages/RulesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { DETECTED_BROWSER_LOCALE, isMailClientEnv, queries, useJobState } from "./services/runtime";
 import { tokenActions, useTokenTelemetry } from "./state/tokenStore";
-import { resolveIsDarkTheme, uiActions, useUiState, type ActivePage } from "./state/uiStore";
+import { getUiSnapshot, resolveIsDarkTheme, uiActions, useUiState, type ActivePage } from "./state/uiStore";
 
 interface NavItem {
   page: ActivePage;
@@ -84,12 +84,30 @@ export default function App() {
           setSyncModalOpen(true);
         }
       } else if (event.key === "Escape") {
-        uiActions.setManualOpen(false);
+        const target = event.target;
+        if (
+          target instanceof HTMLElement &&
+          target.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [aria-modal='true']") !== null
+        ) {
+          return;
+        }
+        const snapshot = getUiSnapshot();
+        if (snapshot.manualOpen) {
+          uiActions.setManualOpen(false);
+          return;
+        }
+        if (syncModalOpen) {
+          setSyncModalOpen(false);
+          return;
+        }
+        if (snapshot.activePage === "home" && snapshot.viewportContext.selected_email_id !== null) {
+          uiActions.setViewportContext({ selected_email_id: null });
+        }
       }
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [jobState.running]);
+  }, [jobState.running, syncModalOpen]);
 
   function renderPage(): JSX.Element {
     switch (uiState.activePage) {

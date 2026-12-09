@@ -8,6 +8,7 @@ export const uiCopilotZh = {
   "copilot.compressedNote": "较早的对话已摘要，以释放上下文空间。",
   "copilot.watermarkHigh": "上下文已超过 75% — 建议压缩",
   "copilot.viewportBadge": "正在查看：{summary}",
+  "copilot.detachEmail": "脱离当前邮件",
   "copilot.circuitBreakerNotice": "自动工具链连续执行 5 步后已停止，以防循环。",
   "copilot.openMemory": "记忆便笺",
   "copilot.quickManual": "阅读手册",

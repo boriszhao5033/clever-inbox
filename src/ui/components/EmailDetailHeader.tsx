@@ -12,6 +12,7 @@ export interface EmailDetailHeaderProps {
   tab: DetailTab;
   onTabChange: (tab: DetailTab) => void;
   onOpenClient: (email: StoredEmail) => void;
+  onClose?: () => void;
 }
 
 const SEG_BASE = "ci-seg-btn";
@@ -21,7 +22,7 @@ const STOP_CLASS = "ci-btn ci-btn-danger ci-btn-xs";
 const BANNER_CLASS =
   "mt-1 flex items-start justify-between gap-2 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-1.5 py-1 text-[11px] text-[var(--ci-danger-text)]   ";
 
-export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClient }: EmailDetailHeaderProps) {
+export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClient, onClose }: EmailDetailHeaderProps) {
   const jobState = useJobState();
   const [reprocessing, setReprocessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -62,7 +63,21 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
 
   return (
     <div className="shrink-0 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-2 py-1.5">
-      <h2 className="truncate text-sm font-semibold text-[var(--ci-text-primary)]">{email.subject}</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ci-text-primary)]">{email.subject}</h2>
+        {onClose !== undefined ? (
+          <button
+            type="button"
+            data-testid="detail-close-btn"
+            aria-label={uiT(locale, "detail.closeMail")}
+            title={uiT(locale, "detail.closeMail")}
+            onClick={onClose}
+            className="ci-btn ci-btn-icon shrink-0 text-sm leading-none"
+          >
+            ×
+          </button>
+        ) : null}
+      </div>
       <p className="mt-0.5 truncate text-[11px] text-[var(--ci-text-muted)]">{email.sender}</p>
       <p className="truncate text-[10px] text-[var(--ci-text-muted)]">
         {email.accountName} · {email.folderName} · {formatMessageDate(email.receivedAt, locale)}

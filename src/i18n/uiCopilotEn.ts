@@ -8,6 +8,7 @@ export const uiCopilotEn = {
   "copilot.compressedNote": "Earlier turns summarized to free context.",
   "copilot.watermarkHigh": "Context above 75% — compress recommended",
   "copilot.viewportBadge": "Viewing: {summary}",
+  "copilot.detachEmail": "Detach current message",
   "copilot.circuitBreakerNotice": "Stopped automatic tool chain after 5 steps to prevent loops.",
   "copilot.openMemory": "Memory Notepad",
   "copilot.quickManual": "Read Manual",

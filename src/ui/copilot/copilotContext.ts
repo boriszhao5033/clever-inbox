@@ -106,11 +106,15 @@ function pageLabel(locale: LocaleCode, page: ViewportContext["current_page"]): s
   if (page === "settings") return uiT(locale, "nav.settings");
   return uiT(locale, "nav.home");
 }
-export function buildViewportBadge(locale: LocaleCode, viewport: ViewportContext): string {
+const VIEWPORT_SUBJECT_MAX_CHARS = 24;
+export function buildViewportBadge(locale: LocaleCode, viewport: ViewportContext, selectedEmailSubject?: string | null): string {
   const parts: string[] = [pageLabel(locale, viewport.current_page)];
   if (viewport.active_account !== null && viewport.active_account.length > 0) parts.push(viewport.active_account);
   if (viewport.active_project_id !== null && viewport.active_project_id.length > 0) parts.push(viewport.active_project_id);
-  if (viewport.selected_email_id !== null && viewport.selected_email_id.length > 0) parts.push(viewport.selected_email_id);
+  const subject = selectedEmailSubject?.trim() ?? "";
+  if (subject.length > 0 && viewport.current_page === "home") {
+    parts.push(subject.length > VIEWPORT_SUBJECT_MAX_CHARS ? `${subject.slice(0, VIEWPORT_SUBJECT_MAX_CHARS)}…` : subject);
+  }
   const filterKeys = Object.entries(viewport.active_filters).filter(([, value]) => value !== null && value !== false && String(value).length > 0).map(([key]) => key);
   if (filterKeys.length > 0) parts.push(filterKeys.join(", "));
   return parts.join(" · ");

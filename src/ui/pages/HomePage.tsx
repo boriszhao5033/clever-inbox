@@ -185,6 +185,7 @@ export function HomePage({ locale }: HomePageProps) {
                 locale={locale}
                 onSelectEmail={selectEmail}
                 onOpenClient={(email) => void handleOpenClient(email)}
+                onCloseEmail={() => uiActions.setViewportContext({ selected_email_id: null })}
               />
             </div>
           </div>

@@ -6,7 +6,7 @@
 
 ## Overview
 
-**Clever Inbox (智件箱)** is a local-first, zero-server, BYOK (Bring Your Own Key) AI email intelligence workspace. It ships the complete React + Tailwind Carbon workspace UI, the global Copilot sidebar, and a Thunderbird 128+ Manifest V3 extension packaged as a local `.xpi`. The UI runs against a built-in `MockAdapter` for an offline browser demo and switches to the real Thunderbird adapter automatically inside the extension.
+**Clever Inbox (智件箱)** is a local-first, zero-server, BYOK (Bring Your Own Key) AI email intelligence workspace. It ships the complete React + Tailwind workspace UI, the global Copilot sidebar, and a Thunderbird 128+ Manifest V3 extension packaged as a local `.xpi`. The UI runs against a built-in `MockAdapter` for an offline browser demo and switches to the real Thunderbird adapter automatically inside the extension.
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
 
@@ -34,11 +34,11 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 - **Settings** — Kilo-style two-column searchable settings across seven modules: keys, models, appearance, account AI scope, usage guard, local rerun maintenance, and Cleaning & Briefing Instructions.
 - **Global Copilot** — Multi-session chat, context watermark and compression, scoped long-term memory, thirteen registered tools, instruction diagnosis with visual diffs, configuration checkpoints, chat-turn rollback, confirmation cards, and undo.
 
-## Carbon Visual Tokens & Layout
+## Visual Tokens & Layout
 
-The v0.1.7 theme keeps a sharp editorial workspace with a neutral Carbon base:
+The v0.1.7 theme keeps a sharp editorial workspace with a neutral dark base:
 
-| Token | Light | Carbon dark |
+| Token | Light | Dark |
 | --- | --- | --- |
 | Canvas | `#FFFFFF` | `#171717` |
 | Raised surface | `#FAFAFA` | `#1F1F1F` |
@@ -50,7 +50,7 @@ The v0.1.7 theme keeps a sharp editorial workspace with a neutral Carbon base:
 - Radius stays `0–4px`; panes and tables are square, and buttons, inputs, and badges use at most a small radius.
 - Separation uses 1px hairline borders and typography, not shadows or gradients.
 - The platform stays monochrome. Category colors come from user configuration; only verified, mismatch, and urgent states use semantic colors.
-- Appearance supports Light, Carbon dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
+- Appearance supports Light, Dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
 
 ## Real Source Tree (v0.1.7)
 
@@ -232,7 +232,7 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) — AI tool, data, pipeline, and export contract.
 - [SPEC.md](./SPEC.md) — original architecture specification plus the v0.1.7 update notes.
-- [UI_SPEC.md](./UI_SPEC.md) — workspace, Carbon tokens, pages, onboarding, and phases.
+- [UI_SPEC.md](./UI_SPEC.md) — workspace, dark tokens, pages, onboarding, and phases.
 - [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5, v0.1.6, and v0.1.7 addenda.
 - [HANDOVER.md](./HANDOVER.md) — maintainer handover and freeze notes.
 - [AGENTS.md](./AGENTS.md) — engineering red lines and documentation index.

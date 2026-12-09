@@ -49,7 +49,7 @@ A missing key never blocks saving other settings. Add one before running that ta
 - Click Estimate Mail Scope. The app fetches and cleans locally, then shows the estimated message count and usage range with zero AI calls.
 - When the scope looks reasonable, start the first organize. You can stop or cancel at any time.
 
-## 2. Workspace Layout and the Carbon Monochrome Theme
+## 2. Workspace Layout and the Light/Dark Theme
 
 ### 2.1 Three-Pane Layout and Shortcuts
 
@@ -58,15 +58,15 @@ The workspace has a collapsible left navigation rail, a top status and sync bar,
 - Left navigation: Home, Rules & Filters, Project Tracking, Data Center, Settings.
 - Top bar: Sync Now, Stop Task, Sync Scope, Manual, theme switch, and collapse or expand the assistant.
 - The left rail and right assistant can both collapse to free space for the main content.
-- Appearance supports three modes: Light, Carbon dark, and Follow System.
+- Appearance supports three modes: Light, Dark, and Follow System.
 - Under Settings → General & Appearance, choose one of eight preset accent colors or open the custom color picker to adjust hue, tune brightness and saturation, type a color value, and preview light and dark results side by side.
 
 Common shortcuts:
 
-- `Ctrl/Cmd + Shift + L`: switch between Light, Carbon dark, and Follow System.
+- `Ctrl/Cmd + Shift + L`: switch between Light, Dark, and Follow System.
 - `Ctrl/Cmd + B`: collapse or expand the right-hand AI assistant.
 - `Ctrl/Cmd + Enter`: open the sync scope window, then sync now after confirmation.
-- `Esc`: close the current dialog or drawer.
+- `Esc`: close the current dialog or drawer; in the mail list it also clears the current selection.
 
 ### 2.2 Home Scrolling and the Adjustable Today Briefing
 

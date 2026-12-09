@@ -6,7 +6,7 @@
 
 ## 项目概览
 
-**Clever Inbox（智件箱）** 是一个本地优先、零云端、BYOK（Bring Your Own Key，自带 API Key）的 AI 邮件智能工作台。它提供完整的 React + Tailwind Carbon 工作区 UI、全局 Copilot 侧边栏，并以 Thunderbird 128+ Manifest V3 扩展形式交付为本地 `.xpi`。UI 在浏览器中默认使用内置 `MockAdapter` 进入离线演示模式，在扩展内则自动切换到真实 Thunderbird 适配器。
+**Clever Inbox（智件箱）** 是一个本地优先、零云端、BYOK（Bring Your Own Key，自带 API Key）的 AI 邮件智能工作台。它提供完整的 React + Tailwind 工作区 UI、全局 Copilot 侧边栏，并以 Thunderbird 128+ Manifest V3 扩展形式交付为本地 `.xpi`。UI 在浏览器中默认使用内置 `MockAdapter` 进入离线演示模式，在扩展内则自动切换到真实 Thunderbird 适配器。
 
 所有邮件均在本机完成获取、清洗、分类与抽取，模型请求由本地运行时直接发往用户自行配置的 OpenAI 兼容端点。没有自建后端、没有遥测链路、没有云端数据库。
 
@@ -34,11 +34,11 @@
 - **设置** —— Kilo 风格双栏可搜索设置，共七大模块：密钥、模型、外观、账户 AI 范围、用量守护、本地重跑维护与清洗简报指令。
 - **全局 Copilot** —— 多会话、上下文水位与压缩、作用域长期记忆、十一个已注册工具、带可视化差异的指令诊断、配置存档、对话回滚、确认卡片与撤销。
 
-## Carbon 视觉 Token 与布局规范
+## 视觉 Token 与布局规范
 
-v0.1.7 保持锐利、克制的编辑式工作台，并采用中性 Carbon 底色：
+v0.1.7 保持锐利、克制的编辑式工作台，并采用中性底色：
 
-| Token | 浅色 | Carbon 深色 |
+| Token | 浅色 | 深色 |
 | --- | --- | --- |
 | 画布 | `#FFFFFF` | `#171717` |
 | 抬升表面 | `#FAFAFA` | `#1F1F1F` |
@@ -50,7 +50,7 @@ v0.1.7 保持锐利、克制的编辑式工作台，并采用中性 Carbon 底�
 - 圆角保持 `0–4px`；面板与表格为直角，按钮、输入框与徽标最多使用小圆角。
 - 分层使用 1px 细实线与排版节奏，不使用阴影或渐变装饰。
 - 平台自身保持黑白灰；分类颜色来自用户配置，只有已核验、不匹配与紧急状态使用语义色。
-- 外观支持浅色、Carbon 深色与跟随系统；`Ctrl/Cmd + Shift + L` 循环切换。
+- 外观支持浅色、深色与跟随系统；`Ctrl/Cmd + Shift + L` 循环切换。
 
 ## 真实源码目录树（v0.1.7）
 
@@ -232,7 +232,7 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) —— AI 工具、数据、流水线与导出契约。
 - [SPEC.md](./SPEC.md) —— 原始架构规范与 v0.1.7 更新说明。
-- [UI_SPEC.md](./UI_SPEC.md) —— 工作区、Carbon Token、页面、引导与阶段计划。
+- [UI_SPEC.md](./UI_SPEC.md) —— 工作区、深色 Token、页面、引导与阶段计划。
 - [UI_CONTRACT.md](./UI_CONTRACT.md) —— 冻结的核心/UI 集成契约，以及 v0.1.5、v0.1.6 与 v0.1.7 补充。
 - [HANDOVER.md](./HANDOVER.md) —— 维护交接与冻结说明。
 - [AGENTS.md](./AGENTS.md) —— 工程红线与文档索引。

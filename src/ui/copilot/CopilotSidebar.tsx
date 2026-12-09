@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { BookOpen, CircleStop, PanelRightClose, Plus, Send } from "lucide-react";
 import { uiT } from "../../index";
-import type { LocaleCode, UiKey } from "../../index";
+import type { LocaleCode, StoredEmail, UiKey } from "../../index";
 import { deleteChatSessionWithDeltas } from "../services/chatDeltaService";
 import { COPILOT_WATCHDOG_MS, summarizeCopilotError, withCopilotWatchdog } from "../services/copilotRuntime";
-import { chatActions, computeSessionContextPercent, createTurn, findSession, useChatState } from "../state/chatStore";
-import { useUiState } from "../state/uiStore";
+import { store } from "../services/runtime";
+import { canCompressSession, chatActions, computeSessionContextBreakdown, createTurn, findSession, useChatState } from "../state/chatStore";
+import { uiActions, useUiState } from "../state/uiStore";
 import { CopilotMessageList } from "./CopilotMessageList";
 import { MemoryNotepadModal } from "./MemoryNotepadModal";
-import { buildViewportBadge } from "./copilotContext";
+import { buildViewportBadge, MAX_SELECTED_BODY_CHARS } from "./copilotContext";
 import { COPILOT_TIMEOUT_MS, compressCopilotSession, runCopilotTurn } from "./copilotTools";
 export interface CopilotSidebarProps {
   locale: LocaleCode;
@@ -45,6 +47,11 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
   const submitRef = useRef<(prompt: string) => void>(() => undefined);
   const session = chat.sessions.find((entry) => entry.id === chat.activeSessionId) ?? chat.sessions[0];
   const busy = chat.isSending || chat.isCompacting;
+  const selectedEmailId = uiState.viewportContext.selected_email_id;
+  const selectedEmail = useLiveQuery<StoredEmail | undefined>(
+    (): Promise<StoredEmail | undefined> => (selectedEmailId === null ? Promise.resolve(undefined) : store.emails.get(selectedEmailId)),
+    [selectedEmailId],
+  );
   useEffect(() => {
     if (controllerRef.current === null && (chat.isSending || chat.isCompacting)) chatActions.resetTransientState();
     return () => {
@@ -144,7 +151,17 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
   }
   submitRef.current = (prompt) => { setInput(prompt); void submit(prompt, false); };
   if (session === undefined) return null;
-  const contextPercent = computeSessionContextPercent(session, 800 + input.length);
+  const selectedSubject = selectedEmail?.subject?.trim() ?? "";
+  const focusChars = selectedSubject.length > 0 ? Math.min(MAX_SELECTED_BODY_CHARS, selectedEmail?.cleanMarkdown.length ?? 0) : 0;
+  const breakdown = computeSessionContextBreakdown(session, { baselineChars: 800 + input.length, focusChars });
+  const contextPercent = breakdown.totalPercent;
+  const contextBreakdownTitle = [
+    uiT(locale, "copilot.contextBreakdownBase", { percent: breakdown.basePercent }),
+    uiT(locale, "copilot.contextBreakdownFocus", { percent: breakdown.focusPercent }),
+    uiT(locale, "copilot.contextBreakdownConversation", { percent: breakdown.conversationPercent }),
+  ].join("\n");
+  const showDetach = uiState.viewportContext.current_page === "home" && selectedEmailId !== null;
+  const compressible = canCompressSession(session);
   const high = contextPercent > 75;
   const watermarkClass = high ? "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] text-[var(--ci-warn-text)]" : "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]";
   return (
@@ -170,15 +187,18 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
             <button type="button" onClick={() => chatActions.createSession()} className={TAB}><Plus size={12} />{uiT(locale, "copilot.newSession")}</button>
           </div>
           <div className={`flex flex-wrap items-center justify-between gap-1 border-t px-3 py-1.5 ${watermarkClass}`}>
-            <span className="border border-current px-1.5 py-0.5 text-[11px] tabular-nums">{uiT(locale, "copilot.contextUsage", { percent: contextPercent })}</span>
+            <span className="border border-current px-1.5 py-0.5 text-[11px] tabular-nums" title={contextBreakdownTitle}>{uiT(locale, "copilot.contextUsage", { percent: contextPercent })}</span>
             {high ? <span className="text-[10px]">{uiT(locale, "copilot.watermarkHigh")}</span> : null}
-            <button type="button" onClick={() => { void compress(); }} disabled={busy} className={BUTTON}>{uiT(locale, "copilot.compress")}</button>
+            <button type="button" onClick={() => { void compress(); }} disabled={busy || !compressible} title={!compressible ? uiT(locale, "copilot.compressDisabledHint") : undefined} className={BUTTON}>{uiT(locale, "copilot.compress")}</button>
           </div>
           <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-3 py-1.5 dark:border-[var(--ci-border-default)]">
             <button type="button" onClick={() => setMemoryOpen(true)} className={`${BUTTON} flex items-center gap-1`}><BookOpen size={12} />{uiT(locale, "copilot.openMemory")}</button>
-            <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ci-text-muted)]" title={buildViewportBadge(locale, uiState.viewportContext)}>
-              {uiT(locale, "copilot.viewportBadge", { summary: buildViewportBadge(locale, uiState.viewportContext) })}
+            <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ci-text-muted)]" title={buildViewportBadge(locale, uiState.viewportContext, selectedSubject)}>
+              {uiT(locale, "copilot.viewportBadge", { summary: buildViewportBadge(locale, uiState.viewportContext, selectedSubject) })}
             </span>
+            {showDetach ? (
+              <button type="button" data-testid="copilot-detach-email" aria-label={uiT(locale, "copilot.detachEmail")} title={uiT(locale, "copilot.detachEmail")} onClick={() => uiActions.setViewportContext({ selected_email_id: null })} className="shrink-0 rounded px-1 text-[11px] text-[var(--ci-text-muted)] hover:text-[var(--ci-text-primary)]">×</button>
+            ) : null}
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
