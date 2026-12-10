@@ -6,6 +6,7 @@ import {
 import type { CleverInboxStore } from "./store";
 import type { EventChainRecord, EventChainSortMode, EventNodeRecord, EventNodeSource, StoredEmail } from "../types/email";
 import type { RulesConfig } from "../types/config";
+import { sanitizeSingleTag } from "./tagHygiene";
 
 export const INACTIVE_CHAIN_THRESHOLD_MS = 14 * 86_400_000;
 
@@ -230,6 +231,40 @@ function senderRelevanceTokens(sender: string): Set<string> {
   return tokens;
 }
 
+const GENERIC_TOPIC_TOKENS = new Set<string>([
+  "com", "edu", "org", "net", "gov", "au", "cn", "uk", "mail", "email", "noreply", "notice",
+  "notification", "update", "alert", "info", "support", "service", "team", "unsw", "moodle",
+  "canvas", "google", "microsoft", "amazon", "paypal", "alipay", "wechat",
+  "通知", "提醒", "邮件", "确认", "更新", "系统", "服务", "平台", "账号", "消息", "资讯", "动态",
+]);
+
+const WIDE_PORTAL_ORGS = new Set<string>([
+  "unsw", "moodle", "canvas", "blackboard", "google", "microsoft", "amazon", "paypal", "alipay", "wechat",
+]);
+
+/** High-distinctiveness token: drops years, numeric ids, domain suffixes and generic mail boilerplate. */
+export function isSpecificChainToken(token: string): boolean {
+  const trimmed = token.trim().toLowerCase();
+  if (trimmed.length < 2) return false;
+  if (/^\d+$/.test(trimmed)) return false;
+  if (/^(?:19|20)\d{2}$/.test(trimmed)) return false;
+  if (GENERIC_TOPIC_TOKENS.has(trimmed)) return false;
+  return true;
+}
+
+export function isWidePortalOrg(org: string): boolean {
+  return WIDE_PORTAL_ORGS.has(org.trim().toLowerCase());
+}
+
+function distinctiveTokens(text: string): string[] {
+  return [...new Set(tokenizeRelevance(text))].filter(isSpecificChainToken);
+}
+
+function isTopicPrefixMerge(shorter: string, longer: string): boolean {
+  if (shorter === longer) return true;
+  if (!longer.startsWith(`${shorter}-`)) return false;
+  return distinctiveTokens(shorter).length >= 1;
+}
 function estimateCatalogTokens(text: string): number {
   let cjk = 0;
   let other = 0;
@@ -308,19 +343,26 @@ function formatChainCatalogBlock(
   return lines;
 }
 
+export interface EventChainRegistrySource {
+  listRegisteredChains(): readonly EventChainRecord[];
+}
+
 export interface EventChainsCatalogOptions {
   maxChains?: number;
   maxTokensBudget?: number;
   nowMs?: number;
   batchEmails?: readonly Pick<StoredEmail, "id" | "sender" | "subject">[];
   matchedProjectIds?: readonly string[];
+  liveRegistry?: EventChainRegistrySource;
 }
 
 export async function buildActiveEventChainsCatalog(
   store: CleverInboxStore,
   opts?: EventChainsCatalogOptions,
 ): Promise<string> {
-  const chains = sortPartitionedChains(await store.listEventChains({ includeArchived: false }), "manual");
+  const storedChains = await store.listEventChains({ includeArchived: false });
+  const liveChains = opts?.liveRegistry?.listRegisteredChains() ?? [];
+  const chains = sortPartitionedChains(mergeLiveChains(storedChains, liveChains), "manual");
   if (chains.length === 0) return "(none)";
   const limit = Math.min(25, Math.max(1, opts?.maxChains ?? 25));
   const maxTokens = Math.min(780, Math.max(100, opts?.maxTokensBudget ?? 750));
@@ -358,7 +400,9 @@ export async function buildStandardTagPoolHint(
 ): Promise<string> {
   const counts = new Map<string, { label: string; count: number }>();
   const bump = (raw: string): void => {
-    const label = raw.trim().replace(/\s+/g, " ").slice(0, 40);
+    const cleaned = sanitizeSingleTag(raw);
+    if (cleaned === null) return;
+    const label = cleaned.slice(0, 40);
     if (label.length === 0) return;
     const key = label.toLowerCase();
     const existing = counts.get(key);
@@ -418,3 +462,389 @@ export async function listStandaloneReportNodes(
 }
 
 export type { EventNodeSource };
+const FREEMAIL_DOMAINS = new Set<string>([
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+  "qq.com", "foxmail.com", "163.com", "126.com", "sina.com", "sohu.com",
+  "icloud.com", "me.com", "yahoo.com", "yahoo.com.au", "aol.com", "proton.me", "protonmail.com",
+  "gmx.com", "gmx.de", "mail.com", "yandex.com", "zoho.com",
+]);
+
+const GENERIC_SENDER_LABELS = new Set<string>([
+  "mail", "email", "notifications", "notification", "noreply", "no-reply", "info", "news",
+  "newsletter", "support", "service", "services", "hello", "team", "admin", "automated",
+  "bounce", "updates", "update", "system", "postmaster", "do-not-reply", "donotreply",
+]);
+
+function senderHost(sender: string): string {
+  const trimmed = sender.trim().toLowerCase();
+  const at = trimmed.lastIndexOf("@");
+  const host = at >= 0 ? trimmed.slice(at + 1) : "";
+  return host.replace(/[^a-z0-9.-]+/g, "").replace(/^\.+|\.+$/g, "");
+}
+
+function registrableDomain(host: string): string {
+  const labels = host.split(".").filter((label) => label.length > 0);
+  if (labels.length <= 2) return labels.join(".");
+  const last = labels[labels.length - 1] ?? "";
+  const secondLast = labels[labels.length - 2] ?? "";
+  if (last.length === 2 && secondLast.length <= 3) return labels.slice(-3).join(".");
+  return labels.slice(-2).join(".");
+}
+
+/** Non-freemail organization token of a sender (e.g. cbdcollege, nationalcrimecheck). */
+export function extractSenderOrgKey(sender: string): string | undefined {
+  const host = senderHost(sender);
+  if (host.length === 0) return undefined;
+  if (FREEMAIL_DOMAINS.has(host) || FREEMAIL_DOMAINS.has(registrableDomain(host))) return undefined;
+  const labels = host.split(".").filter((label) => label.length > 0);
+  for (let index = 0; index < labels.length - 1; index += 1) {
+    const token = (labels[index] ?? "").replace(/[^a-z0-9]/g, "");
+    if (token.length >= 3 && !GENERIC_SENDER_LABELS.has(token)) return token;
+  }
+  return undefined;
+}
+
+export interface Stage2AffinityCandidate {
+  email: Pick<StoredEmail, "id" | "sender" | "subject" | "receivedAt" | "specialType">;
+  title?: string;
+  summary?: string;
+  tags?: readonly string[];
+  ruleId?: string | null;
+  hasTrackedFields?: boolean;
+}
+
+function chainAffinityTokens(text: string): string[] {
+  return tokenizeRelevance(text);
+}
+
+function sharedAffinityCount(left: readonly string[], right: readonly string[]): number {
+  const rightSet = new Set(right);
+  const unique = new Set(left.filter((token) => rightSet.has(token)));
+  return unique.size;
+}
+
+/**
+ * Affinity key used by stage-2 packing and the serialization gate. Each key is
+ * scoped to an organization plus up to two high-distinctiveness topic anchors,
+ * so unrelated courses/notices from the same portal no longer serialize behind
+ * one shared lock. Without an organization the topic anchor alone is used.
+ */
+export function stage2AffinityKey(candidate: Stage2AffinityCandidate): string {
+  const org = extractSenderOrgKey(candidate.email.sender);
+  const topicAnchor = distinctiveTokens(`${candidate.email.subject} ${candidate.title ?? ""}`)
+    .sort()
+    .slice(0, 2)
+    .join("-");
+  if (org !== undefined) return topicAnchor.length > 0 ? `org:${org}:${topicAnchor}` : `org:${org}`;
+  return topicAnchor.length > 0 ? `subj:${topicAnchor}` : "misc";
+}
+
+const OTP_PATTERN = /(verification code|one[ -]?time (?:password|passcode|code)|\botp\b|passcode|验证码|动态码|校验码|一次性密码|登录码|短信码)/i;
+const ACCOUNT_COMPROMISE_PATTERN = /(account takeover|account compromise|suspicious activity|unauthorized access|security alert|account locked|账号被盗|账号异常|账号安全|可疑登录|未经授权|安全警报|账户被盗)/i;
+const PROMO_PATTERN = /(unsubscribe|\bpromo(?:tion|tional)?\b|discount|coupon|voucher|limited[ -]time|newsletter|marketing|促销|折扣|优惠券|特惠|限时|订阅|推广|广告)/i;
+const RECEIPT_PATTERN = /(\breceipt\b|tax invoice|order confirmation|payment received|invoice paid|收据|已支付|付款成功|支付成功|订单已完成|交易成功)/i;
+const UNSETTLED_PATTERN = /(unpaid|outstanding|payment due|pending payment|refund|dispute|待付款|未支付|欠款|纠纷|退款)/i;
+const LOGIN_PATTERN = /(new sign[ -]?in|login notification|sign[ -]?in alert|new device (?:login|sign[ -]?in)|新设备登录|登录提醒|新登录)/i;
+const LOGIN_FOLLOWUP_PATTERN = /(reset|confirm|verify|action required|password change|确认|验证|重置|后续|处理)/i;
+
+/** Hard noise gate: OTP, settled receipts, promos and routine single logins never open a chain. */
+export function isStage2ChainNoise(candidate: Stage2AffinityCandidate): boolean {
+  const text = `${candidate.email.subject} ${candidate.title ?? ""} ${candidate.summary ?? ""} ${(candidate.tags ?? []).join(" ")}`;
+  const tracked = candidate.hasTrackedFields === true || (candidate.ruleId !== null && candidate.ruleId !== undefined);
+  const otpSignal = candidate.email.specialType === "otp_fasttrack" || OTP_PATTERN.test(text);
+  if (otpSignal) return !ACCOUNT_COMPROMISE_PATTERN.test(text);
+  if (PROMO_PATTERN.test(text) && !tracked) return true;
+  if (RECEIPT_PATTERN.test(text) && !UNSETTLED_PATTERN.test(text) && !tracked) return true;
+  if (LOGIN_PATTERN.test(text) && !ACCOUNT_COMPROMISE_PATTERN.test(text) && !LOGIN_FOLLOWUP_PATTERN.test(text) && !tracked) return true;
+  return false;
+}
+
+export interface Stage2ChainCandidate extends Stage2AffinityCandidate {
+  itemId?: string;
+  topicKey?: string | null;
+  chainTitle?: string | null;
+  canonicalStage?: CanonicalEventStage | null;
+  statusLabel?: string | null;
+  residualNote?: string | null;
+  occurredAt?: number;
+  projectId?: string | null;
+}
+
+export interface Stage2ChainDecision {
+  noise: boolean;
+  topicKey: string | null;
+  chainTitle: string | null;
+  canonicalStage: CanonicalEventStage | null;
+  statusLabel: string | null;
+  residualNote: string | null;
+  chainId: string | null;
+}
+
+const MATCH_GAP_MS = 45 * DAY_MS;
+const COMPLETED_GAP_MS = 60 * DAY_MS;
+
+let liveChainSeq = 0;
+
+export interface LiveEventChainRegistrySeed {
+  chains?: readonly EventChainRecord[];
+  nodes?: readonly EventNodeRecord[];
+}
+
+/**
+ * In-memory, concurrency-safe event-chain registry.
+ *
+ * - `withAffinityLock` serializes same-organization stage-2 micro-batches while
+ *   unrelated organizations keep running in parallel.
+ * - `withWriteLock` is the single-writer lane that normalizes `topic_key` across
+ *   concurrent workers so the same affair always converges onto one chain.
+ */
+export class LiveEventChainRegistry implements EventChainRegistrySource {
+  private readonly chainList: EventChainRecord[];
+  private readonly byId = new Map<string, EventChainRecord>();
+  private readonly orgByChain = new Map<string, Set<string>>();
+  private readonly affinityTails = new Map<string, Promise<void>>();
+  private readonly nodes: EventNodeRecord[];
+  private writeTail: Promise<void> = Promise.resolve();
+
+  constructor(seed?: LiveEventChainRegistrySeed) {
+    this.chainList = [...(seed?.chains ?? [])];
+    this.nodes = [...(seed?.nodes ?? [])];
+    for (const chain of this.chainList) {
+      this.byId.set(chain.id, chain);
+      this.orgByChain.set(chain.id, new Set<string>());
+    }
+  }
+
+  static async load(store: Pick<CleverInboxStore, "listEventChains" | "listEventNodes">): Promise<LiveEventChainRegistry> {
+    const [chains, nodes] = await Promise.all([
+      store.listEventChains({ includeArchived: false }),
+      store.listEventNodes(),
+    ]);
+    return new LiveEventChainRegistry({ chains, nodes });
+  }
+
+  listRegisteredChains(): readonly EventChainRecord[] {
+    return this.chainList;
+  }
+
+  listRegisteredNodes(): readonly EventNodeRecord[] {
+    return this.nodes;
+  }
+
+  withAffinityLock<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T> {
+    const normalized = [...new Set(keys.map((key) => key.trim()).filter((key) => key.length > 0))].sort();
+    if (normalized.length === 0) return fn();
+    const previous = Promise.all(
+      normalized.map((key) => this.affinityTails.get(key) ?? Promise.resolve()),
+    ).then(() => undefined);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    for (const key of normalized) this.affinityTails.set(key, gate);
+    return previous.then(fn).finally(() => {
+      for (const key of normalized) {
+        if (this.affinityTails.get(key) === gate) this.affinityTails.delete(key);
+      }
+      release();
+    });
+  }
+
+  withWriteLock<T>(fn: () => T | Promise<T>): Promise<T> {
+    const run = this.writeTail.then(fn, fn);
+    this.writeTail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  resolveAndRegisterStage2Output(candidate: Stage2ChainCandidate): Stage2ChainDecision {
+    const nullDecision = (noise: boolean): Stage2ChainDecision => ({
+      noise, topicKey: null, chainTitle: null, canonicalStage: null, statusLabel: null, residualNote: null, chainId: null,
+    });
+    if (isStage2ChainNoise(candidate)) return nullDecision(true);
+    const rawTopic = typeof candidate.topicKey === "string" ? candidate.topicKey.trim() : "";
+    if (rawTopic.length === 0) return nullDecision(false);
+    const normalized = normalizeTopicKey(rawTopic);
+    if (normalized.length === 0) return nullDecision(false);
+    const occurredAt = typeof candidate.occurredAt === "number" && Number.isFinite(candidate.occurredAt)
+      ? candidate.occurredAt
+      : candidate.email.receivedAt;
+    const matched = this.findMatchingChain(candidate, normalized, occurredAt);
+    if (matched !== undefined) {
+      this.attachToChain(matched, candidate, occurredAt);
+      return {
+        noise: false,
+        topicKey: matched.topicKey,
+        chainTitle: candidate.chainTitle ?? matched.title,
+        canonicalStage: candidate.canonicalStage ?? matched.canonicalStage,
+        statusLabel: candidate.statusLabel ?? matched.statusLabel,
+        residualNote: candidate.residualNote ?? matched.residualNote ?? null,
+        chainId: matched.id,
+      };
+    }
+    const created = this.createChain(candidate, normalized, occurredAt);
+    return {
+      noise: false,
+      topicKey: created.topicKey,
+      chainTitle: created.title,
+      canonicalStage: created.canonicalStage,
+      statusLabel: created.statusLabel,
+      residualNote: created.residualNote ?? null,
+      chainId: created.id,
+    };
+  }
+
+  private boundaryOk(candidate: Stage2ChainCandidate, chain: EventChainRecord, occurredAt: number): boolean {
+    if (candidate.projectId !== null && candidate.projectId !== undefined && chain.projectId !== null && chain.projectId !== candidate.projectId) {
+      return false;
+    }
+    if (chain.canonicalStage === "completed" && occurredAt - chain.lastActivityAt > COMPLETED_GAP_MS) return false;
+    return true;
+  }
+
+  private chainMatchesOrg(chain: EventChainRecord, org: string): boolean {
+    if (this.orgByChain.get(chain.id)?.has(org) === true) return true;
+    const tokens = chainAffinityTokens(`${chain.topicKey} ${chain.title}`);
+    return tokens.some((token) => token === org
+      || (org.length >= 4 && token.startsWith(org))
+      || (token.length >= 4 && org.startsWith(token)));
+  }
+
+  private findMatchingChain(
+    candidate: Stage2ChainCandidate,
+    normalized: string,
+    occurredAt: number,
+  ): EventChainRecord | undefined {
+    for (const chain of this.chainList) {
+      if (!this.boundaryOk(candidate, chain, occurredAt)) continue;
+      if (chain.topicKey === normalized) return chain;
+    }
+    const candidateTokens = distinctiveTokens(`${normalized} ${candidate.chainTitle ?? candidate.title ?? ""}`);
+    for (const chain of this.chainList) {
+      if (!this.boundaryOk(candidate, chain, occurredAt)) continue;
+      const chainTokens = distinctiveTokens(`${chain.topicKey} ${chain.title}`);
+      if (sharedAffinityCount(candidateTokens, chainTokens) >= 2) return chain;
+    }
+    for (const chain of this.chainList) {
+      if (!this.boundaryOk(candidate, chain, occurredAt)) continue;
+      const left = normalized;
+      const right = chain.topicKey;
+      if (left.length >= 5 && right.length >= 5) {
+        const shorter = left.length <= right.length ? left : right;
+        const longer = left.length <= right.length ? right : left;
+        if (isTopicPrefixMerge(shorter, longer)) return chain;
+      }
+    }
+    const org = extractSenderOrgKey(candidate.email.sender);
+    if (org !== undefined) {
+      const candidateDistinct = new Set(distinctiveTokens(`${normalized} ${candidate.chainTitle ?? candidate.title ?? ""} ${candidate.email.subject}`));
+      const widePortal = isWidePortalOrg(org);
+      for (const chain of this.chainList) {
+        if (!this.boundaryOk(candidate, chain, occurredAt)) continue;
+        if (Math.abs(occurredAt - chain.lastActivityAt) > MATCH_GAP_MS) continue;
+        if (!this.chainMatchesOrg(chain, org)) continue;
+        const shared = sharedAffinityCount([...candidateDistinct], distinctiveTokens(`${chain.topicKey} ${chain.title}`));
+        const shorterTopic = normalized.length <= chain.topicKey.length ? normalized : chain.topicKey;
+        const longerTopic = normalized.length <= chain.topicKey.length ? chain.topicKey : normalized;
+        const topicPrefix = shorterTopic.length >= 5 && longerTopic.length >= 5
+          && isTopicPrefixMerge(shorterTopic, longerTopic);
+        if (topicPrefix || shared >= (widePortal ? 2 : 1)) return chain;
+      }
+    }
+    return undefined;
+  }
+
+  private rememberOrg(chainId: string, org: string | undefined): void {
+    if (org === undefined) return;
+    const set = this.orgByChain.get(chainId) ?? new Set<string>();
+    set.add(org);
+    this.orgByChain.set(chainId, set);
+  }
+
+  private appendNode(chain: EventChainRecord, candidate: Stage2ChainCandidate, occurredAt: number): void {
+    liveChainSeq += 1;
+    this.nodes.push({
+      id: `live_node_${Date.now()}_${liveChainSeq}`,
+      chainId: chain.id,
+      emailId: candidate.email.id,
+      itemId: candidate.itemId ?? null,
+      source: "email",
+      title: candidate.title ?? candidate.email.subject,
+      note: candidate.summary !== undefined && candidate.summary.trim().length > 0 ? candidate.summary.trim() : undefined,
+      occurredAt,
+      stageAfter: candidate.canonicalStage ?? undefined,
+      statusLabelAfter: candidate.statusLabel ?? undefined,
+      residualNoteAfter: candidate.residualNote ?? undefined,
+      createdAt: Date.now(),
+    });
+  }
+
+  private attachToChain(chain: EventChainRecord, candidate: Stage2ChainCandidate, occurredAt: number): void {
+    if (!chain.boundEmailIds.includes(candidate.email.id)) chain.boundEmailIds.push(candidate.email.id);
+    chain.unboundEmailIds = chain.unboundEmailIds.filter((id) => id !== candidate.email.id);
+    if (occurredAt > chain.lastActivityAt) chain.lastActivityAt = occurredAt;
+    this.rememberOrg(chain.id, extractSenderOrgKey(candidate.email.sender));
+    if (candidate.canonicalStage !== null && candidate.canonicalStage !== undefined && chain.statusManualOverride !== true) {
+      chain.canonicalStage = candidate.canonicalStage;
+      if (candidate.statusLabel !== null && candidate.statusLabel !== undefined) chain.statusLabel = candidate.statusLabel;
+      if (candidate.residualNote !== null && candidate.residualNote !== undefined) chain.residualNote = candidate.residualNote;
+    }
+    chain.updatedAt = Date.now();
+    this.appendNode(chain, candidate, occurredAt);
+  }
+
+  private createChain(candidate: Stage2ChainCandidate, topicKey: string, occurredAt: number): EventChainRecord {
+    liveChainSeq += 1;
+    const now = Date.now();
+    const stage: CanonicalEventStage = candidate.canonicalStage ?? "active";
+    const statusLabel = candidate.statusLabel ?? defaultStageLabel(stage, "en-US");
+    const chain: EventChainRecord = {
+      id: `chain_live_${now}_${liveChainSeq}`,
+      topicKey,
+      title: (candidate.chainTitle ?? candidate.title ?? candidate.email.subject).trim() || topicKey,
+      projectId: candidate.projectId ?? null,
+      canonicalStage: stage,
+      statusLabel,
+      residualNote: candidate.residualNote ?? undefined,
+      manualRank: 0,
+      boundEmailIds: [candidate.email.id],
+      unboundEmailIds: [],
+      lastActivityAt: occurredAt,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.chainList.push(chain);
+    this.byId.set(chain.id, chain);
+    this.rememberOrg(chain.id, extractSenderOrgKey(candidate.email.sender));
+    this.appendNode(chain, candidate, occurredAt);
+    return chain;
+  }
+}
+
+function mergeLiveChains(
+  stored: readonly EventChainRecord[],
+  live: readonly EventChainRecord[],
+): EventChainRecord[] {
+  if (live.length === 0) return [...stored];
+  const byId = new Map(stored.map((chain) => [chain.id, chain] as const));
+  const byTopic = new Map(stored.map((chain) => [chain.topicKey, chain] as const));
+  const output = [...stored];
+  for (const chain of live) {
+    if (chain.isArchived === true) continue;
+    const sameId = byId.get(chain.id);
+    if (sameId !== undefined) {
+      const index = output.findIndex((entry) => entry.id === chain.id);
+      if (index >= 0) output[index] = chain;
+      continue;
+    }
+    const sameTopic = byTopic.get(chain.topicKey);
+    if (sameTopic !== undefined) {
+      const index = output.findIndex((entry) => entry.id === sameTopic.id);
+      if (index >= 0) output[index] = chain;
+      byId.set(chain.id, chain);
+      byTopic.set(chain.topicKey, chain);
+      continue;
+    }
+    output.push(chain);
+    byId.set(chain.id, chain);
+    byTopic.set(chain.topicKey, chain);
+  }
+  return output;
+}

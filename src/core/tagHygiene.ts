@@ -13,6 +13,31 @@ const STRUCTURAL = /[{}[\]<>]/;
 const BASE64_DUMP = /^[A-Za-z0-9+/=_-]+$/;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
+const COURSE_CODE_TAG = /^[A-Za-z]{4}\d{4}$/;
+const SHORT_NUMBERED_TAG = /^[A-Za-z]+[-_ ]\d{1,3}$/;
+const DATE_TAG_PATTERNS: readonly RegExp[] = [
+  /\b\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?\b/,
+  /\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/,
+  /\d{1,2}\s*月\s*\d{1,2}\s*日/,
+  /\d{4}\s*年(?:\s*\d{1,2}\s*月)?/,
+  /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,4}\b/i,
+];
+const AMOUNT_TAG_PATTERNS: readonly RegExp[] = [
+  /[¥€£$]\s?\d/,
+  /\b(?:AUD|USD|CNY|EUR|GBP|HKD|CAD|JPY)\s?\d/i,
+  /\d+(?:\.\d{1,2})?\s*(?:元|澳元|美元|欧元|英镑|dollars?|bucks?)/i,
+];
+const ORDER_OR_CODE_TAG = /^(?:#\d+|\d{4,})$|\b(?:INV|ORD|REF|ORDER|BILL|TXN)\b[-_ #:]*\d/i;
+const SENTENCE_PUNCTUATION = /[。！？；，、：]/;
+
+function containsDatePseudoTag(tag: string): boolean {
+  return DATE_TAG_PATTERNS.some((pattern) => pattern.test(tag));
+}
+
+function containsAmountPseudoTag(tag: string): boolean {
+  return AMOUNT_TAG_PATTERNS.some((pattern) => pattern.test(tag));
+}
+
 export function sanitizeSingleTag(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   let tag = raw.replace(INVISIBLE, " ");
@@ -30,9 +55,15 @@ export function sanitizeSingleTag(raw: unknown): string | null {
     }
     if ((tag.length - alnum) / tag.length > 0.6) return null;
   }
+  if (SENTENCE_PUNCTUATION.test(tag)) return null;
+  if (containsDatePseudoTag(tag) || containsAmountPseudoTag(tag) || ORDER_OR_CODE_TAG.test(tag)) return null;
+  if (COURSE_CODE_TAG.test(tag) || SHORT_NUMBERED_TAG.test(tag)) return tag;
+  const cjkCount = (tag.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  if (cjkCount > 12) return null;
+  const tokens = tag.split(" ").filter((token) => token.length > 0);
+  if (tokens.length > 5 && tag.length > 28) return null;
   return tag;
 }
-
 export function sanitizeEmailTags(
   rawTags: unknown,
   opts?: { reservedKeys?: Iterable<string>; maxTags?: number },
@@ -64,9 +95,33 @@ export function sanitizeEmailTags(
   return result;
 }
 
+const AI_MAX_TAG_LENGTH = 24;
+const AI_MAX_TAG_TOKENS = 4;
+
+function tagCanonicalKey(tag: string): string {
+  return tag.toLowerCase().replace(/[-_\s]+/g, "");
+}
+
+function tagTokenCount(tag: string): number {
+  return tag.split(" ").filter((token) => token.length > 0).length;
+}
+
+function buildCanonicalTagIndex(tags?: Iterable<string>): Map<string, string> {
+  const index = new Map<string, string>();
+  if (tags === undefined) return index;
+  for (const raw of tags) {
+    if (typeof raw !== "string") continue;
+    const cleaned = sanitizeSingleTag(raw);
+    if (cleaned === null) continue;
+    const key = tagCanonicalKey(cleaned);
+    if (!index.has(key)) index.set(key, cleaned);
+  }
+  return index;
+}
+
 export function sanitizeAiGeneratedTags(
   rawTags: unknown,
-  opts?: { reservedKeys?: Iterable<string>; maxAiTags?: number; maxTotalTags?: number },
+  opts?: { reservedKeys?: Iterable<string>; maxAiTags?: number; maxTotalTags?: number; canonicalTags?: Iterable<string> },
 ): string[] {
   const seen = new Set<string>();
   if (opts?.reservedKeys !== undefined) {
@@ -80,9 +135,26 @@ export function sanitizeAiGeneratedTags(
   const maxAi = Math.max(0, opts?.maxAiTags ?? MAX_AI_TAGS_PER_RUN);
   const budget = Math.min(maxAi, Math.max(0, maxTotal - seen.size));
   if (budget === 0) return [];
-  return sanitizeEmailTags(rawTags, { maxTags: budget + seen.size, reservedKeys: seen });
+  const canonical = buildCanonicalTagIndex(opts?.canonicalTags);
+  const candidates: unknown[] = [];
+  if (Array.isArray(rawTags)) candidates.push(...rawTags);
+  else if (typeof rawTags === "string") candidates.push(...rawTags.split(/[\n\r,]+/));
+  else return [];
+  const result: string[] = [];
+  for (const candidate of candidates) {
+    if (result.length >= budget) break;
+    const cleaned = sanitizeSingleTag(candidate);
+    if (cleaned === null) continue;
+    if (cleaned.length > AI_MAX_TAG_LENGTH) continue;
+    if (tagTokenCount(cleaned) > AI_MAX_TAG_TOKENS) continue;
+    const aligned = canonical.get(tagCanonicalKey(cleaned)) ?? cleaned;
+    const key = aligned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(aligned);
+  }
+  return result;
 }
-
 export function sanitizeExtractedItemsForEmail(
   items: readonly ExtractedItem[],
   extraReservedRuleIds?: Iterable<string | null | undefined>,

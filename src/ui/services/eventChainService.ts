@@ -1,9 +1,11 @@
 import {
   CANONICAL_EVENT_STAGES,
+  buildDeterministicBlufSummary,
   defaultStageLabel,
   isCanonicalEventStage,
   normalizeTopicKey,
   sanitizeStatusLabel,
+  stripMetaNarrativeShell,
   topicKeyFromSubject,
 } from "../../index";
 import type {
@@ -104,6 +106,106 @@ function resolveCandidateNodeTitle(email: StoredEmail, item: ExtractedItem, chai
   const differsFromExt = chainTitleExt === undefined || itemKey !== normalizeTitleKey(chainTitleExt);
   if (differsFromChain && differsFromExt) return itemTitle;
   return email.subject.trim() || itemTitle || "Email update";
+}
+const PROGRESS_TITLE_MAX = 26;
+
+function isZhOutput(outputLanguage: string): boolean {
+  return outputLanguage.trim().toLowerCase().startsWith("zh");
+}
+
+function isMostlyLatin(text: string): boolean {
+  const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const latin = (text.match(/[A-Za-z]/g) ?? []).length;
+  return cjk === 0 && latin >= 8;
+}
+
+function titleDedupKey(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s,，。.!！?？:：;；、'"“”‘’()（）\[\]【】<>《》\-—_·|/\\]+/g, "");
+}
+
+function firstSummaryClause(text: string): string {
+  const cleaned = stripMetaNarrativeShell(text).replace(/\s+/g, " ").trim();
+  if (cleaned.length === 0) return "";
+  const clause = cleaned.split(/[。！？!?；;\n]/)[0] ?? cleaned;
+  return clause.replace(/[，,、：:；;\s]+$/g, "").trim();
+}
+
+function capProgressTitle(text: string, max = PROGRESS_TITLE_MAX): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  return trimmed.slice(0, max).trim();
+}
+
+function progressDateAnchor(occurredAt: number): string {
+  const date = new Date(occurredAt);
+  if (!Number.isFinite(date.getTime())) return "";
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function buildLocalizedProgressTitle(candidate: Candidate, zh: boolean): string {
+  const summaryClause = firstSummaryClause(candidate.item.summary);
+  if (summaryClause.length > 0 && !(zh && isMostlyLatin(summaryClause))) {
+    return capProgressTitle(summaryClause);
+  }
+  const itemClause = firstSummaryClause(candidate.item.title);
+  if (itemClause.length > 0 && !(zh && isMostlyLatin(itemClause))) {
+    return capProgressTitle(itemClause);
+  }
+  const bluf = buildDeterministicBlufSummary({
+    subject: candidate.email.subject,
+    sender: candidate.email.sender,
+    body: candidate.email.cleanMarkdown,
+    outputLanguage: zh ? "zh-CN" : "en-US",
+  });
+  const blufClause = firstSummaryClause(bluf.summary);
+  const chosen = (blufClause.length > 0 ? blufClause : bluf.title).trim();
+  return capProgressTitle(chosen.length > 0 ? chosen : candidate.email.subject);
+}
+
+function appendProgressAnchor(base: string, candidate: Candidate, zh: boolean, attempt: number): string {
+  const stageLabel = defaultStageLabel(candidate.stage, zh ? "zh-CN" : "en-US");
+  const anchor = progressDateAnchor(candidate.occurredAt) || stageLabel;
+  const suffix = attempt <= 1 ? `（${anchor}）` : `（${anchor}·${attempt}）`;
+  const room = Math.max(8, PROGRESS_TITLE_MAX - suffix.length);
+  const stem = base.slice(0, room).trim() || stageLabel;
+  return `${stem}${suffix}`;
+}
+
+function resolveDistinctNodeTitle(params: {
+  candidate: Candidate;
+  chain: EventChainRecord;
+  zh: boolean;
+  usedKeys: Set<string>;
+  existingTitle: string | undefined;
+}): string {
+  const { candidate, chain, zh, usedKeys, existingTitle } = params;
+  const chainKey = titleDedupKey(chain.title);
+  const existingKey = existingTitle === undefined ? "" : titleDedupKey(existingTitle);
+  let base = candidate.nodeTitle.trim();
+  if (base.length === 0 || titleDedupKey(base) === chainKey || (zh && isMostlyLatin(base))) {
+    base = buildLocalizedProgressTitle(candidate, zh);
+  }
+  if (base.length === 0 || titleDedupKey(base) === chainKey || (zh && isMostlyLatin(base))) {
+    base = `${defaultStageLabel(candidate.stage, zh ? "zh-CN" : "en-US")}${zh ? "进展" : " update"}`;
+  }
+  if (base.length === 0 || (zh && isMostlyLatin(base))) {
+    base = zh ? "进展更新" : "progress update";
+  }
+  const stem = base;
+  let title = stem;
+  let key = titleDedupKey(title);
+  let attempt = 0;
+  while ((usedKeys.has(key) && key !== existingKey) || key === chainKey || key.length === 0) {
+    attempt += 1;
+    title = appendProgressAnchor(stem, candidate, zh, attempt);
+    key = titleDedupKey(title);
+    if (attempt > 64) break;
+  }
+  usedKeys.add(key);
+  return title;
 }
 
 const OTP_PATTERN = /(verification code|one[ -]?time (?:password|passcode|code)|\botp\b|passcode|验证码|动态码|校验码|一次性密码|登录码|短信码)/i;
@@ -486,6 +588,7 @@ async function reconcileEventChainsBody(
 ): Promise<ReconcileEventChainsResult> {
   const nowMs = opts?.nowMs ?? Date.now();
   const outputLanguage = opts?.outputLanguage ?? "en-US";
+  const zhOutput = isZhOutput(outputLanguage);
   const config = await store.getConfig();
   const mode = opts?.mode ?? config.global.event_chain_mode ?? "auto";
   const projects = (opts?.projects ?? []).filter((project) => project.isIgnored !== true);
@@ -637,12 +740,38 @@ async function reconcileEventChainsBody(
     const previousActivity = activityByChain.get(existing.chainId) ?? 0;
     if (existing.occurredAt > previousActivity) activityByChain.set(existing.chainId, existing.occurredAt);
   }
+  const existingTitleKeysByChain = new Map<string, Set<string>>();
+  for (const existing of existingNodes) {
+    if (existing.source !== "email") continue;
+    const bucket = existingTitleKeysByChain.get(existing.chainId);
+    if (bucket === undefined) existingTitleKeysByChain.set(existing.chainId, new Set([titleDedupKey(existing.title)]));
+    else bucket.add(titleDedupKey(existing.title));
+  }
+  const usedTitleKeysByChain = new Map<string, Set<string>>();
+  const nodeTitleUsage = (chain: EventChainRecord): Set<string> => {
+    const cached = usedTitleKeysByChain.get(chain.id);
+    if (cached !== undefined) return cached;
+    const seeded = new Set<string>([titleDedupKey(chain.title)]);
+    for (const key of existingTitleKeysByChain.get(chain.id) ?? []) {
+      if (key.length > 0) seeded.add(key);
+    }
+    usedTitleKeysByChain.set(chain.id, seeded);
+    return seeded;
+  };
   const nodesToWrite: EventNodeRecord[] = [];
   const affectedChainIds = new Set<string>();
   for (const assignment of assignments) {
     const { candidate, chain } = assignment;
     const existing = existingNodeById.get(nodeIdForEmail(candidate.email.id, candidate.item.id));
-    const title = existing?.titleManualOverride === true ? existing.title : candidate.nodeTitle;
+    const title = existing?.titleManualOverride === true
+      ? existing.title
+      : resolveDistinctNodeTitle({
+        candidate,
+        chain,
+        zh: zhOutput,
+        usedKeys: nodeTitleUsage(chain),
+        existingTitle: existing?.title,
+      });
     const occurredAt = existing?.timeManualOverride === true ? existing.occurredAt : candidate.occurredAt;
     const node: EventNodeRecord = {
       id: nodeIdForEmail(candidate.email.id, candidate.item.id),

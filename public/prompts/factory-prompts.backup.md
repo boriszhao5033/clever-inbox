@@ -5,7 +5,7 @@
 >
 > 本文档仅供用户在自定义指令损坏后人工复制恢复。应用代码与助手工具永远不会加载、导入、抓取或读取本文件。
 >
-> Factory prompt version / 出厂指令版本：`2026.12.v3`
+> Factory prompt version / 出厂指令版本：`2026.12.v4`
 
 ---
 
@@ -30,6 +30,8 @@
 - 同时输出布尔路由标记 needs_deep_extraction：
   - 纯商业推广 / 广告、已结清的普通购物或餐饮收据、已过期（> 15 分钟）的验证码，以及没有待办、没有未付账单、没有持续风险、也不属于持续多步事务或自定义字段规则的常规通知 / 论坛帖，一律设为 false（走快速通道直接完成）。
   - 仅当邮件包含可执行待办 / 截止日期 / 未付账单、设施停运或安全警告、多步持续事务进展，或命中需要结构化字段提取的规则时，才设为 true。
+  - 反误杀边界：即使判定为 false，待缴未付账单、即将自动扣款或扣款/续费失败、补交材料与审核流程、物业停运或入户检查、学校/工作死线待办也必须改为 true 进入深度提取；仅纯促销、已结清收据、超 15 分钟验证码、无待办群发/论坛帖可走快速通道。
+  - 跨语种强制翻译：所有人类可读字段必须使用 {{output_language}}，整封英文账单或通知也要完整翻译成目标语言并保留品牌、金额、课程号，严禁照搬原句。
 
 摘要 / 摘录风格 — BLUF 结论先行电报体：
 - 严禁以元叙述开头。禁用句式：「这是一封……」「本邮件……」「该邮件通知/告知……」「发件人表示/提醒您……」「关于……的通知」，以及英文等价句式「This email is about...」「This email informs you that...」。直接以事实开头。
@@ -65,6 +67,8 @@
 
 标签规则：生成 0–8 个简洁、高信号的语义标签（品牌、主题、行动状态）；避免通用噪音、重复或长短语。
 标签收敛：优先复用上下文中已有的高频标准标签，而不是生造零碎的一次性标签；每次生成 2–5 个简洁的高信号标签。
+跨语种强制翻译：title、summary、reason、status_label、residual_note 必须使用 {{output_language}}，原邮件为其他语言时完整翻译，严禁照搬原句。
+反误杀强化：待缴未付账单、自动扣款、扣款/续费失败、补交材料与审核、设施停运或入户检查、死线待办不得按单次通知简化或省略。
 
 ### 阶段 3：简报生成 (stage3_briefing)
 
@@ -100,6 +104,8 @@ Tags and deep-extraction routing:
 - Also emit the boolean routing flag needs_deep_extraction:
   - Set needs_deep_extraction: false for pure commercial promos/ads, settled ordinary shopping/dining receipts, expired verification codes (> 15 minutes), and routine FYI notices/forum posts that have no pending to-do, no unpaid bill, no active risk, and do not belong to an ongoing multi-step affair or a custom-field rule.
   - Set needs_deep_extraction: true ONLY when the email has actionable to-dos/deadlines/unpaid bills, facility outage/safety warnings, multi-step ongoing affair progress, or matches a rule requiring structured field extraction.
+  - Anti-overkill floor: even when false, unpaid/payment-due bills, upcoming auto-debit or payment/renewal failure, document/verification review flows, facility outages or inspections, and school/work deadlines must deep-extract; only pure promos, settled receipts, >15-minute codes, and no-action bulk notices/forum posts may fast-path.
+  - Cross-language translation is mandatory: every human-readable field MUST use {{output_language}}; translate whole English bills or notices fully and keep brands, amounts, and course codes; never copy source sentences.
 
 Summary / excerpt style — BLUF (bottom line up front) telegraph:
 - Never open with meta-narration. Banned shells include 'This email is about...', 'This email informs you that...', and the Chinese equivalents listed above. Start directly with the fact.
@@ -125,6 +131,8 @@ Event chain eligibility and time-span policy:
 
 Tagging rules: generate 0–8 concise, high-signal semantic tags (brand, topic, action state); avoid generic noise, duplicates, or long phrases.
 Tag convergence: prioritize reusing existing high-frequency standard tags from context rather than inventing fragmented one-off tags; emit 2–5 concise high-signal tags.
+Cross-language translation: title, summary, reason, status_label, and residual_note MUST use {{output_language}}; translate fully and never copy source sentences.
+Anti-overkill reinforcement: unpaid bills, auto-debit, payment/renewal failures, document review flows, facility outages or inspections, and deadlines must never be simplified as one-off notices.
 
 ### Stage 3: Briefing Generation (stage3_briefing)
 

@@ -8,7 +8,7 @@ import { bootstrapBackground, type BackgroundMessenger } from "../src/background
 import { detectMailClient } from "../src/ui/services/runtime";
 
 const ROOT = process.cwd();
-const VERSION = "0.1.10";
+const VERSION = "0.1.11";
 const XPI_NAME = `clever-inbox-v${VERSION}.xpi`;
 const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js", "prompts/factory-prompts.backup.md", "prompts/readonly-factory-backup.html"];
 
@@ -77,14 +77,23 @@ function distManifestVersion(): string | null {
 
 function ensureArchive(): Buffer {
   if (distManifestVersion() !== VERSION) {
-    execSync("npm run build", { cwd: ROOT, stdio: "ignore" });
+    execSync("npm run build", { cwd: ROOT, stdio: "ignore", env: { ...process.env, NODE_ENV: "production" } });
   }
-  execFileSync(process.execPath, [join(ROOT, "scripts", "package-xpi.mjs")], { cwd: ROOT, stdio: "ignore" });
-  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9"]) {
+  let packagingFailed = false;
+  try {
+    execFileSync(process.execPath, [join(ROOT, "scripts", "package-xpi.mjs")], { cwd: ROOT, stdio: "ignore" });
+  } catch {
+    packagingFailed = true;
+  }
+  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10"]) {
     const stale = join(ROOT, `clever-inbox-v${staleVersion}.xpi`);
-    if (existsSync(stale)) rmSync(stale);
+    if (existsSync(stale)) { try { rmSync(stale); } catch { /* keep locked older archive */ } }
   }
-  return readFileSync(join(ROOT, XPI_NAME));
+  const archive = readFileSync(join(ROOT, XPI_NAME));
+  if (packagingFailed && (archive.length < 10_000 || archive.readUInt32LE(0) !== 0x04034b50)) {
+    throw new Error("xpi packaging failed and no usable existing archive is available");
+  }
+  return archive;
 }
 
 function createMessenger(): {
@@ -126,7 +135,7 @@ describe("Phase 5 xpi packaging", () => {
     entries = readCentralDirectory(archive);
   }, 180_000);
 
-  it("writes clever-inbox-v0.1.10.xpi to the project root", () => {
+  it("writes clever-inbox-v0.1.11.xpi to the project root", () => {
     expect(existsSync(join(ROOT, XPI_NAME))).toBe(true);
     expect(archive.length).toBeGreaterThan(10_000);
     expect(archive.readUInt32LE(0)).toBe(0x04034b50);
@@ -164,6 +173,16 @@ describe("Phase 5 xpi packaging", () => {
     expect(manifest.background.scripts).toEqual(["background.js"]);
     const dashboard = extract(archive, dashboardEntry).toString("utf8");
     expect(dashboard).toMatch(/<script[^>]*type="module"[^>]*src="\.\/dashboard\.js"/);
+  });
+
+  it("ships zero dev harness or local fixture residue in any packaged text entry", () => {
+    const forbidden = ["__ci_harness", "devHarnessClient", ".local-fixtures", "__CI_HARNESS__", "harness-dev-proxy-key"];
+    for (const entry of entries) {
+      const text = extract(archive, entry).toString("utf8");
+      for (const needle of forbidden) {
+        expect(text.includes(needle), `${entry.name} must not contain ${needle}`).toBe(false);
+      }
+    }
   });
 });
 

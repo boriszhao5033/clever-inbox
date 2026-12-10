@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.10.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.11.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -188,7 +188,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 
 ## 8. v0.1.6 Implementation Update / v0.1.6 实现更新
 
-**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 added the Phase 5.6 surfaces in §8.7; v0.1.9 added the Phase 5.8 surfaces in §8.9; v0.1.10 adds the Phase 5.9 surfaces in §8.10. Where the earlier phase text differs, the current code and this section win.
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 added the Phase 5.6 surfaces in §8.7; v0.1.9 added the Phase 5.8 surfaces in §8.9; v0.1.10 added the Phase 5.9 surfaces in §8.10; v0.1.11 adds the Phase 5.10 surfaces in §8.11. Where the earlier phase text differs, the current code and this section win.
 
 ### 8.1 Carbon Theme and Layout / Carbon 主题与布局
 
@@ -243,7 +243,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 ### 8.5 Documentation Index / 文档索引
 
 - [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
-- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.10 addenda.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.11 addenda.
 - `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.
 ### 8.7 v0.1.7 Phase 5.6 Surfaces / v0.1.7 阶段 5.6 接口面
 
@@ -280,3 +280,9 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **Event-chain management.** `EventChainManageModal` edits node time, title, note, stage, and linked mail; `CreateChainFromEmailModal` builds a chain from one seed email with related backfill. `EventChainListPanel` sorts nodes strictly by `occurredAt` in ascending or descending mode and shows each node's own title.
 - **Incremental inbox list.** `InboxListPane` exposes `INBOX_PAGE_CHUNK_SIZE = 50`, mounts 50 `inbox-email-card` rows for large mailboxes, appends on the scroll sentinel, and resets to at most 50 on search, filter, or account changes.
 - **Source files.** `src/ui/components/EventChainManageModal.tsx`, `src/ui/components/CreateChainFromEmailModal.tsx`, and `src/ui/state/workspaceLiveStore.ts` join the shipped tree; packaging produces `clever-inbox-v0.1.10.xpi`.
+### 8.11 v0.1.11 Phase 5.10 Surfaces / v0.1.11 阶段 5.10 接口面
+- **Prompt v4 and durable throughput.** `FACTORY_PROMPT_VERSION = "2026.12.v4"` runs the factory migrate/banner/sync flow; truncated micro-batches salvage their valid prefix and trim single over-long emails to a Markdown budget before retry.
+- **Single-writer event chains.** `LiveEventChainRegistry` converges creation through one writer with `org:topic` affinity locks and a noise gate so concurrent batches never fork duplicate chains.
+- **Generation fence and unified signature.** `runEpoch` discards stale writes from an aborted run; `computeRepairPromptSignature` gives the pre-check a single signature so compliant mail skips with zero requests.
+- **Streaming and decoupled timing.** Stage 1 streams into Stage 2 scheduling; the rate-limit cooldown is decoupled from the per-request timeout; `structuredCache` adds an LRU bound plus sliding-window backpressure.
+- **DEV-only web harness.** The local harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/devHarnessClient.ts`) is DEV-gated and eliminated from production via DCE; packaging produces `clever-inbox-v0.1.11.xpi`.

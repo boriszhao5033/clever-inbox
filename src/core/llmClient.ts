@@ -34,6 +34,36 @@ export class LLMTimeoutError extends Error {
   constructor(timeoutMs: number) { super(`LLM request timed out after ${timeoutMs}ms`); this.name = "LLMTimeoutError"; }
 }
 
+export const GOVERNED_FETCH_MARKER = Symbol.for("ci.governedFetch");
+export const NETWORK_TIMEOUT_MARKER = Symbol.for("ci.networkTimeoutMs");
+
+/** Marks a fetch wrapper as governor-controlled so timeouts bind to real dispatch, not queue wait. */
+export function markGovernedFetch<T extends typeof fetch>(fetchImpl: T): T {
+  (fetchImpl as unknown as Record<symbol, unknown>)[GOVERNED_FETCH_MARKER] = true;
+  return fetchImpl;
+}
+
+export function isGovernedFetch(fetchImpl: typeof fetch): boolean {
+  return (fetchImpl as unknown as Record<symbol, unknown>)[GOVERNED_FETCH_MARKER] === true;
+}
+
+export function withNetworkTimeoutMs(init: RequestInit, timeoutMs: number): RequestInit {
+  (init as Record<PropertyKey, unknown>)[NETWORK_TIMEOUT_MARKER] = timeoutMs;
+  return init;
+}
+
+export function readNetworkTimeoutMs(init: RequestInit | null | undefined): number | undefined {
+  if (init === null || init === undefined) return undefined;
+  const value = (init as Record<PropertyKey, unknown>)[NETWORK_TIMEOUT_MARKER];
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === "LLMTimeoutError" || name === "TimeoutError";
+}
+
 function abortError(): Error { const error = new Error("LLM request aborted"); error.name = "LLMAbortError"; return error; }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,6 +95,63 @@ export function extractDirtyJson(raw: string): unknown {
   }
 }
 
+function tryParseLooseObject(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    try {
+      return JSON.parse(jsonrepair(text)) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+function salvageTruncatedResults(raw: string): unknown[] | null {
+  const marker = /"results"\s*:\s*\[/.exec(raw);
+  if (marker === null) return null;
+  let cursor = marker.index + marker[0].length;
+  const objects: unknown[] = [];
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let start = -1;
+  for (; cursor < raw.length; cursor += 1) {
+    const char = raw[cursor];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') { inString = true; continue; }
+    if (char === "{") { if (depth === 0) start = cursor; depth += 1; continue; }
+    if (char === "}") {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        const slice = raw.slice(start, cursor + 1);
+        const parsed = tryParseLooseObject(slice);
+        if (parsed !== undefined) objects.push(parsed);
+        start = -1;
+      }
+      if (depth < 0) break;
+      continue;
+    }
+    if (char === "]" && depth === 0) break;
+  }
+  return objects.length > 0 ? objects : null;
+}
+
+export function extractBatchResultsArray(raw: string): unknown[] | null {
+  try {
+    const parsed = extractDirtyJson(raw);
+    if (isRecord(parsed) && isArray(parsed["results"])) return [...parsed["results"]];
+    if (isArray(parsed)) return [...parsed];
+  } catch {
+    /* fall through to truncation salvage */
+  }
+  return salvageTruncatedResults(raw);
+}
 function normalizeContent(content: unknown): string | undefined {
   if (typeof content === "string") {
     return content.trim().length > 0 ? content : undefined;
@@ -126,27 +213,34 @@ export async function callTextLLM(
   let attempts = 0;
   let response: Response | undefined;
   let lastTimeoutSignal: AbortSignal | undefined;
+  const governed = isGovernedFetch(fetchImpl);
 
   while (response === undefined) {
     let current: Response;
-    const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signal = externalSignal === undefined ? timeoutSignal : AbortSignal.any([externalSignal, timeoutSignal]);
+    const timeoutSignal = governed ? undefined : AbortSignal.timeout(timeoutMs);
+    const signal = governed
+      ? externalSignal
+      : externalSignal === undefined
+        ? timeoutSignal
+        : AbortSignal.any([externalSignal, timeoutSignal as AbortSignal]);
     lastTimeoutSignal = timeoutSignal;
+    const requestInit: RequestInit = {
+      method: "POST",
+      headers,
+      ...(signal === undefined ? {} : { signal }),
+      body: JSON.stringify({
+        model: slot.model,
+        messages,
+        temperature,
+        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+      }),
+    };
     try {
-      current = await fetchImpl(url, {
-        method: "POST",
-        headers,
-        signal,
-        body: JSON.stringify({
-          model: slot.model,
-          messages,
-          temperature,
-          ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-        }),
-      });
-    } catch {
+      current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, timeoutMs) : requestInit);
+    } catch (error) {
       if (externalSignal?.aborted) throw abortError();
-      if (timeoutSignal.aborted) {
+      const timedOut = timeoutSignal?.aborted === true || isTimeoutError(error);
+      if (timedOut) {
         if (attempts < maxRetries) {
           await wait(backoffDelay(attempts, baseBackoffMs));
           attempts += 1;

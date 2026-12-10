@@ -1,4 +1,4 @@
-import { computeEmailId } from "../../index";
+import { computeEmailId, getRunEpoch } from "../../index";
 import type { CleverInboxStore, MailAdapter, RawEmail, StoredEmail } from "../../index";
 import { cleanEmailStructured, type StructuredCleanResult } from "./emailContentCleaner";
 import { distillCompactHtml, shouldTriggerCompactHtml } from "./compactHtmlDistiller";
@@ -12,14 +12,29 @@ import {
 } from "./emailBodyStore";
 import { getCleanupEpoch } from "./runtimeSupport";
 
+export const MAX_STRUCTURED_CACHE_ENTRIES = 64;
 const structuredCache = new Map<string, StructuredCleanResult>();
 
+export function getStructuredCacheSize(): number {
+  return structuredCache.size;
+}
+
 export function getCachedStructured(emailId: string): StructuredCleanResult | undefined {
-  return structuredCache.get(emailId);
+  const cached = structuredCache.get(emailId);
+  if (cached === undefined) return undefined;
+  structuredCache.delete(emailId);
+  structuredCache.set(emailId, cached);
+  return cached;
 }
 
 export function rememberStructured(emailId: string, structured: StructuredCleanResult): void {
+  structuredCache.delete(emailId);
   structuredCache.set(emailId, structured);
+  while (structuredCache.size > MAX_STRUCTURED_CACHE_ENTRIES) {
+    const oldest = structuredCache.keys().next().value;
+    if (oldest === undefined) break;
+    structuredCache.delete(oldest);
+  }
 }
 
 export function evictStructuredCache(emailIds?: readonly string[]): void {
@@ -91,6 +106,7 @@ export async function persistDualFormatFromRaw(
   existingEmail?: StoredEmail,
 ): Promise<{ cleaned: StructuredCleanResult; ext: StoredEmailBodyExt }> {
   const epoch = getCleanupEpoch();
+  const runEpoch = getRunEpoch();
   const computedId = await computeEmailId(raw);
   const emailId = existingEmail?.id ?? (raw.id.trim().length > 0 ? raw.id : computedId);
   const cleaned = cleanEmailStructured(raw, { blockedSenders });
@@ -115,7 +131,7 @@ export async function persistDualFormatFromRaw(
     updatedAt: Date.now(),
   });
   const ext = buildExt(emailId);
-  if (getCleanupEpoch() !== epoch || (await store.hasTombstone(emailId))) {
+  if (getCleanupEpoch() !== epoch || getRunEpoch() !== runEpoch || (await store.hasTombstone(emailId))) {
     return { cleaned, ext };
   }
   rememberStructured(emailId, cleaned);
@@ -123,7 +139,7 @@ export async function persistDualFormatFromRaw(
   await saveBodyIfChanged(ext);
   if (computedId !== emailId) await saveBodyIfChanged(buildExt(computedId));
   const latest = await store.emails.get(emailId);
-  if (latest !== undefined && getCleanupEpoch() === epoch && !(await store.hasTombstone(emailId))) {
+  if (latest !== undefined && getCleanupEpoch() === epoch && getRunEpoch() === runEpoch && !(await store.hasTombstone(emailId))) {
     await store.emails.put({
       ...latest,
       cleanMarkdown: cleaned.cleanMarkdown,

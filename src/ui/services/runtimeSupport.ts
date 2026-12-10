@@ -3,7 +3,7 @@ import { tokenActions } from "../state/tokenStore";
 import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
 import { createGovernedFetch, recordGovernorTokenUsage, setRateGovernorHeartbeat } from "./llmRateGovernor";
 import {
-  CoreEngineError, PatchValidationError, resolveLocale, t, uiT,
+  CoreEngineError, PatchValidationError, bumpRunEpoch, markGovernedFetch, resolveLocale, t, uiT,
 } from "../../index";
 import type {
   CleverInboxStore, GenerateReportParams, LocaleCode, MailAccountInfo, StoredEmail, SyncProgressEvent, UiKey,
@@ -186,7 +186,7 @@ const baseNetworkFetch: typeof fetch = async (input, init) =>
   isDemoEndpoint(input) ? handleDemoFetch(input, init) : globalThis.fetch(input, init);
 const governedNetworkFetch = createGovernedFetch(baseNetworkFetch);
 
-export async function monitoredFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+export const monitoredFetch: typeof fetch = markGovernedFetch(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   llmAttemptCount += 1;
   notifyWatchdogHeartbeat();
   try {
@@ -201,7 +201,7 @@ export async function monitoredFetch(input: RequestInfo | URL, init?: RequestIni
     notifyWatchdogHeartbeat();
     throw error;
   }
-}
+});
 export const LAST_REPORT_CHECKPOINT_KEY = "ci.lastReportCheckpointTs";
 export const ACCOUNT_AI_MIN_DATE_KEY = "ci.accountAiMinDates";
 
@@ -318,5 +318,6 @@ export function getCleanupEpoch(): number {
 
 export function bumpCleanupEpoch(): number {
   cleanupEpoch += 1;
+  bumpRunEpoch();
   return cleanupEpoch;
 }

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, MockAdapter, ThunderbirdAdapter,
-  callTextLLM, createCoreEngine, createCoreQueries,
+  bumpRunEpoch, callTextLLM, createCoreEngine, createCoreQueries,
 } from "../../index";
 import type {
   ChatMessage, CoreEngineAPI, GenerateReportParams, GlobalConfig, LLMClientOptions,
@@ -43,6 +43,41 @@ export {
 } from "./runtimeSupport";
 
 export const isMailClientEnv = detectMailClient();
+
+function loadHarnessAdapter(): Promise<MailAdapter> {
+  return import("./devHarnessClient").then((module) => module.getHarnessAdapter());
+}
+
+function createLazyHarnessAdapter(): MailAdapter {
+  let pending: Promise<MailAdapter> | null = null;
+  const load = (): Promise<MailAdapter> => {
+    if (pending === null) pending = loadHarnessAdapter();
+    return pending;
+  };
+  return {
+    listNew: async (cursors, limitPerAccount) => (await load()).listNew(cursors, limitPerAccount),
+    getRaw: async (messageId) => (await load()).getRaw(messageId),
+    openInClient: async (messageId) => {
+      await (await load()).openInClient(messageId);
+    },
+    listAccounts: async () => {
+      const adapter = await load();
+      return adapter.listAccounts === undefined ? [] : adapter.listAccounts();
+    },
+    refetchRawEmail: async (target) => {
+      const adapter = await load();
+      return adapter.refetchRawEmail === undefined ? null : adapter.refetchRawEmail(target);
+    },
+  };
+}
+
+export function isHarnessActive(): boolean {
+  return import.meta.env.DEV
+    && !isMailClientEnv
+    && typeof window !== "undefined"
+    && window.location.protocol !== "moz-extension:"
+    && new URLSearchParams(window.location.search).get("harness") === "1";
+}
 export const store = new CleverInboxStore();
 export const queries = createCoreQueries(store, DETECTED_BROWSER_LOCALE);
 let activeController: AbortController | null = null;
@@ -58,7 +93,12 @@ const baseAdapter: MailAdapter = isMailClientEnv
       shouldRefetchIncompleteEmail: (id) => isEmailPartialError(id),
       getAbortSignal: () => activeController?.signal,
     })
-  : new MockAdapter();
+  : import.meta.env.DEV
+    && typeof window !== "undefined"
+    && window.location.protocol !== "moz-extension:"
+    && new URLSearchParams(window.location.search).get("harness") === "1"
+    ? createLazyHarnessAdapter()
+    : new MockAdapter();
 export const windowedAdapter = new WindowedAdapter(baseAdapter, () => activeController?.signal);
 windowedAdapter.setBlockedEmailIdsProvider(() => store.getTombstoneIdSet());
 windowedAdapter.setOnRawFetched(async (raw, context) => {
@@ -70,7 +110,7 @@ windowedAdapter.setOnRawFetched(async (raw, context) => {
   await persistDualFormatFromRaw(store, scoped, config.global.blocked_senders, existing);
 });
 export const adapter: MailAdapter = windowedAdapter;
-const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, monitoredFetch), timeoutMs: 65_000 };
+const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, monitoredFetch), timeoutMs: 115_000 };
 Object.defineProperty(llmOptions, "signal", { enumerable: true, get: () => activeController?.signal });
 const rawEngine: CoreEngineAPI = createCoreEngine({
   store, adapter: windowedAdapter, llmOptions, initialLocale: DETECTED_BROWSER_LOCALE,
@@ -142,6 +182,7 @@ export function handleProgress(event: SyncProgressEvent): void {
 export function beginJob(kind: JobKind): AbortController {
   activeController?.abort();
   clearJobTimeout();
+  bumpRunEpoch();
   windowedAdapter.setAccountMinTimestamps(getAccountAiMinTimestamps());
   const controller = new AbortController();
   activeController = controller;
@@ -219,6 +260,7 @@ export async function runBackgroundAutoSyncIfIdle(): Promise<boolean> {
 }
 export function stopActiveJob(): void {
   const hadActive = activeController !== null || jobState.running;
+  bumpRunEpoch();
   activeController?.abort();
   clearJobTimeout();
   if (hadActive) setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });

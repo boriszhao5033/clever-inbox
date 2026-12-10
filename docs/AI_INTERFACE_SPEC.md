@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.10
+**Version / 版本:** v0.1.11
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -119,6 +119,18 @@ interface PromptPolicyRecord {
 - **`turbo` default rate governor.** `ApiRateProfile` defaults to `turbo`: unlimited requests and tokens per minute, `pacingMs = 0`, initial concurrency 6, maximum 8. A real HTTP 429/503/529 halves concurrency down to 1, honors `Retry-After` and `retry-after-ms`, and recovers by adding one after three consecutive successes. `steady` remains the optional 45 requests-per-minute protection profile.
 - **`read_event_chains` additions.** Results now include the active `event_chain_mode` (`auto` or `update_only`), and every progress line carries `nodeId=...` so the Copilot can pass it to `update_event_node` or `delete_event_node`.
 - **Full event-chain operation surface.** `propose_event_chain_update` accepts all 16 supported event-chain capabilities (15 action names, because `create_chain` covers both blank creation and seed-email creation with related backfill): `add_standalone_event`, `update_chain_status`, `update_project_status`, `create_chain`, `rename_chain`, `archive_chain`, `merge_chains` (single or multi-source), `bind_emails`, `unbind_emails`, `move_and_reorder`, `set_chain_mode`, `update_event_node`, `delete_event_node`, `split_chain`, and `clean_junk_chains`. Undo restores every chain, every node, project state, and `global.event_chain_mode`.
+
+### 1.11 v0.1.11 Runtime Additions / v0.1.11 运行时新增
+
+- **Factory prompt v4.** `FACTORY_PROMPT_VERSION = "2026.12.v4"` runs the same migrate/banner/sync flow over the refreshed default directives.
+- **Truncation salvage and Markdown budget.** A truncated micro-batch reply is salvaged into its valid prefix and the remainder is re-driven; single over-long emails are trimmed to a Markdown budget before retry so one huge message cannot sink a batch.
+- **Single-writer event-chain registry.** `LiveEventChainRegistry` converges chain creation through one writer, applies `org:topic` fine-grained affinity locks, and gates out noise so concurrent batches never fork duplicate chains.
+- **Generation cancellation fence.** `runEpoch` bumps a generation per run; writes tagged with a stale epoch are discarded, so an aborted run can never overwrite a fresh run.
+- **Unified repair signature.** `computeRepairPromptSignature` yields one prompt-driven signature used by the Data Repair pre-check, so mail already matching the current instructions skips with zero requests.
+- **Cross-stage streaming.** Stage 1 results stream straight into Stage 2 scheduling so batches hand off with minimal idle time.
+- **Decoupled timing.** The rate-limit cooldown is decoupled from the per-request timeout, so a short cooldown does not abort an in-flight long request.
+- **Cache and backpressure.** `structuredCache` applies an LRU bound plus sliding-window backpressure to keep memory and throughput stable.
+- **DEV-only web harness.** The local web harness scripts under `scripts/` are gated to local development and eliminated from production builds via dead-code elimination, so no harness code ships in the packaged extension.
 
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 

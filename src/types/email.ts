@@ -193,7 +193,9 @@ export interface CoreEngineAPI {
     projectEmailIds?: ReadonlySet<string>;
     repairSignature?: string;
     resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
-  }): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
+    expectedEpoch?: number;
+    scopedEmailIds?: readonly string[];
+  }): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean }>;
 
   rerunAI(
     emailIds: string[],
@@ -203,8 +205,9 @@ export interface CoreEngineAPI {
       repairSignature?: string;
       resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
       skipReconcile?: boolean;
+      expectedEpoch?: number;
     }
-  ): Promise<{ batchId: string; processedCount: number; failedCount: number }>;
+  ): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean }>;
 
   setIgnored(
     target: { emailIds?: string[]; itemIds?: string[] },

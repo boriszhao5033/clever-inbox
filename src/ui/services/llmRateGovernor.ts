@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { LLMHttpError } from "../../index";
+import { LLMHttpError, LLMTimeoutError, markGovernedFetch, readNetworkTimeoutMs } from "../../index";
 import { isDemoEndpoint } from "./demoResponder";
 
 export type ApiRateProfile = "steady" | "balanced" | "turbo";
@@ -439,18 +439,36 @@ export function createGovernedFetch(baseFetch: typeof fetch): typeof fetch {
     const endpoint = ensureEndpoint(endpointKey(url));
     lastEndpoint = endpoint.key;
     const estimatedTokens = estimateTokens(init?.body);
+    const networkTimeoutMs = readNetworkTimeoutMs(init);
+    const externalSignal = init?.signal;
     const maxRetries = testOverrides?.maxRateLimitRetries ?? 16;
     let attempts = 0;
     while (true) {
-      await acquireSlot(endpoint, limits, init?.signal, estimatedTokens);
+      await acquireSlot(endpoint, limits, externalSignal, estimatedTokens);
+      const dispatch = new AbortController();
+      const onExternalAbort = (): void => { dispatch.abort(); };
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let timedOut = false;
+      if (externalSignal != null) {
+        if (externalSignal.aborted) dispatch.abort();
+        else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+      if (networkTimeoutMs !== undefined) {
+        timer = setTimeout(() => { timedOut = true; dispatch.abort(); }, networkTimeoutMs);
+      }
       let response: Response;
       try {
-        response = await baseFetch(input, init);
+        response = await baseFetch(input, { ...(init ?? {}), signal: dispatch.signal });
       } catch (error) {
         endpoint.inFlight = Math.max(0, endpoint.inFlight - 1);
         endpoint.lastStatus = null;
         emit();
+        if (externalSignal?.aborted === true) throw error;
+        if (timedOut) throw new LLMTimeoutError(networkTimeoutMs as number);
         throw error;
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+        if (externalSignal != null) externalSignal.removeEventListener("abort", onExternalAbort);
       }
       endpoint.inFlight = Math.max(0, endpoint.inFlight - 1);
       endpoint.lastStatus = response.status;
@@ -475,5 +493,5 @@ export function createGovernedFetch(baseFetch: typeof fetch): typeof fetch {
       return response;
     }
   };
-  return governed;
+  return markGovernedFetch(governed);
 }

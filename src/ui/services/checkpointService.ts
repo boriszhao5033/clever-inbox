@@ -1,6 +1,7 @@
 import {
   PROMPT_STAGE_IDS,
   RulesConfigSchema,
+  bumpRunEpoch,
   type CleverInboxStore,
   type GlobalCheckpointRecord,
   type GlobalConfig,
@@ -218,6 +219,7 @@ export async function previewCheckpointDiff(checkpointId: string, targetStore?: 
 }
 
 export async function restoreGlobalCheckpoint(checkpointId: string, targetStore?: CleverInboxStore): Promise<GlobalCheckpointRecord> {
+  bumpRunEpoch();
   if (targetStore === undefined) await stopAndDrainActiveJob();
   const store = resolveStore(targetStore);
   const ckpt = await store.getCheckpoint(checkpointId);

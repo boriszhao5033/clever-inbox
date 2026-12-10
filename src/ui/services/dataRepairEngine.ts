@@ -18,6 +18,10 @@ import {
   StructuredParseError,
   callTextLLM,
   extractDirtyJson,
+  extractBatchResultsArray,
+  buildDeterministicBlufSummary,
+  needsLocalizedSummary,
+  stripMetaNarrativeShell,
   makeStage2ItemKey,
   packStage2Batches,
   callStructuredLLM,
@@ -28,7 +32,14 @@ import {
   uiT,
   verifyAndRestoreExtraction,
   wrapUntrustedEmail,
+  computeRepairPromptSignature,
+  getRunEpoch,
+  bumpRunEpoch,
+  LiveEventChainRegistry,
+  stage2AffinityKey,
 } from "../../index";
+
+export { computeRepairPromptSignature };
 import type {
   ChatMessage,
   CleverInboxStore,
@@ -367,6 +378,8 @@ interface RepairContext {
   totalCandidates: number;
   checkpoint: DataRepairCheckpointRecord | null;
   checkpointWrite: Promise<void>;
+  expectedEpoch: number;
+  registry: LiveEventChainRegistry;
 }
 
 type RepairOutcome = "done" | "failed" | "skipped" | "aborted" | "fatal";
@@ -374,40 +387,6 @@ type StepOutcome = "continue" | "stop";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-function stableHash(input: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < input.length; index += 1) {
-    hash ^= input.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-}
-
-export function computeRepairPromptSignature(
-  config: RulesConfig,
-  directives: RepairDirectives,
-  bootstrapPrompt: string,
-): string {
-  const rules = config.rules
-    .filter((rule) => rule.enabled)
-    .map((rule) => ({
-      id: rule.id,
-      name: rule.name,
-      override_spam: rule.override_spam,
-      match_hint: rule.match_hint,
-      custom_fields: rule.custom_fields,
-    }));
-  const payload = JSON.stringify({
-    stage1: directives.stage1_screening,
-    stage2: directives.stage2_extraction,
-    bootstrap: bootstrapPrompt,
-    outputLanguage: config.global.output_language,
-    tier2Threshold: config.global.tier2_threshold,
-    maxTags: config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL,
-    rules,
-  });
-  return `sig_${stableHash(payload)}_${payload.length}`;
 }
 
 const BANNED_META_OPENING = /^(?:这是一封|本邮件|该邮件(?:通知|告知|是)|发件人(?:表示|提醒|通知)|This (?:email|message) (?:is about|informs|notifies)|The sender (?:informs|reminds))/i;
@@ -609,8 +588,9 @@ async function releaseManualLockIfNeeded(ctx: RepairContext, emailId: string, wa
   unlockEmailOverride(emailId);
 }
 
-async function shouldAbortOrSkipWrite(ctx: RepairContext, emailId: string): Promise<boolean> {
+async function shouldAbortOrSkipWrite(ctx: RepairContext, emailId: string, ignoreEpoch = false): Promise<boolean> {
   if (ctx.signal.aborted) return true;
+  if (!ignoreEpoch && getRunEpoch() !== ctx.expectedEpoch) return true;
   if (ctx.usingDefaultStore && getCleanupEpoch() !== ctx.startEpoch) return true;
   if ((await ctx.store.emails.get(emailId)) === undefined) return true;
   return ctx.store.hasTombstone(emailId);
@@ -643,7 +623,7 @@ async function restoreEmailBackup(
   backupEmail: StoredEmail,
   backupItems: readonly ExtractedItem[],
 ): Promise<void> {
-  if (await shouldAbortOrSkipWrite({ ...ctx, signal: new AbortController().signal }, emailId)) return;
+  if (await shouldAbortOrSkipWrite({ ...ctx, signal: new AbortController().signal }, emailId, true)) return;
   await ctx.store.saveEmailItems(emailId, backupItems);
   await ctx.store.emails.put(backupEmail);
 }
@@ -671,7 +651,7 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
   );
   refreshActiveJobWatchdog();
   try {
-    await ctx.engine.rerunAI([email.id], { onProgress: () => refreshActiveJobWatchdog(), repairSignature: ctx.promptSignature });
+    await ctx.engine.rerunAI([email.id], { onProgress: () => refreshActiveJobWatchdog(), repairSignature: ctx.promptSignature, expectedEpoch: ctx.expectedEpoch });
   } catch (error) {
     if (ctx.signal.aborted) {
       await restoreEmailBackup(ctx, email.id, backupEmail, backupItems);
@@ -986,6 +966,7 @@ async function stampEmailItems(ctx: RepairContext, emailId: string): Promise<voi
   const items = await ctx.store.items.where("emailId").equals(emailId).toArray();
   if (items.length === 0) return;
   if (items.every((item) => item.ext["repair_sig"] === ctx.promptSignature)) return;
+  if (await shouldAbortOrSkipWrite(ctx, emailId)) return;
   await ctx.store.putEmailItems(stampedItems(items, ctx.promptSignature));
 }
 
@@ -1083,6 +1064,156 @@ async function runRepairPool<T>(items: readonly T[], limit: number, worker: (ite
   await Promise.all(runners);
 }
 
+function buildDegradedRepairOutput(ctx: RepairContext, task: Stage2BatchTask): Tier2Output {
+  const outputLanguage = ctx.config.global.output_language;
+  const body = task.email.cleanMarkdown;
+  const fallback = buildDeterministicBlufSummary({
+    subject: task.email.subject,
+    sender: task.email.sender,
+    body,
+    outputLanguage,
+  });
+  const rawSummary = task.event.excerpt.trim().length > 0 ? task.event.excerpt.trim() : body.slice(0, 200);
+  const useFallback = needsLocalizedSummary(rawSummary, outputLanguage);
+  const rawTitle = task.event.temp_title.trim().length > 0 ? task.event.temp_title.trim() : task.email.subject;
+  return {
+    title: stripMetaNarrativeShell(useFallback ? fallback.title : rawTitle) || fallback.title,
+    summary: stripMetaNarrativeShell(useFallback ? fallback.summary : rawSummary) || fallback.summary,
+    reason: "",
+    deadline: null,
+    action_url: null,
+    fields: {},
+    tags: [],
+    topic_key: null,
+    chain_title: null,
+    canonical_stage: null,
+    status_label: null,
+    residual_note: null,
+  };
+}
+
+function normalizeRepairStage2Output(ctx: RepairContext, task: Stage2BatchTask, output: Tier2Output): Tier2Output {
+  const decision = ctx.registry.resolveAndRegisterStage2Output({
+    email: task.email,
+    itemId: task.itemKey,
+    title: output.title,
+    summary: output.summary,
+    tags: output.tags ?? [],
+    ruleId: task.rule?.id ?? task.event.matched_rule_id ?? null,
+    hasTrackedFields: (task.rule?.custom_fields.length ?? 0) > 0,
+    topicKey: output.topic_key ?? null,
+    chainTitle: output.chain_title ?? null,
+    canonicalStage: extCanonicalStage(output.canonical_stage) ?? null,
+    statusLabel: output.status_label ?? null,
+    residualNote: output.residual_note ?? null,
+    occurredAt: task.email.receivedAt,
+  });
+  return {
+    ...output,
+    topic_key: decision.topicKey,
+    chain_title: decision.chainTitle,
+    canonical_stage: decision.canonicalStage,
+    status_label: decision.statusLabel,
+    residual_note: decision.residualNote,
+  };
+}
+
+async function runSingleStage2Repair(
+  ctx: RepairContext,
+  task: Stage2BatchTask,
+  nowIso: string,
+  standardTagPool: string,
+): Promise<Tier2Output> {
+  const slot = await resolveTier2ForRepair(ctx.store);
+  const affinityKey = stage2AffinityKey({ email: task.email, title: task.event.temp_title });
+  return ctx.registry.withAffinityLock([affinityKey], async () => {
+    const activeEventChains = await buildActiveEventChainsCatalog(ctx.store, {
+      maxChains: 25,
+      maxTokensBudget: 750,
+      batchEmails: [task.email],
+      liveRegistry: ctx.registry,
+    });
+    const output = await callStructuredLLM(
+      slot,
+      buildTier2Messages(task.email, task.event, task.rule, ctx.config, nowIso, {
+        directive: ctx.directives.stage2_extraction,
+        bootstrapPrompt: ctx.bootstrap,
+        activeEventChains,
+        standardTagPool,
+      }),
+      Tier2OutputSchema,
+      { fetchImpl: ctx.fetchImpl, signal: ctx.signal, maxRetries: 1 },
+    );
+    const base: Tier2Output = {
+      ...output,
+      fields: output.fields ?? {},
+      tags: output.tags ?? [],
+      canonical_stage: extCanonicalStage(output.canonical_stage) ?? null,
+    };
+    return ctx.registry.withWriteLock(() => normalizeRepairStage2Output(ctx, task, base));
+  });
+}
+
+async function runStage2RepairBatchInto(
+  ctx: RepairContext,
+  tasks: readonly Stage2BatchTask[],
+  nowIso: string,
+  standardTagPool: string,
+  outputs: Map<string, Tier2Output>,
+): Promise<void> {
+  const affinityKeys = [...new Set(tasks.map((task) => stage2AffinityKey({ email: task.email, title: task.event.temp_title })))];
+  try {
+    await ctx.registry.withAffinityLock(affinityKeys, async () => {
+      const slot = await resolveTier2ForRepair(ctx.store);
+      const activeEventChains = await buildActiveEventChainsCatalog(ctx.store, {
+        maxChains: 25,
+        maxTokensBudget: 750,
+        batchEmails: tasks.map((task) => task.email),
+        liveRegistry: ctx.registry,
+      });
+      const messages = buildTier2BatchMessages(tasks, ctx.config, nowIso, {
+        directive: ctx.directives.stage2_extraction,
+        bootstrapPrompt: ctx.bootstrap,
+        activeEventChains,
+        standardTagPool,
+      });
+      const raw = await callTextLLM(slot, messages, { fetchImpl: ctx.fetchImpl, signal: ctx.signal, jsonMode: true });
+      const results = extractBatchResultsArray(raw);
+      if (results === null) return;
+      const taskByKey = new Map(tasks.map((task) => [task.itemKey, task] as const));
+      const pending: { key: string; task: Stage2BatchTask; output: Tier2Output }[] = [];
+      for (const entry of results) {
+        const parsedResult = Stage2BatchResultSchema.safeParse(entry);
+        if (!parsedResult.success) continue;
+        const { item_key: itemKey, ...output } = parsedResult.data;
+        const task = taskByKey.get(itemKey);
+        if (task === undefined || outputs.has(itemKey)) continue;
+        pending.push({
+          key: itemKey,
+          task,
+          output: {
+            ...output,
+            fields: output.fields ?? {},
+            tags: output.tags ?? [],
+            canonical_stage: extCanonicalStage(output.canonical_stage) ?? null,
+          },
+        });
+      }
+      await ctx.registry.withWriteLock(() => {
+        for (const item of pending) outputs.set(item.key, normalizeRepairStage2Output(ctx, item.task, item.output));
+      });
+    });
+  } catch (error) {
+    if (ctx.signal.aborted || isFatalAuthOrBillingError(error).fatal) throw error;
+  }
+}
+
+function chunkRepairTasks(items: readonly Stage2BatchTask[], size: number): Stage2BatchTask[][] {
+  const groups: Stage2BatchTask[][] = [];
+  for (let index = 0; index < items.length; index += size) groups.push(items.slice(index, index + size));
+  return groups;
+}
+
 async function runStage2RepairGroup(
   ctx: RepairContext,
   tasks: readonly Stage2BatchTask[],
@@ -1093,68 +1224,36 @@ async function runStage2RepairGroup(
   if (tasks.length === 0) return;
   if (tasks.length === 1) {
     const task = tasks[0];
-    if (task === undefined) return;
+    if (task === undefined || outputs.has(task.itemKey)) return;
     try {
-      const slot = await resolveTier2ForRepair(ctx.store);
-      const activeEventChains = await buildActiveEventChainsCatalog(ctx.store, {
-        maxChains: 25,
-        maxTokensBudget: 750,
-        batchEmails: [task.email],
-      });
-      const output = await callStructuredLLM(
-        slot,
-        buildTier2Messages(task.email, task.event, task.rule, ctx.config, nowIso, {
-          directive: ctx.directives.stage2_extraction,
-          bootstrapPrompt: ctx.bootstrap,
-          activeEventChains,
-          standardTagPool,
-        }),
-        Tier2OutputSchema,
-        { fetchImpl: ctx.fetchImpl, signal: ctx.signal },
-      );
-      outputs.set(task.itemKey, { ...output, fields: output.fields ?? {}, tags: output.tags ?? [], canonical_stage: extCanonicalStage(output.canonical_stage) ?? null });
+      outputs.set(task.itemKey, await runSingleStage2Repair(ctx, task, nowIso, standardTagPool));
     } catch (error) {
       if (ctx.signal.aborted || isFatalAuthOrBillingError(error).fatal) throw error;
+      outputs.set(task.itemKey, buildDegradedRepairOutput(ctx, task));
     }
     return;
   }
-  try {
-    const slot = await resolveTier2ForRepair(ctx.store);
-    const activeEventChains = await buildActiveEventChainsCatalog(ctx.store, {
-      maxChains: 25,
-      maxTokensBudget: 750,
-      batchEmails: tasks.map((task) => task.email),
-    });
-    const messages = buildTier2BatchMessages(tasks, ctx.config, nowIso, {
-      directive: ctx.directives.stage2_extraction,
-      bootstrapPrompt: ctx.bootstrap,
-      activeEventChains,
-      standardTagPool,
-    });
-    const raw = await callTextLLM(slot, messages, { fetchImpl: ctx.fetchImpl, signal: ctx.signal, jsonMode: true });
-    const parsed = extractDirtyJson(raw);
-    const results = isRecord(parsed) ? parsed["results"] : undefined;
-    if (Array.isArray(results)) {
-      const knownKeys = new Set(tasks.map((task) => task.itemKey));
-      for (const entry of results) {
-        const parsedResult = Stage2BatchResultSchema.safeParse(entry);
-        if (!parsedResult.success) continue;
-        const { item_key: itemKey, ...output } = parsedResult.data;
-        if (!knownKeys.has(itemKey) || outputs.has(itemKey)) continue;
-        outputs.set(itemKey, { ...output, fields: output.fields ?? {}, tags: output.tags ?? [], canonical_stage: extCanonicalStage(output.canonical_stage) ?? null });
+  await runStage2RepairBatchInto(ctx, tasks, nowIso, standardTagPool, outputs);
+  let remaining = tasks.filter((task) => !outputs.has(task.itemKey));
+  if (remaining.length === 0) return;
+  if (tasks.length >= 4 && remaining.length >= 3) {
+    const groups = chunkRepairTasks(remaining, 3);
+    await runRepairPool(groups, 8, async (group) => {
+      if (group.length === 1) {
+        const only = group[0];
+        if (only !== undefined && !outputs.has(only.itemKey)) await runStage2RepairGroup(ctx, [only], nowIso, outputs, standardTagPool);
+        return;
       }
-    }
-  } catch (error) {
-    if (ctx.signal.aborted || isFatalAuthOrBillingError(error).fatal) throw error;
+      await runStage2RepairBatchInto(ctx, group, nowIso, standardTagPool, outputs);
+    });
+    remaining = tasks.filter((task) => !outputs.has(task.itemKey));
   }
-  const remaining = tasks.filter((task) => !outputs.has(task.itemKey));
   if (remaining.length === 0) return;
   await runRepairPool(remaining, 8, async (task) => {
+    if (outputs.has(task.itemKey)) return;
     await runStage2RepairGroup(ctx, [task], nowIso, outputs, standardTagPool);
   });
-}
-
-async function runStage2RepairEmails(
+}async function runStage2RepairEmails(
   ctx: RepairContext,
   emails: readonly StoredEmail[],
   counters: RepairCounters,
@@ -1342,7 +1441,7 @@ async function runFullRepairEmailsReal(
     refreshActiveJobWatchdog();
     let chunkError: unknown = null;
     try {
-      await ctx.engine.rerunAI(chunkIds, { onProgress: () => refreshActiveJobWatchdog(), repairSignature: ctx.promptSignature, skipReconcile: true });
+      await ctx.engine.rerunAI(chunkIds, { onProgress: () => refreshActiveJobWatchdog(), repairSignature: ctx.promptSignature, skipReconcile: true, expectedEpoch: ctx.expectedEpoch });
     } catch (error) {
       chunkError = error;
     }
@@ -1471,6 +1570,10 @@ async function processSmartAudit(
           flags.fatalMessage = describeRepairError(error);
           break;
         }
+        if (isTransientRepairError(error)) {
+          emitCounters(ctx, counters, flags);
+          return;
+        }
         for (const email of llmLayer1) { counters.failedCount += 1; finishEmail(ctx, email.id, true); }
         emitCounters(ctx, counters, flags);
         continue;
@@ -1517,6 +1620,10 @@ async function processSmartAudit(
           flags.fatalError = true;
           flags.fatalMessage = describeRepairError(error);
           break;
+        }
+        if (isTransientRepairError(error)) {
+          emitCounters(ctx, counters, flags);
+          return;
         }
         for (const email of llmLayer2) { counters.failedCount += 1; finishEmail(ctx, email.id, true); }
         emitCounters(ctx, counters, flags);
@@ -1584,6 +1691,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
   }
   activeRunController = controller;
   const startEpoch = getCleanupEpoch();
+  const expectedEpoch = getRunEpoch();
   const customEngine = opts.engine !== undefined && opts.engine !== runtimeEngine;
   const repairConcurrency = Math.max(1, opts.concurrency ?? (opts.engine !== undefined ? 1 : REPAIR_CONCURRENCY));
   const resumeFrom = opts.resumeFrom;
@@ -1697,6 +1805,8 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       totalCandidates,
       checkpoint,
       checkpointWrite: Promise.resolve(),
+      expectedEpoch,
+      registry: await LiveEventChainRegistry.load(targetStore),
     };
     ctxRef = ctx;
     await targetStore.putRepairCheckpoint(checkpoint);
@@ -1718,7 +1828,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
     else await processSmartAudit(ctx, plan, counters, flags);
     refreshActiveJobWatchdog();
 
-    if (!isCleanupRunning()) {
+    if (!isCleanupRunning() && getRunEpoch() === expectedEpoch) {
       const audit = await inspectAndCleanStoreTags(targetStore, {
         overridesMap: usingDefaultStore ? getOverridesSnapshot() : undefined,
       });
@@ -1728,7 +1838,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
         pruneOrphanOverrides(validIds);
       }
     }
-    if (!controller.signal.aborted && !flags.fatalError) {
+    if (!controller.signal.aborted && !flags.fatalError && getRunEpoch() === expectedEpoch) {
       await reconcileEventChains(targetStore, {
         projects: usingDefaultStore ? getProjectsSnapshot() : [],
         outputLanguage: config.global.output_language,
@@ -1901,6 +2011,7 @@ export async function resolveEffectiveRepairModels(
 }
 
 export function stopDataRepairJob(): void {
+  bumpRunEpoch();
   activeRunController?.abort();
   stopActiveJob();
 }

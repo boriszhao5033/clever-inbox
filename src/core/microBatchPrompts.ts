@@ -20,7 +20,7 @@ import {
   type Tier1AtomicEvent,
   type Tier2Output,
 } from "./prompts";
-import { neutralizeFenceMarkers } from "./eventChains";
+import { neutralizeFenceMarkers, stage2AffinityKey } from "./eventChains";
 
 export const STAGE1_MAX_BATCH_SIZE = 18;
 export const STAGE1_MAX_BATCH_CHARS = 48_000;
@@ -113,6 +113,33 @@ export function packStage2Batches(tasks: readonly Stage2BatchTask[]): Stage2Batc
   for (const task of tasks) {
     countByEmail.set(task.email.id, (countByEmail.get(task.email.id) ?? 0) + 1);
   }
+  const groups = new Map<string, Stage2BatchTask[]>();
+  const groupOrder: string[] = [];
+  for (const task of tasks) {
+    const key = stage2AffinityKey({ email: task.email });
+    const bucket = groups.get(key);
+    if (bucket === undefined) {
+      groups.set(key, [task]);
+      groupOrder.push(key);
+    } else {
+      bucket.push(task);
+    }
+  }
+  const ordered: Stage2BatchTask[] = [];
+  const orderedKeys = [...groupOrder].sort((leftKey, rightKey) => {
+    const left = groups.get(leftKey) ?? [];
+    const right = groups.get(rightKey) ?? [];
+    if (left.length !== right.length) return right.length - left.length;
+    const leftEarliest = left.reduce((min, task) => Math.min(min, task.email.receivedAt), Number.POSITIVE_INFINITY);
+    const rightEarliest = right.reduce((min, task) => Math.min(min, task.email.receivedAt), Number.POSITIVE_INFINITY);
+    if (leftEarliest !== rightEarliest) return leftEarliest - rightEarliest;
+    return leftKey.localeCompare(rightKey);
+  });
+  for (const key of orderedKeys) {
+    const group = groups.get(key) ?? [];
+    group.sort((left, right) => left.email.receivedAt - right.email.receivedAt || left.itemKey.localeCompare(right.itemKey));
+    ordered.push(...group);
+  }
   const batches: Stage2BatchTask[][] = [];
   let current: Stage2BatchTask[] = [];
   let currentChars = 0;
@@ -123,7 +150,7 @@ export function packStage2Batches(tasks: readonly Stage2BatchTask[]): Stage2Batc
       currentChars = 0;
     }
   };
-  for (const task of tasks) {
+  for (const task of ordered) {
     const size = task.email.cleanMarkdown.length + task.event.excerpt.length + 300;
     const standalone = size > STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD || (countByEmail.get(task.email.id) ?? 0) >= 3;
     if (standalone) {
@@ -140,10 +167,10 @@ export function packStage2Batches(tasks: readonly Stage2BatchTask[]): Stage2Batc
   return batches;
 }
 
-const STAGE1_BLOCK_MARKDOWN_CAP = 2_800;
-const STAGE2_BLOCK_MARKDOWN_CAP = 4_800;
+export const STAGE1_BLOCK_MARKDOWN_CAP = 2_800;
+export const STAGE2_BLOCK_MARKDOWN_CAP = 4_800;
 
-function trimBlockMarkdown(markdown: string, cap: number): string {
+export function trimBlockMarkdown(markdown: string, cap: number): string {
   if (markdown.length <= cap) return markdown;
   return `${markdown.slice(0, cap)}\n[…truncated for batch throughput]`;
 }

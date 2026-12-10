@@ -6,3 +6,10 @@ coverage/
 *.log
 .DS_Store
 *.xpi
+
+.local-fixtures/
+.mcp-screenshots/
+.playwright-mcp/
+*.local.json
+playwright-report/
+test-results/

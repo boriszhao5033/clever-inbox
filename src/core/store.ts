@@ -368,11 +368,15 @@ export class CleverInboxStore extends Dexie {
       if (stored === undefined) {
         result[stage] = { stage, directive: getFactoryStageDirective(stage, lang), version: 1, updatedAt: 0, source: "default", factoryVersion: FACTORY_PROMPT_VERSION };
       } else if (stored.source === "default") {
+        const directive = getFactoryStageDirective(stage, lang);
         result[stage] = {
           ...stored,
-          directive: getFactoryStageDirective(stage, lang),
+          directive,
           factoryVersion: FACTORY_PROMPT_VERSION,
         };
+        if (stored.factoryVersion !== FACTORY_PROMPT_VERSION || stored.directive !== directive) {
+          await this.prompt_policies.put({ ...stored, directive, factoryVersion: FACTORY_PROMPT_VERSION });
+        }
       } else {
         result[stage] = stored;
       }

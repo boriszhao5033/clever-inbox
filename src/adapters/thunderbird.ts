@@ -21,6 +21,7 @@ export type { ExtractedMimeParts, ExtractedMimeResult, TbAttachmentInfo, TbInlin
 
 const DEFAULT_FOLDER_TYPES: readonly string[] = ["inbox"];
 const MAX_FOLDER_PAGES = 10_000;
+const MAX_ID_CACHE_ENTRIES = 12_000;
 
 function globalMessenger(): ThunderbirdMessenger | undefined {
   return (globalThis as unknown as { messenger?: ThunderbirdMessenger }).messenger;
@@ -145,7 +146,7 @@ export class ThunderbirdAdapter implements MailAdapter {
     );
     throwIfAborted(signal);
     if (numericId === null) return null;
-    this.idCache.set(target.id, numericId);
+    this.cacheId(target.id, numericId);
     const raw = await this.getRaw(String(numericId));
     if (target.headerMessageId !== undefined && raw.headerMessageId !== undefined && raw.headerMessageId !== target.headerMessageId) {
       this.idCache.delete(target.id);
@@ -205,7 +206,7 @@ export class ThunderbirdAdapter implements MailAdapter {
         const subject = typeof message.subject === "string" ? message.subject : "";
         const id = await computeEmailId({ accountId: account.id ?? "", headerMessageId, sender: author, receivedAt, subject });
         if (blockedIds?.has(id) === true) continue;
-        if (typeof message.id === "number" && Number.isFinite(message.id)) this.idCache.set(id, message.id);
+        if (typeof message.id === "number" && Number.isFinite(message.id)) this.cacheId(id, message.id);
         const isExisting = existingIds?.has(id) === true
           || (this.options.hasLocalEmail !== undefined && (await this.options.hasLocalEmail(id)) === true);
         if (isExisting) {
@@ -221,6 +222,16 @@ export class ThunderbirdAdapter implements MailAdapter {
       }
       const pageId: string | null | undefined = page.id;
       page = typeof pageId === "string" && pageId.length > 0 ? await this.messenger.messages.continueList(pageId) : null;
+    }
+  }
+
+  private cacheId(emailId: string, numericId: number): void {
+    this.idCache.delete(emailId);
+    this.idCache.set(emailId, numericId);
+    while (this.idCache.size > MAX_ID_CACHE_ENTRIES) {
+      const oldest = this.idCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.idCache.delete(oldest);
     }
   }
 

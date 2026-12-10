@@ -1,4 +1,4 @@
-import { restoreLinksInText } from "../../index";
+import { buildDeterministicBlufSummary, needsLocalizedSummary, restoreLinksInText, stripMetaNarrativeShell } from "../../index";
 import type { ExtractedItem, LocaleCode, Rule, StoredEmail } from "../../index";
 import type { StoredEmailBodyExt } from "./emailBodyStore";
 
@@ -210,17 +210,27 @@ export function buildDeterministicMicroSummary(
   rules?: readonly Rule[],
   outputLanguage?: string,
 ): DeterministicMicroSummary {
+  const explicitLanguage = outputLanguage !== undefined && outputLanguage.trim().length > 0;
   const configuredLanguage = (outputLanguage ?? locale).trim();
-  const targetLanguage = configuredLanguage.toLowerCase() === "en-us" && isChinese(locale) ? locale : configuredLanguage;
+  const sourceHaystack = `${email.subject}\n${ext?.cleanViewMarkdown ?? email.cleanMarkdown}`;
+  const targetLanguage = configuredLanguage.toLowerCase() === "en-us" && isChinese(locale) && hasCjk(sourceHaystack)
+    ? locale
+    : configuredLanguage;
   const zh = isChinese(targetLanguage);
-  const subject = email.subject.trim();
+  const subject = stripMetaNarrativeShell(email.subject.trim());
+  const rawBody = ext?.cleanViewMarkdown ?? email.cleanMarkdown;
   const categoryLabel = inferEmailCategoryLabel(email, ext, targetLanguage, rules);
-  const title = subject.length > 0 ? subject : (zh ? "邮件摘要" : "Email Summary");
-  const prose = cleanProse(ext?.cleanViewMarkdown ?? email.cleanMarkdown);
-  const usable = prose.length > 0 && !duplicatesSubject(prose, subject);
+  const prose = cleanProse(rawBody);
+  const subjectIsEnglish = zh && explicitLanguage && subject.length > 0 && !hasCjk(subject) && /[A-Za-z]{3,}/.test(subject);
   const crossLanguage = zh
     ? (!hasCjk(prose) && /[A-Za-z]{3,}/.test(prose))
     : (hasCjk(prose) && asciiLetterRatio(prose) < 0.2);
+  const title = subject.length > 0 ? subject : (zh ? "邮件摘要" : "Email Summary");
+  if (zh && explicitLanguage && (crossLanguage || subjectIsEnglish)) {
+    const bluf = buildDeterministicBlufSummary({ subject: email.subject, sender: email.sender, body: rawBody, outputLanguage: targetLanguage });
+    return { title: bluf.title, summary: bluf.summary, categoryLabel };
+  }
+  const usable = prose.length > 0 && !duplicatesSubject(prose, subject);
   if (usable && crossLanguage) {
     return { title, summary: structuredSummary(email, ext, zh), categoryLabel };
   }
@@ -255,8 +265,13 @@ export function createMicroSummaryItem(
   const rawExcerpt = event?.excerpt.trim() ?? "";
   const restoredTitle = rawTitle.length > 0 ? restoreLinksInText(rawTitle, email.linkMap) : "";
   const restoredExcerpt = rawExcerpt.length > 0 ? restoreLinksInText(rawExcerpt, email.linkMap) : "";
-  const title = restoredTitle.trim().length > 0 ? restoredTitle : fallback.title;
-  const summary = restoredExcerpt.trim().length > 0 ? restoredExcerpt : fallback.summary;
+  const targetLang = opts.outputLanguage ?? opts.locale;
+  let title = restoredTitle.trim().length > 0 ? restoredTitle : fallback.title;
+  let summary = restoredExcerpt.trim().length > 0 ? restoredExcerpt : fallback.summary;
+  if (needsLocalizedSummary(summary, targetLang)) summary = fallback.summary;
+  if (needsLocalizedSummary(title, targetLang)) title = fallback.title;
+  title = stripMetaNarrativeShell(title) || fallback.title;
+  summary = stripMetaNarrativeShell(summary) || fallback.summary;
   const score = event?.importance_score ?? 3;
   return {
     id: `${email.id}::micro_0`,

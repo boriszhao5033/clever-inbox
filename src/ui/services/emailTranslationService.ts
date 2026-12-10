@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  CoreEngineError, callStructuredLLM, wrapUntrustedEmail,
+  CoreEngineError, bumpRunEpoch, callStructuredLLM, getRunEpoch, wrapUntrustedEmail,
   type CleverInboxStore, type EmailTranslationRecord, type EmailTranslationSegment,
   type ModelSlotConfig, type SlotName,
 } from "../../index";
@@ -14,6 +14,7 @@ const translationSchema = z.object({
 const activeControllers = new Set<AbortController>();
 
 export function cancelAllActiveTranslations(): void {
+  bumpRunEpoch();
   for (const controller of activeControllers) controller.abort();
   activeControllers.clear();
 }
@@ -189,6 +190,7 @@ function buildTranslationMessages(blocks: readonly string[], targetLanguage: str
 }
 
 export async function translateEmailContent(params: TranslateEmailParams): Promise<TranslateEmailResult> {
+  const epoch = getRunEpoch();
   const contentHash = computeTranslationContentHash(params.markdown);
   const cacheKey = buildTranslationCacheKey(params.emailId, params.targetLanguage, contentHash);
   const cached = await params.store.getEmailTranslation(cacheKey);
@@ -230,10 +232,10 @@ export async function translateEmailContent(params: TranslateEmailParams): Promi
       segments,
       createdAt: Date.now(),
     };
-    if (!signal.aborted) {
+    if (!signal.aborted && getRunEpoch() === epoch) {
       const email = await params.store.emails.get(params.emailId);
       const hasTombstone = await params.store.hasTombstone(params.emailId);
-      if (email !== undefined && !hasTombstone) await params.store.putEmailTranslation(record);
+      if (email !== undefined && getRunEpoch() === epoch && !hasTombstone) await params.store.putEmailTranslation(record);
     }
     return { record, cached: false };
   } finally {

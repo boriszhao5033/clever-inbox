@@ -28,10 +28,21 @@ export {
   LLMTimeoutError,
   StructuredParseError,
   extractDirtyJson,
+  extractBatchResultsArray,
   callTextLLM,
   callStructuredLLM,
+  GOVERNED_FETCH_MARKER,
+  NETWORK_TIMEOUT_MARKER,
+  markGovernedFetch,
+  isGovernedFetch,
+  withNetworkTimeoutMs,
+  readNetworkTimeoutMs,
 } from "./core/llmClient";
 export type { ChatMessage, LLMClientOptions } from "./core/llmClient";
+
+export { getRunEpoch, bumpRunEpoch } from "./core/runEpoch";
+export { computeRepairPromptSignature } from "./core/repairSignature";
+export type { RepairPromptDirectives } from "./core/repairSignature";
 
 export {
   DEFAULT_STAGE_DIRECTIVES,
@@ -45,9 +56,14 @@ export {
   buildTier3Messages,
   buildVisionMessages,
   Tier2OutputSchema,
+  SINGLE_EMAIL_MARKDOWN_CAP,
+  capEmailMarkdown,
+  stripMetaNarrativeShell,
+  needsLocalizedSummary,
+  buildDeterministicBlufSummary,
   wrapUntrustedEmail,
 } from "./core/prompts";
-export type { PromptBuildOptions, Tier3Options, Tier1AtomicEvent, Tier2Output, PromptRuntimeVariables, CanonicalEventStage } from "./core/prompts";
+export type { PromptBuildOptions, Tier3Options, Tier1AtomicEvent, Tier2Output, PromptRuntimeVariables, CanonicalEventStage, DeterministicBlufInput } from "./core/prompts";
 export {
   interpolatePromptVariables,
   buildOutputLanguageLock,
@@ -62,6 +78,9 @@ export {
   STAGE2_MAX_BATCH_SIZE,
   STAGE2_MAX_BATCH_CHARS,
   STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD,
+  STAGE1_BLOCK_MARKDOWN_CAP,
+  STAGE2_BLOCK_MARKDOWN_CAP,
+  trimBlockMarkdown,
   Stage1BatchResultSchema,
   Stage1BatchOutputSchema,
   Stage2BatchResultSchema,
@@ -123,12 +142,21 @@ export {
   buildActiveEventChainsCatalog,
   buildStandardTagPoolHint,
   listStandaloneReportNodes,
+  extractSenderOrgKey,
+  stage2AffinityKey,
+  isStage2ChainNoise,
+  LiveEventChainRegistry,
 } from "./core/eventChains";
 export type {
   ProjectStatusSource,
   ProjectEffectiveStatus,
   StandaloneReportNode,
   EventChainsCatalogOptions,
+  EventChainRegistrySource,
+  Stage2AffinityCandidate,
+  Stage2ChainCandidate,
+  Stage2ChainDecision,
+  LiveEventChainRegistrySeed,
 } from "./core/eventChains";
 export { createDefaultConfig, getBootstrapPrompt } from "./presets/defaultRules";
 
@@ -146,4 +174,4 @@ export { parseIcsCalendarEvent } from "./adapters/thunderbirdMime";
 export type {
   ExtractedMimeParts, ExtractedMimeResult, TbAttachmentInfo, TbInlineTextPart, TbMimePart,
 } from "./adapters/thunderbirdMime";
-export type { TbGetFullOptions } from "./adapters/thunderbird";
+export type { TbAccount, TbFolder, TbGetFullOptions, TbMessageHeader, TbMessagePage, TbMessageQuery } from "./adapters/thunderbird";

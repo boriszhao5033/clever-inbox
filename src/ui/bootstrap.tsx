@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { t, type LocaleCode } from "../index";
 import App from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
-import { DETECTED_BROWSER_LOCALE, queries, store } from "./services/runtime";
+import { DETECTED_BROWSER_LOCALE, isHarnessActive, queries, store } from "./services/runtime";
 import { hydrateDataRepairCheckpoint, isDataRepairRunning } from "./services/dataRepairEngine";
 
 function StartupError({ locale, message }: { locale: LocaleCode; message: string }): JSX.Element {
@@ -42,6 +42,10 @@ function startupMessage(error: unknown): string {
 export async function mountApp(container: HTMLElement): Promise<Root> {
   const locale = DETECTED_BROWSER_LOCALE;
   try {
+    if (import.meta.env.DEV && isHarnessActive()) {
+      const { hydrateDevHarnessIfRequested } = await import("./services/devHarnessClient");
+      await hydrateDevHarnessIfRequested(store);
+    }
     await queries.getConfig();
     await store.migratePromptPolicies();
     if (!isDataRepairRunning()) {

@@ -2,7 +2,7 @@ import type { PromptStageId } from "../types/config";
 
 export type FactoryPromptLocale = "zh-CN" | "en-US";
 
-export const FACTORY_PROMPT_VERSION = "2026.12.v3";
+export const FACTORY_PROMPT_VERSION = "2026.12.v4";
 
 export function resolveFactoryPromptLocale(language?: string): FactoryPromptLocale {
   const normalized = (language ?? "").trim().toLowerCase();
@@ -45,7 +45,8 @@ const STAGE1_ZH = [
   "- 同时输出布尔路由标记 needs_deep_extraction：",
   "  - 纯商业推广 / 广告、已结清的普通购物或餐饮收据、已过期（> 15 分钟）的验证码，以及没有待办、没有未付账单、没有持续风险、也不属于持续多步事务或自定义字段规则的常规通知 / 论坛帖，一律设为 false（走快速通道直接完成）。",
   "  - 仅当邮件包含可执行待办 / 截止日期 / 未付账单、设施停运或安全警告、多步持续事务进展，或命中需要结构化字段提取的规则时，才设为 true。",
-  "",
+  "- 反误杀边界：即使 needs_deep_extraction 判定为 false，凡命中以下任一情形也必须改为 true 并进入深度提取：带自定义字段或覆盖垃圾标记的规则；属于活跃追踪项目或进行中事件链；待缴 / 未付账单、即将自动扣款或扣款、续费失败告警；需补交材料或确认的审核、证照、报名开课流程；停水停电停梯、电梯故障、入户检查等物业事件；学校或工作死线待办。仅纯促销、已结清普通购物或餐饮收据、过期（> 15 分钟）验证码、无需操作的普通群发通知 / 论坛动态才可走快速通道。",
+  "- 跨语种强制翻译：所有人类可读字段（temp_title、excerpt 等）必须使用 {{output_language}}；即使原邮件整封为英文或其他语言，也要完整翻译成目标语言并保留品牌、金额、课程号等关键代码，严禁照搬原句或保留整句英文主题。",  "",
   BLUF_SHARED_BLOCK,
   "",
   "对于没有截止日期或任务的简单非垃圾邮件，仍需输出至少 1 个 atomic_event：其 excerpt 必须是事实优先、15–45 个字符（复杂截止/限制可到 65 个字符）的单句 BLUF，temp_title 必须带简短分类标签。",
@@ -69,7 +70,8 @@ const STAGE1_EN = [
   "- Also emit the boolean routing flag needs_deep_extraction:",
   "  - Set needs_deep_extraction: false for pure commercial promos/ads, settled ordinary shopping/dining receipts, expired verification codes (> 15 minutes), and routine FYI notices/forum posts that have no pending to-do, no unpaid bill, no active risk, and do not belong to an ongoing multi-step affair or a custom-field rule.",
   "  - Set needs_deep_extraction: true ONLY when the email has actionable to-dos/deadlines/unpaid bills, facility outage/safety warnings, multi-step ongoing affair progress, or matches a rule requiring structured field extraction.",
-  "",
+  "- Anti-overkill floor: even when needs_deep_extraction is false, force it to true and deep-extract whenever any of these holds: a rule with custom fields or override_spam; an active tracked project or in-progress event chain; an unpaid/payment-due bill, upcoming auto-debit, or payment/renewal failure alert; a review, licence, enrolment, or course flow needing extra documents or confirmation; a utility/lift/elevator outage or property inspection; or a school/work deadline to-do. ONLY pure promos, settled ordinary shopping/dining receipts, expired (>15 minutes) verification codes, and no-action routine bulk notices/forum posts may take the fast path.",
+  "- Cross-language translation is mandatory: every human-readable field (temp_title, excerpt, etc.) MUST be written in {{output_language}}; even when the whole source email is in another language (e.g. an all-English bill or notice), translate it fully into the target language while preserving brand names, amounts, and course codes. Never copy source sentences or keep a whole English subject verbatim.",  "",
   BLUF_SHARED_BLOCK,
   "",
   "For simple non-spam messages without deadlines or tasks, still emit at least 1 atomic_event: its excerpt MUST be a BLUF telegraph-style single sentence (15-35 characters in Chinese, fact first, no meta-narration), and its temp_title MUST carry a short category tag.",
@@ -92,7 +94,8 @@ const STAGE2_ZH = [
   "",
   "标签规则：生成 0–8 个简洁、高信号的语义标签（品牌、主题、行动状态）；避免通用噪音、重复或长短语。",
   "标签收敛：优先复用上下文中已有的高频标准标签，而不是生造零碎的一次性标签；每次生成 2–5 个简洁的高信号标签。",
-].join("\n");
+  "跨语种强制翻译：title、summary、reason、status_label、residual_note 必须使用 {{output_language}}；原邮件为其他语言时完整翻译，严禁照搬原句或保留整句英文标题。",
+  "反误杀强化：待缴或未付账单、即将自动扣款、扣款 / 续费失败、补交材料与审核流程、设施停运或入户检查、学校 / 工作死线待办，一律不得按单次通知简化或省略。",].join("\n");
 
 const STAGE2_EN = [
   "Deep extraction role and event chains:",
@@ -111,7 +114,8 @@ const STAGE2_EN = [
   "",
   "Tagging rules: generate 0–8 concise, high-signal semantic tags (brand, topic, action state); avoid generic noise, duplicates, or long phrases.",
   "Tag convergence: prioritize reusing existing high-frequency standard tags from context rather than inventing fragmented one-off tags; emit 2–5 concise high-signal tags.",
-].join("\n");
+  "Cross-language translation: title, summary, reason, status_label, and residual_note MUST be written in {{output_language}}; when the source is another language, translate fully and never copy sentences or keep a whole English title verbatim.",
+  "Anti-overkill reinforcement: unpaid or payment-due bills, upcoming auto-debit, payment/renewal failures, document/verification review flows, facility outages or inspections, and school/work deadline to-dos must never be simplified or dropped as one-off notices.",].join("\n");
 
 const STAGE3_ZH = [
   "简报生成规则：",

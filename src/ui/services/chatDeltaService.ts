@@ -1,5 +1,6 @@
-﻿import {
+import {
   RulesConfigSchema,
+  bumpRunEpoch,
   type ChatDeltaEmailChunkRecord,
   type ChatDeltaRecord,
   type ChatEmailDeltaSnapshot,
@@ -474,6 +475,7 @@ async function runRollback(
   targetTurnId: string,
   targetStore?: CleverInboxStore,
 ): Promise<ChatRollbackResult> {
+  bumpRunEpoch();
   if (targetStore === undefined) await stopAndDrainActiveJob();
   const store = resolveStore(targetStore);
   const preview = chatActions.previewTruncateFromTurn(sessionId, targetTurnId);
@@ -580,6 +582,7 @@ export async function canUndoLastUiDataRepair(targetStore?: CleverInboxStore): P
 }
 
 export async function undoLastUiDataRepair(targetStore?: CleverInboxStore): Promise<number> {
+  bumpRunEpoch();
   if (targetStore === undefined) await stopAndDrainActiveJob();
   const store = resolveStore(targetStore);
   const delta = await store.chat_deltas.get(UI_DATA_REPAIR_DELTA_ID);
@@ -591,6 +594,7 @@ export async function undoLastUiDataRepair(targetStore?: CleverInboxStore): Prom
 }
 
 export async function revertChatDeltaById(deltaId: string, targetStore?: CleverInboxStore): Promise<number> {
+  bumpRunEpoch();
   if (targetStore === undefined) await stopAndDrainActiveJob();
   const store = resolveStore(targetStore);
   const delta = await store.chat_deltas.get(deltaId);

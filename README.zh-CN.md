@@ -2,7 +2,7 @@
 
 [English](./README.md) | [AI 接口规范](./docs/AI_INTERFACE_SPEC.md) | [UI 接口契约](./UI_CONTRACT.md)
 
-**版本：** v0.1.10 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
+**版本：** v0.1.11 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
 
 ## 项目概览
 
@@ -10,7 +10,7 @@
 
 所有邮件均在本机完成获取、清洗、分类与抽取，模型请求由本地运行时直接发往用户自行配置的 OpenAI 兼容端点。没有自建后端、没有遥测链路、没有云端数据库。
 
-## v0.1.1 → v0.1.10 演进记录
+## v0.1.1 → v0.1.11 演进记录
 
 | 版本 | 里程碑 |
 | --- | --- |
@@ -24,6 +24,7 @@
 | v0.1.8 | **阶段 5.7：** 三路并发的数据修复与确定性预检跳过、Dexie v9 持久化断点续跑、对齐当前范围的精确进度与运行期控件锁定、当前生效模型透明化、视觉与简报上下文的统一围栏，以及代码、交互、AI 可达度与文档四维定版终审（v1.0 技术定版候选）。 |
 | v0.1.9 | **阶段 5.8：** 双阶段自适应微批处理（`src/core/microBatchPrompts.ts`，初筛每批最多 8 封 / 2.8 万字符，深提取每批最多 5 条 / 2.2 万字符，并支持二分拆分回退到单封），主动式接口限流守护（`src/ui/services/llmRateGovernor.ts`，按端点滑动窗口、AIMD 并发、`Retry-After` 冷却与 401/402/403 立即暂停），180 秒心跳看门狗，新邮件优先的解耦首次同步与热窗口优先完成，以及在暂停、用量提醒、中断与鉴权错误下零丢失的断点保留。 |
 | v0.1.10 | **阶段 5.9：** 默认指令版本迁移（`2026.12.v3`）与工厂更新提示条、一键同步；初筛新增 `tags` 与 `needs_deep_extraction` 快速通道，常规促销、已结清收据、过期验证码与常规通知不发起深提取；按批次上下文在 25 条与 800 词元预算内召回事件链；默认 `turbo` 全速限流守护；数据修复切换页面保持实时进度；事件链双模式与严格时间排序、详细管理、拆分、合并、一键清理及完整撤销；4200+ 封邮件首页 50 张卡片增量渲染。 |
+| v0.1.11 | **阶段 5.10：** 工厂指令 v4（`2026.12.v4`）；微批截断抢救与单封 Markdown 预算裁剪；`LiveEventChainRegistry` 单写建链收敛，配合 `org:topic` 细粒度亲和锁与噪音门禁；`runEpoch` 世代取消栅栏；`computeRepairPromptSignature` 统一签名二次查验零请求跳过；初筛到深提取的跨阶段流式调度；限流冷却与单请求超时解耦；`structuredCache` LRU 与滑动窗口背压；仅开发态生效且生产构建零残留的本地 Web 靶场。 |
 
 ## 工作区与 Copilot 能力
 
@@ -39,7 +40,7 @@
 
 ## 视觉 Token 与布局规范
 
-v0.1.10 保持锐利、克制的编辑式工作台，并采用中性底色：
+v0.1.11 保持锐利、克制的编辑式工作台，并采用中性底色：
 
 | Token | 浅色 | 深色 |
 | --- | --- | --- |
@@ -55,7 +56,7 @@ v0.1.10 保持锐利、克制的编辑式工作台，并采用中性底色：
 - 平台自身保持黑白灰；分类颜色来自用户配置，只有已核验、不匹配与紧急状态使用语义色。
 - 外观支持浅色、深色与跟随系统；`Ctrl/Cmd + Shift + L` 循环切换。
 
-## 真实源码目录树（v0.1.10）
+## 真实源码目录树（v0.1.11）
 
 ```text
 clever-inbox/
@@ -65,7 +66,9 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 清单
 ├── scripts/
 │   ├── smoke.ts                      # 离线/真实 CLI 冒烟
-│   └── package-xpi.mjs               # 生成 clever-inbox-v0.1.10.xpi
+│   ├── package-xpi.mjs               # 生成 clever-inbox-v0.1.11.xpi
+│   ├── harnessDataset.ts             # 仅开发态生效的本地 Web 靶场合集
+│   └── viteHarnessPlugin.ts          # 仅开发态生效的本地 Web 靶场插件
 ├── src/
 │   ├── background/
 │   │   └── index.ts                  # MV3 入口，绑定 store、adapter、engine、queries
@@ -78,8 +81,10 @@ clever-inbox/
 │   │   ├── namedKeys.ts              # 命名密钥辅助
 │   │   ├── patcher.ts                # 补丁校验、差异、应用与外部 AI 配置包
 │   │   ├── prompts.ts                # Tier 1/2/3 与视觉提示词
+│   │   ├── repairSignature.ts        # 统一修复提示词签名，用于零请求预检
 │   │   ├── runner.ts                 # 队列、状态机、分级路由与报告
 │   │   ├── runnerState.ts            # 重跑快照与失败结算
+│   │   ├── runEpoch.ts               # 基于世代的取消栅栏
 │   │   ├── scopeFilter.ts            # 时间/过滤作用域与检查点资格
 │   │   ├── store.ts                  # 主本地数据库 + 快照 + 清理留痕
 │   │   ├── tagHygiene.ts             # 默认 25 标签上限（可在 10..60 配置）、标签清洗与孤立标签清理
@@ -100,7 +105,7 @@ clever-inbox/
 │       │   ├── copilotToolRunner.ts  # 执行只读工具并生成提案
 │       │   └── copilotApply.ts       # 应用已确认提案并支持撤销
 │       ├── pages/                    # 首页、规则、专项、数据中心、设置
-│       ├── services/                 # 流水线桥接、批量提示增强、接口限流守护、存档、会话回滚、数据修复、搜索与导出
+│       ├── services/                 # 流水线桥接、批量提示增强、接口限流守护、存档、会话回滚、数据修复、搜索、导出与开发靶场客户端
 │       └── state/                    # UI、会话、记忆、专项、用量、人工修正与 workspaceLiveStore
 └── tests/                            # Vitest：核心、流水线、清理、打包、UI、Copilot
 ```
@@ -120,11 +125,11 @@ npm run dev
 npm run package:xpi
 ```
 
-该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.10.xpi`。安装步骤：
+该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v0.1.11.xpi`。安装步骤：
 
 1. 打开 **附加组件和主题（Add-ons and Themes）**。
 2. 打开齿轮菜单并选择 **从文件安装附加组件（Install Add-on From File...）**。
-3. 选择 `clever-inbox-v0.1.10.xpi`。
+3. 选择 `clever-inbox-v0.1.11.xpi`。
 4. 点击工具栏按钮 **Clever Inbox（智件箱）** 打开 `dashboard.html`。
 
 在 Thunderbird 内 UI 使用真实的 `ThunderbirdAdapter`；在普通浏览器中则回退到离线演示适配器。
@@ -221,7 +226,7 @@ npm run smoke
 - `npm run typecheck` 以严格模式检查 TypeScript，要求零错误。
 - `npm test` 运行完整 Vitest 套件，包含 UI 静态合规、清理、流水线、Copilot 与 `.xpi` 打包校验。
 - `npm run build` 产出干净的 MV3 `dist/` 目录。
-- `npm run package:xpi` 构建并生成 `clever-inbox-v0.1.10.xpi` 到项目根目录。
+- `npm run package:xpi` 构建并生成 `clever-inbox-v0.1.11.xpi` 到项目根目录。
 - `npm run smoke` 默认使用 `MockAdapter` 与离线 Mock 响应器运行 CLI 冒烟测试，不需要网络。
 
 如需对 OpenAI 兼容端点进行真实 BYOK 冒烟测试：
@@ -235,8 +240,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## 文档索引
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) —— AI 工具、数据、流水线与导出契约。
-- [SPEC.md](./SPEC.md) —— 原始架构规范与 v0.1.10 更新说明。
+- [SPEC.md](./SPEC.md) —— 原始架构规范与 v0.1.11 更新说明。
 - [UI_SPEC.md](./UI_SPEC.md) —— 工作区、深色 Token、页面、引导与阶段计划。
-- [UI_CONTRACT.md](./UI_CONTRACT.md) —— 冻结的核心/UI 集成契约，以及 v0.1.5 至 v0.1.10 补充。
+- [UI_CONTRACT.md](./UI_CONTRACT.md) —— 冻结的核心/UI 集成契约，以及 v0.1.5 至 v0.1.11 补充。
 - [HANDOVER.md](./HANDOVER.md) —— 维护交接与冻结说明。
 - [AGENTS.md](./AGENTS.md) —— 工程红线与文档索引。

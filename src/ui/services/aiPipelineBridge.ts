@@ -1,4 +1,8 @@
-import { extractDirtyJson } from "../../index";
+import {
+  extractDirtyJson, getRunEpoch, isGovernedFetch, markGovernedFetch,
+  STAGE1_BLOCK_MARKDOWN_CAP, STAGE2_BLOCK_MARKDOWN_CAP, trimBlockMarkdown,
+  neutralizeBatchMarkers, needsLocalizedSummary,
+} from "../../index";
 import type { CleverInboxStore, ExtractedItem, GenerateReportParams, LocaleCode, StoredEmail } from "../../index";
 import { getAccountAiMinTimestamps } from "./runtimeSupport";
 import { buildAiPreprocessHeader, distillCompactHtml, shouldTriggerCompactHtml } from "./compactHtmlDistiller";
@@ -43,7 +47,7 @@ export function hasManualReprocessContext(emailId: string): boolean {
 export { SIMPLE_INSTRUCTION } from "../../index";
 
 export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof fetch): typeof fetch {
-  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const wrapped: typeof fetch = async (input, init) => {
     const rawBody = typeof init?.body === "string" ? init.body : "";
     if (!rawBody.includes("messages")) return baseFetch(input, init);
     let parsed: unknown;
@@ -100,6 +104,7 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
     }
     return response;
   };
+  return isGovernedFetch(baseFetch) ? markGovernedFetch(wrapped) : wrapped;
 }
 
 function enrichedBody(store: CleverInboxStore, email: StoredEmail, ext: StoredEmailBodyExt | undefined, stage1: boolean): string {
@@ -110,11 +115,12 @@ function enrichedBody(store: CleverInboxStore, email: StoredEmail, ext: StoredEm
     previousExtractionEmpty: manual?.previousEmpty,
     hasBodyHtml: ext.bodyHtml.trim().length > 0,
   })
-    ? (ext.compactHtml !== undefined && ext.compactHtml.trim().length > 0 ? ext.compactHtml : distillCompactHtml(ext.bodyHtml, 6000))
+    ? (ext.compactHtml !== undefined && ext.compactHtml.trim().length > 0 ? ext.compactHtml : distillCompactHtml(ext.bodyHtml, 1400))
     : undefined;
   const header = ext?.telemetry !== undefined ? buildAiPreprocessHeader(ext.telemetry).header : "";
-  let body = `${header}\n\n${ext?.cleanViewMarkdown ?? email.cleanMarkdown}`;
-  if (compactHtml !== undefined && compactHtml.trim().length > 0) body += `\n\n[精简语义HTML骨架]\n${compactHtml}`;
+  const cap = stage1 ? STAGE1_BLOCK_MARKDOWN_CAP : STAGE2_BLOCK_MARKDOWN_CAP;
+  let body = `${header}\n\n${trimBlockMarkdown(ext?.cleanViewMarkdown ?? email.cleanMarkdown, cap)}`;
+  if (compactHtml !== undefined && compactHtml.trim().length > 0) body += `\n\n[精简语义HTML骨架]\n${compactHtml.slice(0, 1400)}`;
   if (email.visionTranscription !== undefined && email.visionTranscription.trim().length > 0) body += `\n\n[图片转写]\n${email.visionTranscription}`;
   return body;
 }
@@ -127,7 +133,7 @@ async function rebuildStage1Block(store: CleverInboxStore, match: RegExpExecArra
   const ext = await getEmailBodyExt(emailId);
   if (ext !== undefined) await syncEmailFromExt(store, emailId, ext);
   const body = enrichedBody(store, email, ext, true);
-  return `${match[1]}\nSubject: ${email.subject}\nFrom: ${email.sender}\n\n${body}\n${match[5]}`;
+  return `${match[1]}\nSubject: ${neutralizeBatchMarkers(email.subject)}\nFrom: ${neutralizeBatchMarkers(email.sender)}\n\n${neutralizeBatchMarkers(body)}\n${match[5]}`;
 }
 
 async function rebuildStage2Block(store: CleverInboxStore, match: RegExpExecArray): Promise<string> {
@@ -139,7 +145,7 @@ async function rebuildStage2Block(store: CleverInboxStore, match: RegExpExecArra
   if (ext !== undefined) await syncEmailFromExt(store, emailId, ext);
   const excerpt = /Event excerpt:\n([\s\S]*?)\n\nEmail:/.exec(match[0])?.[1] ?? "";
   const body = enrichedBody(store, email, ext, false);
-  return `${match[1]}\nEvent excerpt:\n${excerpt}\n\nEmail:\n${body}\n${match[6]}`;
+  return `${match[1]}\nEvent excerpt:\n${neutralizeBatchMarkers(excerpt)}\n\nEmail:\n${neutralizeBatchMarkers(body)}\n${match[6]}`;
 }
 
 async function replaceBlocks(
@@ -204,6 +210,7 @@ async function cacheStage1BatchEvents(response: Response): Promise<void> {
   }
 }
 async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: StoredEmailBodyExt): Promise<void> {
+  const epoch = getRunEpoch();
   const email = await store.emails.get(emailId);
   if (email === undefined) return;
   if (await store.hasTombstone(emailId)) return;
@@ -221,6 +228,7 @@ async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: S
     otpSentence: structured?.otpSentence ?? latest.otpSentence,
   };
   if (!projectionChanged(nextEmail, latest)) return;
+  if (getRunEpoch() !== epoch) return;
   await store.emails.put(nextEmail);
   updateEmailInIndex(store, nextEmail);
 }
@@ -285,9 +293,10 @@ export async function finalizePipelineBatch(
   locale: LocaleCode,
   targetIds?: readonly string[],
   signal?: AbortSignal,
-  opts?: { skipReconcile?: boolean },
+  opts?: { skipReconcile?: boolean; expectedEpoch?: number; repairSignature?: string },
 ): Promise<void> {
   if (signal?.aborted === true) return;
+  const epoch = opts?.expectedEpoch ?? getRunEpoch();
   const emails = targetIds === undefined
     ? await store.emails.toArray()
     : (await Promise.all(targetIds.map((id) => store.emails.get(id))))
@@ -323,7 +332,7 @@ export async function finalizePipelineBatch(
       }
       if (projectionChanged(current, email)) {
         const latest = await store.emails.get(email.id);
-        if (latest !== undefined && !(await store.hasTombstone(email.id))) {
+        if (latest !== undefined && getRunEpoch() === epoch && !(await store.hasTombstone(email.id))) {
           await store.emails.put(current);
         }
       }
@@ -331,16 +340,19 @@ export async function finalizePipelineBatch(
     if (current.isIgnored || current.status !== "tier2_done") continue;
     const existingItems = itemsByEmail.get(email.id) ?? [];
     const usableItems = existingItems.filter((item) => item.ext["tier1Pending"] !== true && item.summary.trim().length > 0);
-    if (usableItems.length > 0) continue;
+    const cleanItems = usableItems.filter((item) => !needsLocalizedSummary(item.summary, config.global.output_language));
+    if (cleanItems.length > 0) continue;
+    if (usableItems.some((item) => item.isParseFallback === true)) continue;
     const microItem = createMicroSummaryItem(current, current.syncBatchId, {
       locale, outputLanguage: config.global.output_language, ext, rules: config.rules, tier1Event: recentTier1Events.get(current.id),
     });
+    if (opts?.repairSignature !== undefined) microItem.ext = { ...microItem.ext, repair_sig: opts.repairSignature };
     const latestEmail = await store.emails.get(current.id);
-    if (latestEmail === undefined || (await store.hasTombstone(current.id))) continue;
+    if (latestEmail === undefined || getRunEpoch() !== epoch || (await store.hasTombstone(current.id))) continue;
     await store.saveEmailItems(current.id, [microItem]);
   }
   invalidateEmailIndex(store);
-  if (opts?.skipReconcile !== true) {
+  if (opts?.skipReconcile !== true && getRunEpoch() === epoch) {
     await reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: config.global.output_language });
   }
 }

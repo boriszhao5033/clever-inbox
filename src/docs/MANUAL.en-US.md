@@ -1,8 +1,18 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.10. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.11. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.10
+## What's New in v0.1.11
+
+- **Built-in instructions level up smoothly again:** The built-in organizing instructions move to a newer version. Any stage you never edited upgrades on its own, while anything you wrote yourself is kept exactly as written with a clear compare-and-switch notice.
+- **Automatic batch rescue and smart trimming:** If one message in a batch is unusually long or malformed, the app keeps the rest of the batch and handles the problem message on its own, and trims a single over-long message to a sensible length so the whole batch does not fail.
+- **Steadier and more focused event chains:** Each chain is written from one unified entry only, which avoids duplicates and conflicts. Related mail is matched more finely by organization and topic, and unrelated clutter is filtered out so the wrong messages are less likely to be joined.
+- **A cleaner, more complete stop:** After you press stop, an old run can no longer write its pending results back, and a new organize starts cleanly from the beginning without mixing old and new results.
+- **Repairs that use less of your allowance:** Before each repair, the app runs a quick zero-call check and skips any message that already matches your current instructions, so only what truly needs fixing is processed.
+- **Smoother hand-off from screening to deep reading:** Once a quick screening batch is done it flows straight into the deeper processing, so batches keep moving one after another with less waiting.
+- **More relaxed request pacing:** The brief cool-down when the provider signals too many requests is now managed separately from the wait for a single request, so a short too-many-requests notice no longer trips up a long request that is already underway.
+
+### Carried over from v0.1.10
 
 - **Default instructions upgrade on their own:** When the app ships improved built-in guidance, any stage you never edited is refreshed automatically and quietly. If you have written your own instructions, they are kept exactly as written; a clear notice tells you a newer built-in version is available, lets you compare the two, and lets you switch to the new version with one click when you are ready.
 - **A much faster first full organize and data repair:** Many messages are now handled at the same time with no artificial waiting. Ordinary promotions, settled receipts, and expired verification codes are finished in one quick step, while only genuinely detailed mail goes through deeper reading. A gentler protection option capped at 45 requests per minute is still available for free keys that need it.

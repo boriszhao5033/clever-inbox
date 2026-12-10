@@ -289,6 +289,105 @@ export function runtimeBindingLines(vars: PromptRuntimeVariables): string[] {
   ];
 }
 
+export const SINGLE_EMAIL_MARKDOWN_CAP = 18_000;
+
+const META_NARRATIVE_SHELL = /^(?:这是一封|本邮件|该邮件(?:通知|告知|是)|发件人(?:表示|提醒|通知|告知))\s*(?:关于[^，,：:。\n]{0,24}的)?\s*(?:通知|告知|提醒|表示|说明|邮件)?\s*[，,：:\s]*/;
+
+export function stripMetaNarrativeShell(text: string): string {
+  return text.replace(META_NARRATIVE_SHELL, "").trim();
+}
+
+export function capEmailMarkdown(markdown: string): string {
+  if (markdown.length <= SINGLE_EMAIL_MARKDOWN_CAP) return markdown;
+  return `${markdown.slice(0, SINGLE_EMAIL_MARKDOWN_CAP)}\n[…truncated for token budget]`;
+}
+
+function senderDisplayBrand(sender: string): string {
+  const display = sender.match(/^"?([^"<]+?)"?\s*</);
+  if (display !== null && display[1] !== undefined && display[1].trim().length > 0) return display[1].trim().slice(0, 40);
+  const domain = sender.match(/@([^>\s]+)/);
+  if (domain !== null && domain[1] !== undefined) {
+    const skip = new Set(["mail", "email", "no-reply", "noreply", "notifications", "notification", "info", "support", "billing", "news", "service"]);
+    const label = domain[1].toLowerCase().split(".").find((part) => part.length > 0 && !skip.has(part));
+    if (label !== undefined) return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  const local = sender.split("@")[0]?.trim() ?? "";
+  return local.length > 0 ? local : "邮件";
+}
+
+function firstAmount(hay: string): string | undefined {
+  return hay.match(/(?:AUD|USD|CNY|EUR|GBP|HKD|CAD|JPY)\s?\d+(?:[.,]\d{3})*(?:\.\d{1,2})?|[$¥€£]\s?\d+(?:[.,]\d{3})*(?:\.\d{1,2})?/i)?.[0];
+}
+
+function firstCourseCode(hay: string): string | undefined {
+  return hay.match(/\b[A-Z]{4}\d{4}\b/)?.[0];
+}
+
+export function needsLocalizedSummary(text: string, outputLanguage: string): boolean {
+  const trimmed = text.replace(/https?:\/\/\S+/gi, " ").trim();
+  if (trimmed.length === 0) return false;
+  const cjk = (trimmed.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const ascii = (trimmed.match(/[A-Za-z]/g) ?? []).length;
+  if (resolveFactoryPromptLocale(outputLanguage) === "zh-CN") return cjk === 0 && ascii >= 15;
+  return cjk >= 6;
+}
+
+export interface DeterministicBlufInput {
+  subject: string;
+  sender: string;
+  body: string;
+  outputLanguage: string;
+}
+
+export function buildDeterministicBlufSummary(input: DeterministicBlufInput): { title: string; summary: string } {
+  const zh = resolveFactoryPromptLocale(input.outputLanguage) === "zh-CN";
+  const subject = stripMetaNarrativeShell(input.subject).trim();
+  const body = stripMetaNarrativeShell(input.body).trim();
+  const hay = `${subject}\n${body}`.toLowerCase();
+  const brand = senderDisplayBrand(input.sender);
+  const amount = firstAmount(`${subject}\n${body}`);
+  const course = firstCourseCode(`${subject}\n${body}`);
+  const isOtp = /验证码|校验码|verification code|one[- ]?time (?:code|password)|\botp\b/.test(hay);
+  const isForum = /论坛|讨论|回帖|forum|piazza|edstem|moodle|canvas|discussion/.test(hay);
+  const isBilling = /账单|收据|订单|支付|invoice|receipt|statement|payment|bill|order/.test(hay);
+  const isPromo = /折扣|优惠|促销|promo|coupon|discount|offer|sale|deal/.test(hay);
+  const isProperty = /停水|停电|停梯|电梯|故障|抢修|检查|物业|elevator|lift|outage|inspection|strata|building management/.test(hay);
+  const isDeadline = /截止|死线|考试|待办|deadline|\bdue\b|exam|assignment|submission|enrolment|enrollment/.test(hay);
+  if (zh) {
+    if (isOtp) return { title: "验证码通知", summary: `${brand} 验证码通知，请在有效期内使用。` };
+    if (isBilling) {
+      const amountPart = amount !== undefined ? `（${amount}）` : "";
+      return { title: `${brand} 账单通知`, summary: `${brand} 账单${amountPart}，请查看原邮件并处理付款。` };
+    }
+    if (isPromo) {
+      const amountPart = amount !== undefined ? `（${amount}）` : "";
+      return { title: `${brand} 促销通知`, summary: `${brand} 促销优惠${amountPart}，详情请查看原邮件。` };
+    }
+    if (isForum) {
+      const label = course ?? brand;
+      return { title: `${label} 课程论坛`, summary: `${label} 课程论坛有新讨论，无明确待办。` };
+    }
+    if (isProperty) return { title: `${brand} 物业通知`, summary: `${brand} 设施或物业事项更新，请查看原邮件确认。` };
+    if (isDeadline) return { title: `${brand} 待办提醒`, summary: `${brand} 有待办或截止事项，请及时处理。` };
+    return { title: `${brand} 通知`, summary: `${brand} 通知更新，无明确待办事项。` };
+  }
+  if (isOtp) return { title: "Verification code", summary: `${brand} verification code notice; use it before it expires.` };
+  if (isBilling) {
+    const amountPart = amount !== undefined ? ` (${amount})` : "";
+    return { title: `${brand} bill notice`, summary: `${brand} bill${amountPart}; review the original email and complete payment.` };
+  }
+  if (isPromo) {
+    const amountPart = amount !== undefined ? ` (${amount})` : "";
+    return { title: `${brand} promotion`, summary: `${brand} promotion${amountPart}; see the original email for details.` };
+  }
+  if (isForum) {
+    const label = course ?? brand;
+    return { title: `${label} course forum`, summary: `${label} course forum has a new discussion; no clear action needed.` };
+  }
+  if (isProperty) return { title: `${brand} property notice`, summary: `${brand} facility or property update; see the original email.` };
+  if (isDeadline) return { title: `${brand} action needed`, summary: `${brand} has a to-do or deadline to handle.` };
+  return { title: `${brand} notice`, summary: `${brand} notice update; no clear action needed.` };
+}
 export function buildTier1Messages(
   email: StoredEmail,
   config: RulesConfig,
@@ -298,7 +397,7 @@ export function buildTier1Messages(
     .filter((rule) => rule.enabled)
     .map((rule) => ({ id: rule.id, name: rule.name, override_spam: rule.override_spam, match_hint: rule.match_hint }));
   const { token, block } = makeUntrustedBlock(
-    `Subject: ${email.subject}\nFrom: ${email.sender}\n\n${email.cleanMarkdown}`,
+    `Subject: ${email.subject}\nFrom: ${email.sender}\n\n${capEmailMarkdown(email.cleanMarkdown)}`,
   );
   const now = resolveNow(opts?.nowIso);
   const vars = createRuntimeVariables(
@@ -351,7 +450,7 @@ export function buildTier2Messages(
   nowIso: string,
   opts?: PromptBuildOptions,
 ): ChatMessage[] {
-  const { token, block } = makeUntrustedBlock(`Event excerpt:\n${event.excerpt}\n\nEmail:\n${email.cleanMarkdown}`);
+  const { token, block } = makeUntrustedBlock(`Event excerpt:\n${event.excerpt}\n\nEmail:\n${capEmailMarkdown(email.cleanMarkdown)}`);
   const customFields = rule?.custom_fields ?? [];
   const standardTagPool = (opts?.standardTagPool ?? "").trim();
   const schema = JSON.stringify({

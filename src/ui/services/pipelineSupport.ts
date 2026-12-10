@@ -1,4 +1,4 @@
-﻿import { extractDirtyJson } from "../../index";
+import { extractDirtyJson, capEmailMarkdown } from "../../index";
 import type { CleverInboxStore, EmailMeta, RawEmail, StoredEmail } from "../../index";
 import { buildAiPreprocessHeader } from "./compactHtmlDistiller";
 import type { StructuredCleanResult } from "./emailContentCleaner";
@@ -128,7 +128,7 @@ export function buildInjectedBlock(
   const header = ext.telemetry !== undefined && ext.telemetry !== null
     ? buildAiPreprocessHeader(ext.telemetry).header
     : "";
-  let inner = `${emailPrefix(parts.inner)}${header}\n\n${ext.cleanViewMarkdown ?? ""}`;
+  let inner = `${emailPrefix(parts.inner)}${header}\n\n${capEmailMarkdown(ext.cleanViewMarkdown ?? "")}`;
   if (compactHtml !== undefined && compactHtml.trim().length > 0) {
     inner += `\n\n[精简语义HTML骨架]\n${compactHtml}`;
   }

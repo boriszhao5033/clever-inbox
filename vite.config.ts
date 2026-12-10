@@ -3,14 +3,18 @@ import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import type { Plugin } from "vite";
+import { cleverInboxHarnessPlugin } from "./scripts/viteHarnessPlugin";
 
 function dashboardRootPlugin(): Plugin {
   return {
     name: "clever-inbox-dashboard-root",
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
-        if (req.url === "/" || req.url === "/index.html") {
-          req.url = "/dashboard.html";
+        const rawUrl = req.url ?? "/";
+        const queryIndex = rawUrl.indexOf("?");
+        const pathname = queryIndex >= 0 ? rawUrl.slice(0, queryIndex) : rawUrl;
+        if (pathname === "/" || pathname === "/index.html") {
+          req.url = `/dashboard.html${queryIndex >= 0 ? rawUrl.slice(queryIndex) : ""}`;
         }
         next();
       });
@@ -20,7 +24,7 @@ function dashboardRootPlugin(): Plugin {
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), tailwindcss(), dashboardRootPlugin()],
+  plugins: [react(), tailwindcss(), dashboardRootPlugin(), cleverInboxHarnessPlugin()],
   build: {
     outDir: "dist",
     emptyOutDir: true,

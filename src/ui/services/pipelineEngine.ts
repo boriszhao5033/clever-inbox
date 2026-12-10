@@ -1,20 +1,23 @@
-import { computeEmailId } from "../../index";
+import { computeEmailId, computeRepairPromptSignature } from "../../index";
 import type {
-  CleverInboxStore, CoreEngineAPI, GenerateReportParams, LocaleCode, MailAdapter, RawEmail,
+  CleverInboxStore, CoreEngineAPI, EmailMeta, GenerateReportParams, LocaleCode, MailAdapter, RawEmail,
   StoredEmail, SyncProgressEvent,
 } from "../../index";
 import {
   applyIgnoreGateToReportParams, applyPreQueueIgnoreGate, buildIgnoreContext, finalizePipelineBatch, hasManualReprocessContext,
 } from "./aiPipelineBridge";
-import { awaitAdapterPersistence, awaitAllRawPersistence, backfillSingleEmailBody, resolveStructured } from "./bodyBackfillService";
+import {
+  awaitAdapterPersistence, awaitAllRawPersistence, backfillSingleEmailBody, evictStructuredCache, resolveStructured,
+} from "./bodyBackfillService";
 import { invalidateEmailIndex } from "./emailLookupIndex";
 import { getProjectsSnapshot } from "../state/projectStore";
-import { evaluateIgnoreGate } from "./ignoreGate";
+import { evaluateIgnoreGate, type IgnoreGateContext } from "./ignoreGate";
 import { buildStoredEmail } from "./pipelineSupport";
+import { getEffectiveBootstrapGuidance } from "./promptPolicyStore";
 
 const MAX_PARTIAL_RETRY = 20;
 const FIRST_PREFETCH_WINDOW = 24;
-const STEADY_PREFETCH_WINDOW = 108;
+const STEADY_PREFETCH_WINDOW = 216;
 const PREFETCH_CONCURRENCY = 20;
 
 function buildPrefetchWaveSizes(total: number): number[] {
@@ -66,76 +69,52 @@ interface PipelineEngineDeps {
 interface SyncOptions {
   onProgress?: (event: SyncProgressEvent) => void;
   limitPerAccount?: number;
+  onWindowCompleted?: (emailIds: readonly string[]) => Promise<void> | void;
 }
 
 function isAbortLike(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
+  if (typeof error !== "object" || error === null) return false;
+  const candidate = error as { name?: unknown; code?: unknown };
+  return candidate.name === "AbortError" || candidate.name === "LLMAbortError" || candidate.code === "ABORT_ERR";
 }
 
-async function preingestNewEmails(deps: PipelineEngineDeps, opts?: SyncOptions): Promise<string[]> {
-  const config = await deps.store.getConfig(deps.locale);
-  const blockedIds = await deps.store.getTombstoneIdSet();
-  const ctx = await buildIgnoreContext(deps.store);
-  const startingCursors = await deps.store.listAccountCursors();
-  const startingTimestampByAccount = new Map<string, number>();
-  for (const cursor of startingCursors) {
-    const previous = startingTimestampByAccount.get(cursor.accountId);
-    if (previous === undefined || cursor.lastTimestamp > previous) startingTimestampByAccount.set(cursor.accountId, cursor.lastTimestamp);
-  }
-  const { cursors } = await deps.store.getEffectiveSyncCursors();
-  const metas = [...await deps.adapter.listNew(cursors, opts?.limitPerAccount)].sort((left, right) => right.receivedAt - left.receivedAt);
-  const processedIds: string[] = [];
-  let done = 0;
-  const total = metas.length;
-  opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: 0, total });
-  try {
-    for (const size of buildPrefetchWaveSizes(total)) {
-      const wave = metas.slice(done, done + size);
-      const storedEmails: StoredEmail[] = [];
-      await runPrefetchPool(wave, PREFETCH_CONCURRENCY, async (meta) => {
-        const emailId = await computeEmailId(meta);
-        if (blockedIds.has(emailId)) {
-          processedIds.push(emailId);
-          return;
-        }
-        processedIds.push(emailId);
-        const existing = await deps.store.emails.get(emailId);
-        if (existing !== undefined && existing.errorCode !== "PartialFetchError") return;
-        let raw: RawEmail | null = null;
-        try {
-          raw = await deps.adapter.getRaw(meta.platformMessageId ?? meta.id);
-        } catch (error) {
-          if (isAbortLike(error)) throw error;
-          raw = null;
-        }
-        if (raw === null) return;
-        await awaitAdapterPersistence(deps.adapter, emailId, raw.id);
-        const merged: RawEmail = { ...raw, ...meta, id: emailId };
-        const cleaned = resolveStructured(emailId, merged, config.global.blocked_senders);
-        const stored = buildStoredEmail(meta, emailId, merged, cleaned, "pre");
-        const decision = evaluateIgnoreGate(stored, ctx);
-        const email: StoredEmail = decision.ignored
-          ? { ...stored, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined }
-          : stored;
-        storedEmails.push(email);
-      });
-      if (storedEmails.length > 0) await deps.store.emails.bulkPut(storedEmails);
-      done += wave.length;
-      opts?.onProgress?.({ batchId: "pre", phase: "fetching", completed: done, total });
+async function ingestMetaWave(
+  deps: PipelineEngineDeps,
+  wave: readonly EmailMeta[],
+  blockedIds: ReadonlySet<string>,
+  config: Awaited<ReturnType<CleverInboxStore["getConfig"]>>,
+  ignoreCtx: IgnoreGateContext,
+): Promise<string[]> {
+  const storedEmails: StoredEmail[] = [];
+  const ids: string[] = [];
+  await runPrefetchPool(wave, PREFETCH_CONCURRENCY, async (meta) => {
+    const emailId = await computeEmailId(meta);
+    ids.push(emailId);
+    if (blockedIds.has(emailId)) return;
+    const existing = await deps.store.emails.get(emailId);
+    if (existing !== undefined && existing.errorCode !== "PartialFetchError") return;
+    let raw: RawEmail | null = null;
+    try {
+      raw = await deps.adapter.getRaw(meta.platformMessageId ?? meta.id);
+    } catch (error) {
+      if (isAbortLike(error)) throw error;
+      raw = null;
     }
-  } catch (error) {
-    if (isAbortLike(error)) {
-      const uningestedAccounts = new Set<string>();
-      for (const meta of metas.slice(done)) uningestedAccounts.add(meta.accountId);
-      for (const accountId of uningestedAccounts) {
-        await deps.store.recordSyncRewind(accountId, startingTimestampByAccount.get(accountId) ?? 0);
-      }
-    }
-    throw error;
-  }
-  invalidateEmailIndex(deps.store);
-  return processedIds;
+    if (raw === null) return;
+    await awaitAdapterPersistence(deps.adapter, emailId, raw.id);
+    const merged: RawEmail = { ...raw, ...meta, id: emailId };
+    const cleaned = resolveStructured(emailId, merged, config.global.blocked_senders);
+    const stored = buildStoredEmail(meta, emailId, merged, cleaned, "pre");
+    const decision = evaluateIgnoreGate(stored, ignoreCtx);
+    const email: StoredEmail = decision.ignored
+      ? { ...stored, isIgnored: true, status: "tier2_done", errorCode: undefined, errorMsg: undefined }
+      : stored;
+    storedEmails.push(email);
+  });
+  if (storedEmails.length > 0) await deps.store.emails.bulkPut(storedEmails);
+  return ids;
 }
+
 async function retryPartialEmails(deps: PipelineEngineDeps): Promise<string[]> {
   const emails = await deps.store.emails.toArray();
   const blockedIds = await deps.store.getTombstoneIdSet();
@@ -155,34 +134,121 @@ async function retryPartialEmails(deps: PipelineEngineDeps): Promise<string[]> {
   return retriedIds;
 }
 
+async function computeRepairSignature(deps: PipelineEngineDeps): Promise<string> {
+  const config = await deps.store.getConfig(deps.locale);
+  const directives = await deps.store.getPromptDirectives();
+  return computeRepairPromptSignature(config, directives, getEffectiveBootstrapGuidance(deps.locale));
+}
+
+async function collectResumableIds(store: CleverInboxStore, blockedIds: ReadonlySet<string>): Promise<string[]> {
+  return (await store.emails.toArray())
+    .filter((email) => (email.status === "fetched" || email.status === "tier1_done")
+      && !email.isIgnored && email.errorCode === undefined && !blockedIds.has(email.id))
+    .map((email) => email.id);
+}
+
 export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
   return {
     async syncNew(opts) {
       await applyPreQueueIgnoreGate(deps.store);
-      const preingestIds = await preingestNewEmails(deps, opts);
-      const retriedIds = await retryPartialEmails(deps);
-      const result = await deps.rawEngine.syncNew({
-        ...opts,
-        projectEmailIds: opts?.projectEmailIds ?? collectProjectEmailIds(),
-        onWindowCompleted: async (emailIds) => {
-          await finalizePipelineBatch(deps.store, deps.locale, emailIds);
-          await opts?.onWindowCompleted?.(emailIds);
-        },
-      });
+      const config = await deps.store.getConfig(deps.locale);
+      const blockedIds = await deps.store.getTombstoneIdSet();
+      const ignoreCtx = await buildIgnoreContext(deps.store);
+      const repairSignature = await computeRepairSignature(deps);
+      const startingCursors = await deps.store.listAccountCursors();
+      const startingTimestampByAccount = new Map<string, number>();
+      for (const cursor of startingCursors) {
+        const previous = startingTimestampByAccount.get(cursor.accountId);
+        if (previous === undefined || cursor.lastTimestamp > previous) startingTimestampByAccount.set(cursor.accountId, cursor.lastTimestamp);
+      }
+      const { cursors } = await deps.store.getEffectiveSyncCursors();
+      const metas = [...await deps.adapter.listNew(cursors, opts?.limitPerAccount)].sort((left, right) => right.receivedAt - left.receivedAt);
+      const resumableIds = await collectResumableIds(deps.store, blockedIds);
+      const total = metas.length + resumableIds.length;
+      const allTargetIds = new Set<string>();
+      const projectEmailIds = opts?.projectEmailIds ?? collectProjectEmailIds();
+      let done = 0;
+      let processed = 0;
+      let failed = 0;
+      let lastBatchId = "pipeline";
+      let rawEngineCalls = 0;
+
+      const runScoped = async (scopedIds: readonly string[], offset: number, scopedTotal: number): Promise<boolean> => {
+        rawEngineCalls += 1;
+        const result = await deps.rawEngine.syncNew({
+          repairSignature,
+          projectEmailIds,
+          scopedEmailIds: scopedIds,
+          onProgress: opts?.onProgress === undefined ? undefined : (event) => {
+            opts.onProgress?.({ ...event, completed: offset + event.completed, total: scopedTotal });
+          },
+          onWindowCompleted: async (emailIds) => {
+            await finalizePipelineBatch(deps.store, deps.locale, emailIds, undefined, { repairSignature });
+            await opts?.onWindowCompleted?.(emailIds);
+          },
+        });
+        lastBatchId = result.batchId;
+        processed += result.processedCount;
+        failed += result.failedCount;
+        return result.aborted === true;
+      };
+
+      let aborted = false;
+      try {
+        for (const size of buildPrefetchWaveSizes(metas.length)) {
+          const wave = metas.slice(done, done + size);
+          const waveIds = await ingestMetaWave(deps, wave, blockedIds, config, ignoreCtx);
+          for (const id of waveIds) allTargetIds.add(id);
+          const scopedIds = [...new Set([...waveIds, ...resumableIds])];
+          const windowAborted = await runScoped(scopedIds, done, total);
+          done += wave.length;
+          if (windowAborted) { aborted = true; break; }
+          evictStructuredCache(scopedIds);
+        }
+      } catch (error) {
+        if (isAbortLike(error)) {
+          await recordRewind(deps.store, metas.slice(done), startingTimestampByAccount);
+        }
+        throw error;
+      }
+      if (aborted) {
+        await recordRewind(deps.store, metas.slice(done), startingTimestampByAccount);
+        await awaitAllRawPersistence(deps.adapter);
+        invalidateEmailIndex(deps.store);
+        return { batchId: lastBatchId, processedCount: processed, failedCount: failed, aborted: true };
+      }
+      const stillResumable = await collectResumableIds(deps.store, blockedIds);
+      if (stillResumable.length > 0) {
+        try {
+          await runScoped(stillResumable, 0, stillResumable.length);
+        } catch (error) {
+          if (isAbortLike(error)) await recordRewind(deps.store, metas.slice(done), startingTimestampByAccount);
+          throw error;
+        }
+        for (const id of stillResumable) allTargetIds.add(id);
+      }
       await awaitAllRawPersistence(deps.adapter);
-      const resumable = await deps.store.emails
-        .filter((email) => email.status === "fetched" || email.status === "tier1_done")
-        .toArray();
-      const targetIds = [...new Set([...preingestIds, ...retriedIds, ...resumable.map((email) => email.id)])];
-      await finalizePipelineBatch(deps.store, deps.locale, targetIds);
-      return result;
+      if (rawEngineCalls === 0) await runScoped([], 0, total);
+      const remainingResumable = await collectResumableIds(deps.store, blockedIds);
+      const targetIds = [...new Set([...allTargetIds, ...remainingResumable])];
+      await finalizePipelineBatch(deps.store, deps.locale, targetIds, undefined, { repairSignature });
+      invalidateEmailIndex(deps.store);
+      return { batchId: lastBatchId, processedCount: processed, failedCount: failed };
     },
     async rerunAI(emailIds, opts) {
       const allowSingleManual = emailIds.length > 0 && emailIds.every((id) => hasManualReprocessContext(id));
       const gate = await applyPreQueueIgnoreGate(deps.store, emailIds, allowSingleManual);
-      const rerunOpts = { ...opts, projectEmailIds: opts?.projectEmailIds ?? collectProjectEmailIds() };
+      const repairSignature = await computeRepairSignature(deps);
+      const rerunOpts = {
+        ...opts,
+        projectEmailIds: opts?.projectEmailIds ?? collectProjectEmailIds(),
+        repairSignature,
+      };
       const result = await deps.rawEngine.rerunAI(gate.allowedIds, rerunOpts);
-      await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds, undefined, { skipReconcile: opts?.skipReconcile === true });
+      await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds, undefined, {
+        skipReconcile: opts?.skipReconcile === true,
+        repairSignature,
+      });
       return result;
     },
     async generateReport(params: GenerateReportParams) {
@@ -192,4 +258,16 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
     exportData: (params) => deps.rawEngine.exportData(params),
     applyPatch: (patchJson, selectedOpIndices) => deps.rawEngine.applyPatch(patchJson, selectedOpIndices),
   };
+}
+
+async function recordRewind(
+  store: CleverInboxStore,
+  remainingMetas: readonly EmailMeta[],
+  startingTimestampByAccount: ReadonlyMap<string, number>,
+): Promise<void> {
+  const uningestedAccounts = new Set<string>();
+  for (const meta of remainingMetas) uningestedAccounts.add(meta.accountId);
+  for (const accountId of uningestedAccounts) {
+    await store.recordSyncRewind(accountId, startingTimestampByAccount.get(accountId) ?? 0);
+  }
 }

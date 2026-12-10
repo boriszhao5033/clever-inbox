@@ -1,9 +1,13 @@
-# Clever Inbox — v0.1.10 Handover Update / v0.1.10 交接更新
+# Clever Inbox — v0.1.11 Handover Update / v0.1.11 交接更新
 
-> **v0.1.10 update / v0.1.10 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.10 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.10，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.11 update / v0.1.11 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.11 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.11，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
 
-## v0.1.10 Delta / v0.1.10 增量说明
+## v0.1.11 Delta / v0.1.11 增量说明
+
+**v0.1.11 delta / v0.1.11 增量：** `FACTORY_PROMPT_VERSION = "2026.12.v4"` runs the refreshed factory migrate/banner/sync flow. Truncated micro-batch replies are salvaged into their valid prefix with the remainder re-driven, and single over-long emails are trimmed to a Markdown budget before retry. `LiveEventChainRegistry` converges chain creation through one writer with `org:topic` affinity locks and a noise gate. `runEpoch` bumps a generation per run so stale writes from an aborted run are discarded. `computeRepairPromptSignature` gives the pre-check one unified signature so compliant mail skips with zero requests. Stage 1 results stream into Stage 2 scheduling; the rate-limit cooldown is decoupled from the per-request timeout; `structuredCache` adds an LRU bound plus sliding-window backpressure. The DEV-only web harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/devHarnessClient.ts`) is eliminated from production via DCE. Packaging produces `clever-inbox-v0.1.11.xpi`.
+
+### Carried over from v0.1.10 / 延续自 v0.1.10
 
 **v0.1.10 delta / v0.1.10 增量：** `FACTORY_PROMPT_VERSION = "2026.12.v3"` and `PromptPolicyRecord.factoryVersion` drive `migratePromptPolicies()`, the `prompt-factory-update-banner`, and `syncOutdatedPromptPoliciesToDefault()`. Stage 1 emits `tags` and `needs_deep_extraction`; fast-tracked promos, settled receipts, expired codes, and routine notices commit with `ext.fast_tracked` and zero Stage 2 calls. `Tier2OutputSchema` accepts null event-chain fields and keeps a null stage null. `buildActiveEventChainsCatalog` ranks batch-relevant chains within 25 entries and under 800 tokens. The rate governor defaults to `turbo` (pacing 0, initial concurrency 6, max 8, unlimited RPM). Data Repair `hydrateDataRepairCheckpoint` never flips a running checkpoint to interrupted, so `DataRepairSection` remounts into live progress. Event chains support auto and update-only modes, strict chronological node ordering with distinct node titles, canonical institution clustering with a 60-day completed split, `EventChainManageModal`, `CreateChainFromEmailModal`, split, multi-source merge, junk cleanup, and full Copilot apply/undo. `InboxListPane` mounts 50 cards for 4,200+ messages and appends on scroll. Packaging produces `clever-inbox-v0.1.10.xpi`.
 
@@ -14,7 +18,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.10 Evolution / 演进
+### v0.1.1 → v0.1.11 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -28,6 +32,7 @@
 | v0.1.8 | Phase 5.7: parallel data repair with a three-worker pool, deterministic pre-check skip, Dexie v9 persistent resume checkpoints, precise progress with a running-state control lock, transparent active models, fenced vision and briefing contexts, and the four-dimension v1.0 technical freeze audit. |
 | v0.1.9 | Phase 5.8: dual-stage adaptive micro-batching with binary-split fallback, a proactive per-endpoint LLM rate governor with AIMD concurrency and Retry-After cooldown, a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption and fatal auth/billing errors. |
 | v0.1.10 | Phase 5.9: factory prompt migration and factory-update banner, Stage 1 fast-track with zero Stage 2 calls, contextual chain recall, turbo rate governor, live Data Repair remount, dual-mode event chains with manage/split/merge/clean and full Copilot undo, and 50-card incremental inbox rendering for large mailboxes. |
+| v0.1.11 | Phase 5.10: prompt factory v4, truncation-salvage throughput and per-email Markdown budget trimming, single-writer `LiveEventChainRegistry` with `org:topic` affinity locks and noise gating, a `runEpoch` generation cancellation fence, unified `computeRepairPromptSignature` zero-request skips, Stage 1→Stage 2 streaming, decoupled cooldown/timeout, `structuredCache` LRU and sliding-window backpressure, and a DEV-only web harness with zero production DCE residue. |
 
 ### Current Source Tree / 当前源码目录树
 
