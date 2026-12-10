@@ -404,8 +404,8 @@ describe("Phase 5.4 briefing resizing and home page scrolling", () => {
     expect(canvas?.className).toContain("overflow-y-auto");
     expect(canvas?.className).toContain("ci-scroll");
     expect(workspace).not.toBeNull();
-    expect(workspace?.getAttribute("data-min-height")).toBe("max(640px, 72vh)");
-    expect(workspace?.style.minHeight).toBe("max(640px, 72vh)");
+    expect(workspace?.getAttribute("data-min-height")).toBe("calc(100vh - 72px)");
+    expect(workspace?.style.minHeight).toBe("calc(100vh - 72px)");
     expect(workspace?.textContent).toContain("Milestone three mail");
     expect(workspace?.querySelector('[data-pane-side="left"]')).not.toBeNull();
     expect(workspace?.querySelector('[data-testid="detail-left-splitter"]')).not.toBeNull();

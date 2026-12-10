@@ -7,9 +7,10 @@ Clever Inbox / 智件箱 core engineering rules.
 3. **Core contract compatibility / 核心契约兼容**：保持 `src/core/` 核心状态机与公开类型契约兼容，不得擅自破坏现有导出与行为。
 4. **Types and UI copy red lines / 类型与 UI 文案红线**：零 `any`、零 `@ts-ignore` / `@ts-expect-error`；`src/ui/` 访问核心、适配器、类型与 i18n 统一经由 `src/index.ts`；中英双语齐全，UI 文案严禁暴露 `Tier 1/2`、`Tombstone`、`IndexedDB`、`MIME`、`JSON`、`Schema` 等开发者术语。
 ﻿
-## Documentation Index / 文档索引（v0.1.11）
+## Documentation Index / 文档索引（v0.1.12）
 
 - **AI 权威接口规范 / Authoritative AI contract:** [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md). Covers the original-mail safety rule, untrusted email fence, two permission levels, all 13 Copilot tools, data entities, ignore gate, pipeline prompts, and export bundles. When tool inputs, data entities, or pipeline outputs change, update this file in the same commit.
 - **Built-in bilingual manuals / 内置双语手册:** `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md`. They must stay free of developer jargon and must not leak internal field names.
 - **Runtime tool registry / 运行时工具注册表:** `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`) is the single source of truth. The system prompt and `TOOL_NAMES` derive from it; do not add a parallel tool list.
-- **Architecture and workspace docs / 架构与工作区文档:** `README.md`, `README.zh-CN.md`, `SPEC.md`, `UI_SPEC.md`, `UI_CONTRACT.md`, `HANDOVER.md`. Keep version numbers at v0.1.11 and keep the real source tree in sync (including EventChainManageModal.tsx, CreateChainFromEmailModal.tsx, workspaceLiveStore.ts, runEpoch.ts, repairSignature.ts, the DEV-only harness scripts under scripts/, and clever-inbox-v0.1.11.xpi).
+- **Source inventory / 源码清点报告:** [`docs/AI_REACHABILITY_REPORT.zh-CN.md`](./docs/AI_REACHABILITY_REPORT.zh-CN.md). Tracks the v0.1.12 source tree, new translation, Home workspace, event-chain limit files, and their tests.
+- **Architecture and workspace docs / 架构与工作区文档:** `README.md`, `README.zh-CN.md`, `SPEC.md`, `UI_SPEC.md`, `UI_CONTRACT.md`, `HANDOVER.md`. Keep version numbers at v0.1.12 and keep the real source tree in sync (including EventChainManageModal.tsx, CreateChainFromEmailModal.tsx, workspaceLiveStore.ts, runEpoch.ts, repairSignature.ts, the DEV-only harness scripts under scripts/, and clever-inbox-v0.1.12.xpi).

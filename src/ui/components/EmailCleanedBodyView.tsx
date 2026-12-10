@@ -1,19 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { restoreLinksInText, uiT } from "../../index";
-import type { EmailTranslationRecord, LocaleCode, StoredEmail } from "../../index";
+import type { EmailTranslationDisplayMode, EmailTranslationRecord, LocaleCode, StoredEmail } from "../../index";
 import type { StoredEmailBodyExt } from "../services/emailBodyStore";
 import { getCachedEmailTranslation, translateEmailContent } from "../services/emailTranslationService";
 import { queries, store } from "../services/runtime";
 import { SafeMarkdown } from "./SafeMarkdown";
 
+export interface CleanedControlledTranslation {
+  mode: EmailTranslationDisplayMode;
+  record: EmailTranslationRecord | null;
+}
+
 export interface EmailCleanedBodyViewProps {
   email: StoredEmail;
   ext: StoredEmailBodyExt | undefined;
   locale: LocaleCode;
+  controlledTranslation?: CleanedControlledTranslation;
 }
 
-type TranslationMode = "original" | "translated" | "bilingual";
+type TranslationMode = EmailTranslationDisplayMode;
 type TranslationStatus = "idle" | "loading" | "error";
 
 const TARGET_LANGUAGES = ["zh-CN", "en-US", "ja-JP", "de-DE"] as const;
@@ -47,7 +53,8 @@ function resolveDefaultTarget(outputLanguage: string | undefined, text: string):
   return language;
 }
 
-export function EmailCleanedBodyView({ email, ext, locale }: EmailCleanedBodyViewProps) {
+export function EmailCleanedBodyView({ email, ext, locale, controlledTranslation }: EmailCleanedBodyViewProps) {
+  const controlled = controlledTranslation !== undefined;
   const telemetry = ext?.telemetry;
   const event = ext?.calendarEvent ?? null;
   const extAttachments = ext?.attachmentsMeta;
@@ -65,6 +72,9 @@ export function EmailCleanedBodyView({ email, ext, locale }: EmailCleanedBodyVie
   const requestTokenRef = useRef(0);
 
   const contentKeyRef = useRef<string>(email.id + "::" + markdown);
+
+  const effectiveMode: TranslationMode = controlled ? controlledTranslation.mode : mode;
+  const effectiveTranslation: EmailTranslationRecord | null = controlled ? controlledTranslation.record : translation;
 
   useEffect(() => {
     const key = email.id + "::" + markdown;
@@ -164,47 +174,49 @@ export function EmailCleanedBodyView({ email, ext, locale }: EmailCleanedBodyVie
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--ci-border-subtle)] pb-1">
-        <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
-          {uiT(locale, "detail.translateTarget")}
-          <select
-            value={targetLanguage}
-            onChange={(event) => setTargetLanguage(event.target.value)}
-            disabled={status === "loading"}
-            className="ci-input w-auto px-1 py-0.5 text-[11px]"
-          >
-            {TARGET_LANGUAGES.map((language) => <option key={language} value={language}>{language}</option>)}
-          </select>
-        </label>
-        {status === "loading" ? (
-          <>
-            <span className="text-[11px] ci-text-muted">{uiT(locale, "detail.translating")}</span>
-            <button type="button" data-testid="email-translate-cancel-btn" onClick={cancelTranslation} className="ci-btn ci-btn-danger ci-btn-xs">
-              {uiT(locale, "detail.translateCancel")}
+      {controlled ? null : (
+        <div className="flex flex-wrap items-center gap-1 border-b border-[var(--ci-border-subtle)] pb-1">
+          <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
+            {uiT(locale, "detail.translateTarget")}
+            <select
+              value={targetLanguage}
+              onChange={(changeEvent) => setTargetLanguage(changeEvent.target.value)}
+              disabled={status === "loading"}
+              className="ci-input w-auto px-1 py-0.5 text-[11px]"
+            >
+              {TARGET_LANGUAGES.map((language) => <option key={language} value={language}>{language}</option>)}
+            </select>
+          </label>
+          {status === "loading" ? (
+            <>
+              <span className="text-[11px] ci-text-muted">{uiT(locale, "detail.translating")}</span>
+              <button type="button" data-testid="email-translate-cancel-btn" onClick={cancelTranslation} className="ci-btn ci-btn-danger ci-btn-xs">
+                {uiT(locale, "detail.translateCancel")}
+              </button>
+            </>
+          ) : translation === null ? (
+            <button type="button" data-testid="email-translate-btn" onClick={() => void runTranslation()} className="ci-btn ci-btn-xs">
+              {uiT(locale, "detail.translate")}
             </button>
-          </>
-        ) : translation === null ? (
-          <button type="button" data-testid="email-translate-btn" onClick={() => void runTranslation()} className="ci-btn ci-btn-xs">
-            {uiT(locale, "detail.translate")}
-          </button>
-        ) : (
-          <>
-            <div className="ci-seg-group" role="group" data-testid="email-translate-mode-group" aria-label={uiT(locale, "detail.translate")}>
-              <button type="button" data-testid="translate-mode-original" onClick={() => setMode("original")} className={mode === "original" ? SEG_ACTIVE : SEG_BASE}>
-                {uiT(locale, "detail.translateModeOriginal")}
-              </button>
-              <button type="button" data-testid="translate-mode-translated" onClick={() => setMode("translated")} className={mode === "translated" ? SEG_ACTIVE : SEG_BASE}>
-                {uiT(locale, "detail.translateModeTranslated")}
-              </button>
-              <button type="button" data-testid="translate-mode-bilingual" onClick={() => setMode("bilingual")} className={mode === "bilingual" ? SEG_ACTIVE : SEG_BASE}>
-                {uiT(locale, "detail.translateModeBilingual")}
-              </button>
-            </div>
-            {cached ? <span className="ci-badge-neutral px-1.5 py-0.5 text-[10px]">{uiT(locale, "detail.translateCached")}</span> : null}
-          </>
-        )}
-        {error !== null ? <span className="text-[11px] text-[var(--ci-danger-text)]">{error}</span> : null}
-      </div>
+          ) : (
+            <>
+              <div className="ci-seg-group" role="group" data-testid="email-translate-mode-group" aria-label={uiT(locale, "detail.translate")}>
+                <button type="button" data-testid="translate-mode-original" onClick={() => setMode("original")} className={mode === "original" ? SEG_ACTIVE : SEG_BASE}>
+                  {uiT(locale, "detail.translateModeOriginal")}
+                </button>
+                <button type="button" data-testid="translate-mode-translated" onClick={() => setMode("translated")} className={mode === "translated" ? SEG_ACTIVE : SEG_BASE}>
+                  {uiT(locale, "detail.translateModeTranslated")}
+                </button>
+                <button type="button" data-testid="translate-mode-bilingual" onClick={() => setMode("bilingual")} className={mode === "bilingual" ? SEG_ACTIVE : SEG_BASE}>
+                  {uiT(locale, "detail.translateModeBilingual")}
+                </button>
+              </div>
+              {cached ? <span className="ci-badge-neutral px-1.5 py-0.5 text-[10px]">{uiT(locale, "detail.translateCached")}</span> : null}
+            </>
+          )}
+          {error !== null ? <span className="text-[11px] text-[var(--ci-danger-text)]">{error}</span> : null}
+        </div>
+      )}
       {ext?.ingestionStatus === "encrypted" ? (
         <p role="status" className="border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1 text-[11px] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]">
           {uiT(locale, "detail.encryptedNotice")}
@@ -244,13 +256,13 @@ export function EmailCleanedBodyView({ email, ext, locale }: EmailCleanedBodyVie
       {showTelemetry ? (
         <p className="border-t border-[var(--ci-border-default)] pt-1 text-[10px] text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{statsText}</p>
       ) : null}
-      {mode === "original" || translation === null ? (
+      {effectiveMode === "original" || effectiveTranslation === null ? (
         <SafeMarkdown content={markdown} />
-      ) : mode === "translated" ? (
-        <SafeMarkdown content={translation.translatedMarkdown} />
+      ) : effectiveMode === "translated" ? (
+        <SafeMarkdown content={effectiveTranslation.translatedMarkdown} />
       ) : (
         <div data-testid="email-bilingual-view" className="space-y-2">
-          {translation.segments.map((segment, index) => (
+          {effectiveTranslation.segments.map((segment, index) => (
             <div key={index} className="space-y-1">
               <div className="border border-[var(--ci-border-subtle)] bg-[var(--ci-bg-elevated)] px-2 py-1">
                 <SafeMarkdown content={segment.source} />

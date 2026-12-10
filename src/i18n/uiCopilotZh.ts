@@ -196,6 +196,8 @@ export const uiCopilotZh = {
   "chains.add": "添加",
   "chains.noChains": "暂无事件链。",
   "chains.nodeCount": "进展节点（{count}）",
+  "chains.nodeCountWithLimit": "进展节点（{count} / {limit}）",
+  "chains.nodeLimitReached": "单条事件链最多包含 {limit} 个进展节点，当前操作已超出上限，请拆分或新建事件链。",
   "chains.manualSource": "手动进展",
   "chains.copilotSource": "助手记录",
   "chains.emailSource": "邮件",

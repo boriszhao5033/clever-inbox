@@ -196,6 +196,8 @@ export const uiCopilotEn = {
   "chains.add": "Add",
   "chains.noChains": "No event chains yet.",
   "chains.nodeCount": "Progress nodes ({count})",
+  "chains.nodeCountWithLimit": "Progress nodes ({count} / {limit})",
+  "chains.nodeLimitReached": "Each event chain can hold up to {limit} progress nodes. Split the chain or create a new one before adding more.",
   "chains.manualSource": "Manual",
   "chains.copilotSource": "Assistant",
   "chains.emailSource": "Message",

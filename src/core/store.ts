@@ -13,12 +13,25 @@ import { createDefaultConfig } from "../presets/defaultRules";
 import { sanitizeEditableDirective } from "./prompts";
 import { FACTORY_PROMPT_VERSION, getFactoryStageDirective } from "../config/defaultPrompts";
 import { MAX_TAGS_PER_EMAIL, sanitizeExtractedItemsForEmail } from "./tagHygiene";
+import { MAX_EVENT_CHAIN_NODES } from "./eventChains";
 import {
   deleteNamedKeyImpl, deleteSlotBindingImpl, listMaskedSlotsImpl, listNamedKeysImpl,
   resolveSlotConfigImpl, saveNamedKeyImpl, saveSlotBindingImpl, type SaveNamedKeyInput,
 } from "./namedKeys";
 export const MAX_CONFIG_SNAPSHOTS = 10;
 export const MAX_GLOBAL_CHECKPOINTS = 50;
+export class EventChainNodeLimitError extends Error {
+  readonly code = "CHAIN_NODE_LIMIT_EXCEEDED";
+  readonly limit = MAX_EVENT_CHAIN_NODES;
+  constructor() {
+    super("Event chain node limit reached");
+    this.name = "EventChainNodeLimitError";
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+export function isEventChainNodeLimitError(error: unknown): error is EventChainNodeLimitError {
+  return error instanceof EventChainNodeLimitError;
+}
 export interface ActiveConfigRow {
   key: "active";
   config: RulesConfig;
@@ -788,6 +801,11 @@ export class CleverInboxStore extends Dexie {
     return chain;
   }
   async putEventNode(node: EventNodeRecord): Promise<EventNodeRecord> {
+    const existing = await this.event_nodes.get(node.id);
+    if (existing === undefined || existing.chainId !== node.chainId) {
+      const count = await this.event_nodes.where("chainId").equals(node.chainId).count();
+      if (count >= MAX_EVENT_CHAIN_NODES) throw new EventChainNodeLimitError();
+    }
     await this.event_nodes.put(node);
     return node;
   }

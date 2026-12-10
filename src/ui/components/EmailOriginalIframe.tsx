@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState, type SyntheticEvent } from "react";
-import { uiT, type LocaleCode } from "../../index";
+import { uiT, type EmailTranslationDisplayMode, type EmailTranslationRecord, type LocaleCode } from "../../index";
+import { applyHtmlDomTranslation } from "../services/htmlDomTranslation";
+
+export type OriginalLayoutMode = "html" | "plain";
 
 export interface EmailOriginalIframeProps {
   emailId?: string;
@@ -7,6 +10,10 @@ export interface EmailOriginalIframeProps {
   bodyPlain: string;
   cidMap?: Readonly<Record<string, string>>;
   locale: LocaleCode;
+  layoutMode?: OriginalLayoutMode;
+  onLayoutModeChange?: (mode: OriginalLayoutMode) => void;
+  translationMode?: EmailTranslationDisplayMode;
+  translationRecord?: EmailTranslationRecord | null;
 }
 
 const BASE_CSS =
@@ -92,20 +99,21 @@ function estimateHeight(html: string, plain: string): number {
   const stripped = html.replace(/<[^>]*>/g, " ");
   const source = stripped.trim().length > 0 ? stripped : plain;
   const lines = source.split(/\r?\n/).length + Math.ceil(source.length / 90);
-  return Math.max(320, Math.min(720, 260 + lines * 14));
+  return Math.max(320, Math.min(960, 260 + lines * 14));
 }
 
 export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
-  const { emailId, bodyHtml, bodyPlain, cidMap, locale } = props;
+  const { emailId, bodyHtml, bodyPlain, cidMap, locale, layoutMode, onLayoutModeChange, translationMode, translationRecord } = props;
   const hasHtml = bodyHtml.trim().length > 0;
-  const [mode, setMode] = useState<"html" | "plain">(hasHtml ? "html" : "plain");
+  const [innerLayout, setInnerLayout] = useState<OriginalLayoutMode>(hasHtml ? "html" : "plain");
   const [showRemoteImages, setShowRemoteImages] = useState(false);
   const [cidOverrides, setCidOverrides] = useState<Record<string, string>>({});
   const [height, setHeight] = useState(() => estimateHeight(bodyHtml, bodyPlain));
   const remoteDetected = useMemo(() => hasRemoteImages(bodyHtml), [bodyHtml]);
+  const effectiveLayoutMode: OriginalLayoutMode = layoutMode ?? innerLayout;
 
   useEffect(() => {
-    setMode(bodyHtml.trim().length > 0 ? "html" : "plain");
+    setInnerLayout(bodyHtml.trim().length > 0 ? "html" : "plain");
     setShowRemoteImages(false);
     setHeight(estimateHeight(bodyHtml, bodyPlain));
   }, [emailId, bodyHtml, bodyPlain]);
@@ -139,12 +147,34 @@ export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
   }, [bodyHtml, cidMap]);
 
   const processed = useMemo(() => replaceCids(bodyHtml, cidOverrides), [bodyHtml, cidOverrides]);
-  const srcDoc = useMemo(() => buildSrcDoc(processed, showRemoteImages), [processed, showRemoteImages]);
+  const translationActive = translationRecord !== null
+    && translationRecord !== undefined
+    && (translationMode === "translated" || translationMode === "bilingual");
+  const srcDoc = useMemo(() => {
+    if (translationActive && translationRecord !== null && translationRecord !== undefined
+      && (translationMode === "translated" || translationMode === "bilingual")) {
+      return applyHtmlDomTranslation({
+        html: processed,
+        segments: translationRecord.segments,
+        mode: translationMode,
+        allowRemoteImages: showRemoteImages,
+        baseCss: BASE_CSS,
+        cspBlocked: CSP_BLOCKED,
+        cspRemote: CSP_REMOTE,
+      });
+    }
+    return buildSrcDoc(processed, showRemoteImages);
+  }, [processed, showRemoteImages, translationActive, translationMode, translationRecord]);
+
+  function changeLayout(next: OriginalLayoutMode): void {
+    if (layoutMode === undefined) setInnerLayout(next);
+    onLayoutModeChange?.(next);
+  }
 
   function handleLoad(event: SyntheticEvent<HTMLIFrameElement>): void {
     try {
       const scrollHeight = event.currentTarget.contentDocument?.documentElement?.scrollHeight ?? 0;
-      if (scrollHeight > 0) setHeight(Math.max(320, Math.min(720, scrollHeight + 24)));
+      if (scrollHeight > 0) setHeight(Math.max(320, scrollHeight + 24));
     } catch {
       return;
     }
@@ -154,11 +184,15 @@ export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
   const plainLabel = uiT(locale, "detail.plainLayout");
   const remoteLabel = uiT(locale, showRemoteImages ? "detail.hideRemoteImages" : "detail.showRemoteImages");
 
+  const plainMode: EmailTranslationDisplayMode = translationRecord === null || translationRecord === undefined
+    ? "original"
+    : (translationMode ?? "original");
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1 dark:border-[var(--ci-border-default)]">
         <div className="min-w-0">
-          {remoteDetected && mode === "html" ? (
+          {remoteDetected && effectiveLayoutMode === "html" ? (
             <button
               type="button"
               onClick={() => setShowRemoteImages((value) => !value)}
@@ -171,16 +205,16 @@ export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
         </div>
         {hasHtml ? (
           <div className="ci-seg-group" role="group">
-            <button type="button" onClick={() => setMode("html")} aria-pressed={mode === "html"} className={mode === "html" ? ACTIVE : BUTTON}>
+            <button type="button" onClick={() => changeLayout("html")} aria-pressed={effectiveLayoutMode === "html"} className={effectiveLayoutMode === "html" ? ACTIVE : BUTTON}>
               {webLabel}
             </button>
-            <button type="button" onClick={() => setMode("plain")} aria-pressed={mode === "plain"} className={mode === "plain" ? ACTIVE : BUTTON}>
+            <button type="button" onClick={() => changeLayout("plain")} aria-pressed={effectiveLayoutMode === "plain"} className={effectiveLayoutMode === "plain" ? ACTIVE : BUTTON}>
               {plainLabel}
             </button>
           </div>
         ) : null}
       </div>
-      {mode === "html" && hasHtml ? (
+      {effectiveLayoutMode === "html" && hasHtml ? (
         <iframe
           sandbox=""
           referrerPolicy="no-referrer"
@@ -190,6 +224,17 @@ export function EmailOriginalIframe(props: EmailOriginalIframeProps) {
           style={{ minHeight: `${height}px` }}
           className="ci-sandbox-frame flex-1 w-full bg-white"
         />
+      ) : plainMode === "translated" && translationRecord !== null && translationRecord !== undefined ? (
+        <pre data-testid="email-plain-translated-view" className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--ci-text-secondary)]">{translationRecord.translatedMarkdown}</pre>
+      ) : plainMode === "bilingual" && translationRecord !== null && translationRecord !== undefined ? (
+        <div data-testid="email-bilingual-view" className="space-y-2">
+          {translationRecord.segments.map((segment, index) => (
+            <div key={index} className="space-y-1">
+              <pre className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--ci-text-secondary)]">{segment.source}</pre>
+              <pre className="whitespace-pre-wrap break-words border-l-2 border-[var(--accent-border)] pl-2 text-xs leading-5 text-[var(--ci-text-primary)]">{segment.translated}</pre>
+            </div>
+          ))}
+        </div>
       ) : (
         <pre className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--ci-text-secondary)]">{bodyPlain}</pre>
       )}

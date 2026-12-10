@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CANONICAL_EVENT_STAGES, computeProjectEffectiveStatus, defaultStageLabel, getFactoryStageDirective, isChainInactive14Days, isCanonicalEventStage, neutralizeFenceMarkers, PROMPT_STAGE_IDS, SlotNameSchema, sortPartitionedChains, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT, wrapUntrustedEmail } from "../../index";
+import { CANONICAL_EVENT_STAGES, MAX_EVENT_CHAIN_NODES, computeProjectEffectiveStatus, defaultStageLabel, getFactoryStageDirective, isChainInactive14Days, isCanonicalEventStage, neutralizeFenceMarkers, normalizeTopicKey, PROMPT_STAGE_IDS, SlotNameSchema, sortPartitionedChains, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT, wrapUntrustedEmail } from "../../index";
 import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, LocaleCode, MailAccountInfo, PromptStageId, RulesConfig, SlotName } from "../../index";
 import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
@@ -804,7 +804,82 @@ async function buildEventChainsReadReport(args: Record<string, unknown>, locale:
   };
 }
 
-function buildEventChainProposal(args: Record<string, unknown>): ToolRunResult {
+function preflightStringList(value: unknown): string[] {
+  return asArray(value)
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    .map((entry) => entry.trim());
+}
+
+function provisionalBoundNodeId(emailId: string, chainId: string): string {
+  return "node_" + emailId + "_bound_" + chainId;
+}
+
+async function resolvePreflightChainId(operation: Record<string, unknown>): Promise<string | null> {
+  const rawChainId = asString(operation["chainId"]).trim();
+  if (rawChainId.length > 0 && await store.event_chains.get(rawChainId) !== undefined) return rawChainId;
+  const rawTopic = asString(operation["topicKey"]).trim();
+  if (rawTopic.length === 0) return null;
+  const normalized = normalizeTopicKey(rawTopic);
+  const rawProject = operation["projectId"];
+  const projectId = rawProject === null
+    ? null
+    : (typeof rawProject === "string" && rawProject.trim().length > 0 ? rawProject.trim() : undefined);
+  const chains = await store.listEventChains({ includeArchived: true });
+  const match = chains.find((chain) => chain.topicKey === normalized && (projectId === undefined || chain.projectId === projectId));
+  return match?.id ?? null;
+}
+
+async function exceedsNodeLimit(operation: Record<string, unknown>): Promise<boolean> {
+  const action = asString(operation["action"]).trim();
+  if (action === "add_standalone_event") {
+    const chainId = await resolvePreflightChainId(operation);
+    if (chainId === null) return false;
+    const nodes = await store.listEventNodes(chainId);
+    return nodes.length >= MAX_EVENT_CHAIN_NODES;
+  }
+  if (action === "bind_emails") {
+    const chainId = await resolvePreflightChainId(operation);
+    if (chainId === null) return false;
+    const emailIds = preflightStringList(operation["emailIds"]);
+    const nodes = await store.listEventNodes(chainId);
+    const existingNodeIds = new Set(nodes.map((node) => node.id));
+    let added = 0;
+    for (const emailId of emailIds) {
+      if (await store.emails.get(emailId) === undefined) continue;
+      if (!existingNodeIds.has(provisionalBoundNodeId(emailId, chainId))) added += 1;
+    }
+    return nodes.length + added > MAX_EVENT_CHAIN_NODES;
+  }
+  if (action === "create_chain") {
+    const seedEmailId = asString(operation["seedEmailId"]).trim();
+    if (seedEmailId.length === 0) return false;
+    const emailIds = new Set<string>(preflightStringList(operation["emailIds"]));
+    if (operation["autoBackfillRelated"] === true) {
+      const { findRelatedEmailsForChainSeed } = await import("../services/eventChainService");
+      const related = await findRelatedEmailsForChainSeed(store, seedEmailId);
+      for (const email of related) emailIds.add(email.id);
+    }
+    emailIds.delete(seedEmailId);
+    return emailIds.size + 1 > MAX_EVENT_CHAIN_NODES;
+  }
+  if (action === "merge_chains") {
+    const targetId = asString(operation["targetChainId"]).trim();
+    if (targetId.length === 0) return false;
+    const sourceIds = preflightStringList(operation["sourceChainIds"]);
+    const singleSource = asString(operation["sourceChainId"]).trim();
+    if (sourceIds.length === 0 && singleSource.length > 0) sourceIds.push(singleSource);
+    const projected = new Set<string>();
+    for (const node of await store.listEventNodes(targetId)) projected.add(node.id);
+    for (const sourceId of sourceIds) {
+      if (sourceId === targetId) continue;
+      for (const node of await store.listEventNodes(sourceId)) projected.add(node.id);
+    }
+    return projected.size > MAX_EVENT_CHAIN_NODES;
+  }
+  return false;
+}
+
+async function buildEventChainProposal(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
   const rationale = asString(args["rationale"]).trim();
   const rawOperations = args["operations"];
   let operations: Record<string, unknown>[] = [];
@@ -824,6 +899,14 @@ function buildEventChainProposal(args: Record<string, unknown>): ToolRunResult {
     return { content: "Event chain update rejected: no valid operation with a string action was provided." };
   }
   if (operations.length > 40) operations = operations.slice(0, 40);
+  for (const operation of operations) {
+    if (await exceedsNodeLimit(operation)) {
+      const primary = uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES });
+      const fallbackLocale: LocaleCode = String(locale).toLowerCase().startsWith("zh") ? "en-US" : "zh-CN";
+      const secondary = uiT(fallbackLocale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES });
+      return { content: `Event chain update rejected. ${primary} ${secondary}` };
+    }
+  }
   const proposal: ToolProposal = {
     id: nextId("proposal"),
     tool: "propose_event_chain_update",
@@ -928,7 +1011,7 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
   if (call.tool === "read_pipeline_prompts") return buildPipelinePromptsReport(call.args, locale);
   if (call.tool === "read_event_chains") return buildEventChainsReadReport(call.args, locale);
   if (call.tool === "propose_prompt_update") return buildPromptUpdateProposal(call.args);
-  if (call.tool === "propose_event_chain_update") return buildEventChainProposal(call.args);
+  if (call.tool === "propose_event_chain_update") return buildEventChainProposal(call.args, locale);
   if (call.tool === "propose_data_repair") return buildDataRepairProposal(call.args);
   return buildCleanupProposal(call.args, locale);
 }

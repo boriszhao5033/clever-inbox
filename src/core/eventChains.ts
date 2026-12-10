@@ -9,6 +9,7 @@ import type { RulesConfig } from "../types/config";
 import { sanitizeSingleTag } from "./tagHygiene";
 
 export const INACTIVE_CHAIN_THRESHOLD_MS = 14 * 86_400_000;
+export const MAX_EVENT_CHAIN_NODES = 100;
 
 const STAGE_URGENCY_WEIGHT: Readonly<Record<CanonicalEventStage, number>> = {
   urgent: 0,
@@ -604,6 +605,7 @@ export class LiveEventChainRegistry implements EventChainRegistrySource {
   private readonly orgByChain = new Map<string, Set<string>>();
   private readonly affinityTails = new Map<string, Promise<void>>();
   private readonly nodes: EventNodeRecord[];
+  private readonly nodeCountByChain = new Map<string, number>();
   private writeTail: Promise<void> = Promise.resolve();
 
   constructor(seed?: LiveEventChainRegistrySeed) {
@@ -612,6 +614,9 @@ export class LiveEventChainRegistry implements EventChainRegistrySource {
     for (const chain of this.chainList) {
       this.byId.set(chain.id, chain);
       this.orgByChain.set(chain.id, new Set<string>());
+    }
+    for (const node of this.nodes) {
+      this.nodeCountByChain.set(node.chainId, (this.nodeCountByChain.get(node.chainId) ?? 0) + 1);
     }
   }
 
@@ -668,6 +673,18 @@ export class LiveEventChainRegistry implements EventChainRegistrySource {
       : candidate.email.receivedAt;
     const matched = this.findMatchingChain(candidate, normalized, occurredAt);
     if (matched !== undefined) {
+      const alreadyHasEmail = this.nodes.some((node) => node.chainId === matched.id && node.emailId === candidate.email.id);
+      if (!alreadyHasEmail && (this.nodeCountByChain.get(matched.id) ?? 0) >= MAX_EVENT_CHAIN_NODES) {
+        return {
+          noise: false,
+          topicKey: matched.topicKey,
+          chainTitle: matched.title,
+          canonicalStage: matched.canonicalStage,
+          statusLabel: matched.statusLabel,
+          residualNote: matched.residualNote ?? null,
+          chainId: null,
+        };
+      }
       this.attachToChain(matched, candidate, occurredAt);
       return {
         noise: false,
@@ -759,6 +776,7 @@ export class LiveEventChainRegistry implements EventChainRegistrySource {
   }
 
   private appendNode(chain: EventChainRecord, candidate: Stage2ChainCandidate, occurredAt: number): void {
+    if ((this.nodeCountByChain.get(chain.id) ?? 0) >= MAX_EVENT_CHAIN_NODES) return;
     liveChainSeq += 1;
     this.nodes.push({
       id: `live_node_${Date.now()}_${liveChainSeq}`,
@@ -774,6 +792,7 @@ export class LiveEventChainRegistry implements EventChainRegistrySource {
       residualNoteAfter: candidate.residualNote ?? undefined,
       createdAt: Date.now(),
     });
+    this.nodeCountByChain.set(chain.id, (this.nodeCountByChain.get(chain.id) ?? 0) + 1);
   }
 
   private attachToChain(chain: EventChainRecord, candidate: Stage2ChainCandidate, occurredAt: number): void {

@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   CANONICAL_EVENT_STAGES,
+  MAX_EVENT_CHAIN_NODES,
   defaultStageLabel,
+  isEventChainNodeLimitError,
   uiT,
 } from "../../index";
 import type {
@@ -142,6 +144,7 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
   const [mergeIds, setMergeIds] = useState<string[]>([]);
   const [mergeTitle, setMergeTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     setTitle(chain.title);
@@ -154,6 +157,7 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
     setMergeIds([]);
     setMergeTitle("");
     setSearch("");
+    setErrorMsg("");
   }, [chain.id, chain.title, chain.canonicalStage, chain.statusLabel, chain.residualNote, chain.projectId, chain.color]);
 
   const emailList: readonly StoredEmail[] = emails ?? [];
@@ -204,6 +208,11 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
   async function addNode(): Promise<void> {
     const trimmed = newNodeTitle.trim();
     if (trimmed.length === 0) return;
+    if (sortedNodes.length >= MAX_EVENT_CHAIN_NODES) {
+      setErrorMsg(uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES }));
+      return;
+    }
+    setErrorMsg("");
     setBusy(true);
     try {
       await addStandaloneEventNode(store, {
@@ -218,15 +227,28 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
       setNewNodeNote("");
       setNewNodeTime(toInputValue(Date.now()));
       onChanged();
+    } catch (error) {
+      if (isEventChainNodeLimitError(error)) {
+        setErrorMsg(uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES }));
+      } else {
+        setErrorMsg(error instanceof Error ? error.message : "");
+      }
     } finally {
       setBusy(false);
     }
   }
   async function bindEmail(emailId: string): Promise<void> {
+    setErrorMsg("");
     setBusy(true);
     try {
       await bindEmailsToChain(store, chain.id, [emailId]);
       onChanged();
+    } catch (error) {
+      if (isEventChainNodeLimitError(error)) {
+        setErrorMsg(uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES }));
+      } else {
+        setErrorMsg(error instanceof Error ? error.message : "");
+      }
     } finally {
       setBusy(false);
     }
@@ -250,12 +272,19 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
   }
   async function executeMerge(): Promise<void> {
     if (mergeIds.length === 0) return;
+    setErrorMsg("");
     setBusy(true);
     try {
       await mergeMultipleEventChains(store, mergeIds, chain.id, mergeTitle.trim() || undefined);
       setMergeIds([]);
       setMergeTitle("");
       onChanged();
+    } catch (error) {
+      if (isEventChainNodeLimitError(error)) {
+        setErrorMsg(uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES }));
+      } else {
+        setErrorMsg(error instanceof Error ? error.message : "");
+      }
     } finally {
       setBusy(false);
     }
@@ -275,6 +304,9 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
           <button type="button" className={BUTTON} onClick={onClose}>{uiT(locale, "common.close")}</button>
         </header>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto ci-scroll p-3">
+          {errorMsg.length > 0 ? (
+            <div role="alert" data-testid="chain-manage-error" className="border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1 text-[11px] text-[var(--ci-warn-text)]">{errorMsg}</div>
+          ) : null}
           <section className="space-y-2 border border-[var(--ci-border-default)] p-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "chains.chainProps")}</h3>
             <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={uiT(locale, "chains.titleLabel")} className={FIELD} />
@@ -309,7 +341,10 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
           </section>
 
           <section className="space-y-2 border border-[var(--ci-border-default)] p-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "chains.nodesSection")}</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "chains.nodesSection")}</h3>
+              <span data-testid="chain-node-count" className="text-[10px] ci-text-muted">{uiT(locale, "chains.nodeCountWithLimit", { count: sortedNodes.length, limit: MAX_EVENT_CHAIN_NODES })}</span>
+            </div>
             {sortedNodes.length === 0 ? <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.noChains")}</p> : null}
             {sortedNodes.map((node) => (
               <div key={node.id} className="flex items-start gap-2">

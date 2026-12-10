@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleStop, Loader, RotateCcw } from "lucide-react";
-import { uiT, type LocaleCode, type StoredEmail } from "../../index";
+import { uiT, type EmailTranslationDisplayMode, type LocaleCode, type StoredEmail } from "../../index";
 import { engine, forceReprocessEmail, stopActiveJob, useJobState } from "../services/runtime";
 import { formatMessageDate } from "./emailDetailHelpers";
 
 export type DetailTab = "cleaned" | "raw";
+
+export interface DetailTranslationControls {
+  mode: EmailTranslationDisplayMode;
+  onModeChange: (mode: EmailTranslationDisplayMode) => void;
+  targetLanguage: string;
+  onTargetLanguageChange: (lang: string) => void;
+  status: "idle" | "loading" | "error";
+  cached: boolean;
+  hasTranslation: boolean;
+  errorMessage: string | null;
+  onRetranslate: () => void;
+  onCancel: () => void;
+}
 
 export interface EmailDetailHeaderProps {
   email: StoredEmail;
@@ -14,6 +27,7 @@ export interface EmailDetailHeaderProps {
   onOpenClient: (email: StoredEmail) => void;
   onCreateChain?: (email: StoredEmail) => void;
   onClose?: () => void;
+  translationControls?: DetailTranslationControls;
 }
 
 const SEG_BASE = "ci-seg-btn";
@@ -23,7 +37,14 @@ const STOP_CLASS = "ci-btn ci-btn-danger ci-btn-xs";
 const BANNER_CLASS =
   "mt-1 flex items-start justify-between gap-2 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-1.5 py-1 text-[11px] text-[var(--ci-danger-text)]   ";
 
-export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClient, onCreateChain, onClose }: EmailDetailHeaderProps) {
+const TRANSLATE_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "zh-CN", label: "\u4e2d\u6587" },
+  { value: "en-US", label: "English" },
+  { value: "ja-JP", label: "\u65e5\u672c\u8a9e" },
+  { value: "de-DE", label: "Deutsch" },
+];
+
+export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClient, onCreateChain, onClose, translationControls }: EmailDetailHeaderProps) {
   const jobState = useJobState();
   const [reprocessing, setReprocessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -62,6 +83,10 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
     }
   }
 
+  const showRetranslate = translationControls !== undefined
+    && translationControls.status !== "loading"
+    && (translationControls.hasTranslation || translationControls.status === "error" || translationControls.mode !== "original");
+
   return (
     <div className="shrink-0 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-header)] px-2 py-1.5">
       <div className="flex items-center gap-2">
@@ -92,6 +117,51 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
             {uiT(locale, "detail.rawTab")}
           </button>
         </div>
+        {translationControls !== undefined ? (
+          <div className="flex flex-wrap items-center gap-1">
+            <div className="ci-seg-group" role="group" data-testid="email-translate-mode-group" aria-label={uiT(locale, "detail.translate")}>
+              <button type="button" data-testid="translate-mode-original" onClick={() => translationControls.onModeChange("original")} className={translationControls.mode === "original" ? ACTIVE_CLASS : SEG_BASE}>
+                {uiT(locale, "detail.translateModeOriginal")}
+              </button>
+              <button type="button" data-testid="translate-mode-translated" onClick={() => translationControls.onModeChange("translated")} className={translationControls.mode === "translated" ? ACTIVE_CLASS : SEG_BASE}>
+                {uiT(locale, "detail.translateModeTranslated")}
+              </button>
+              <button type="button" data-testid="translate-mode-bilingual" onClick={() => translationControls.onModeChange("bilingual")} className={translationControls.mode === "bilingual" ? ACTIVE_CLASS : SEG_BASE}>
+                {uiT(locale, "detail.translateModeBilingual")}
+              </button>
+            </div>
+            <select
+              data-testid="email-translate-target-select"
+              value={translationControls.targetLanguage}
+              onChange={(changeEvent) => translationControls.onTargetLanguageChange(changeEvent.target.value)}
+              disabled={translationControls.status === "loading"}
+              className="ci-input w-auto px-1 py-0.5 text-[11px]"
+            >
+              {TRANSLATE_LANGUAGES.map((language) => (
+                <option key={language.value} value={language.value}>{language.label}</option>
+              ))}
+            </select>
+            {translationControls.status === "loading" ? (
+              <>
+                <span className="text-[11px] ci-text-muted">{uiT(locale, "detail.translating")}</span>
+                <button type="button" data-testid="email-translate-cancel-btn" onClick={translationControls.onCancel} className="ci-btn ci-btn-danger ci-btn-xs">
+                  {uiT(locale, "detail.translateCancel")}
+                </button>
+              </>
+            ) : null}
+            {translationControls.status !== "loading" && translationControls.cached && translationControls.hasTranslation ? (
+              <span data-testid="email-translate-cached-badge" className="ci-badge-neutral px-1.5 py-0.5 text-[10px]">{uiT(locale, "detail.translateCached")}</span>
+            ) : null}
+            {showRetranslate ? (
+              <button type="button" data-testid="email-retranslate-btn" onClick={translationControls.onRetranslate} className="ci-btn ci-btn-xs">
+                {uiT(locale, "detail.retranslate")}
+              </button>
+            ) : null}
+            {translationControls.errorMessage !== null ? (
+              <span className="text-[11px] text-[var(--ci-danger-text)]">{translationControls.errorMessage}</span>
+            ) : null}
+          </div>
+        ) : null}
         <button type="button" onClick={() => onOpenClient(email)} className={BUTTON_CLASS}>
           {uiT(locale, "inbox.openInClient")}
         </button>

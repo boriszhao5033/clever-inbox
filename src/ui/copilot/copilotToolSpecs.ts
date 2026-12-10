@@ -92,7 +92,7 @@ export const COPILOT_TOOL_SPECS: readonly CopilotToolSpec[] = [
     name: "propose_event_chain_update",
     permission: "propose-then-confirm",
     args: "{ rationale?: string; operations: ({ action: \"add_standalone_event\"|\"update_chain_status\"|\"update_project_status\"|\"create_chain\"|\"rename_chain\"|\"archive_chain\"|\"merge_chains\"|\"bind_emails\"|\"unbind_emails\"|\"move_and_reorder\"|\"set_chain_mode\"|\"update_event_node\"|\"delete_event_node\"|\"split_chain\"|\"clean_junk_chains\"; ... })[] } (a single flat action object is also accepted)",
-    summary: "Prepare event chain changes: log offline progress, switch auto or update-only mode, update chain or project status with optional colors, create chains (blank or from a seed email with related backfill), edit or delete nodes, split or merge chains, clean junk chains, bind or unbind messages, and move chains between projects with ordering.",
+    summary: "Prepare event chain changes: log offline progress, switch auto or update-only mode, update chain or project status with optional colors, create chains (blank or from a seed email with related backfill), edit or delete nodes, split or merge chains, clean junk chains, bind or unbind messages, and move chains between projects with ordering. Each event chain holds at most 100 progress nodes; operations that would exceed the limit are rejected.",
     returns: "A localized confirmation card listing every operation. On confirm the changes are written and a one-click undo plus conversation rollback snapshot are retained. Original mail is never deleted.",
   },
   {

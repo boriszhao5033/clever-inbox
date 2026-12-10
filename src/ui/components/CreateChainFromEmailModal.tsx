@@ -1,7 +1,9 @@
 ﻿import { useEffect, useState } from "react";
 import {
   CANONICAL_EVENT_STAGES,
+  MAX_EVENT_CHAIN_NODES,
   defaultStageLabel,
+  isEventChainNodeLimitError,
   uiT,
 } from "../../index";
 import type {
@@ -37,6 +39,7 @@ export function CreateChainFromEmailModal(props: CreateChainFromEmailModalProps)
   const [selected, setSelected] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -46,6 +49,7 @@ export function CreateChainFromEmailModal(props: CreateChainFromEmailModalProps)
     setAutoBackfill(true);
     setCandidates([]);
     setSelected([]);
+    setErrorMsg("");
   }, [open, email.id, suggestedTitle]);
 
   useEffect(() => {
@@ -60,7 +64,7 @@ export function CreateChainFromEmailModal(props: CreateChainFromEmailModalProps)
       .then((rows) => {
         if (cancelled) return;
         setCandidates(rows);
-        setSelected(rows.map((row) => row.id));
+        setSelected(rows.slice(0, MAX_EVENT_CHAIN_NODES - 1).map((row) => row.id));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -71,9 +75,15 @@ export function CreateChainFromEmailModal(props: CreateChainFromEmailModalProps)
   if (!open) return null;
 
   function toggle(emailId: string): void {
+    if (!selected.includes(emailId) && selected.length >= MAX_EVENT_CHAIN_NODES - 1) {
+      setErrorMsg(uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES }));
+      return;
+    }
+    setErrorMsg("");
     setSelected((current) => current.includes(emailId) ? current.filter((id) => id !== emailId) : [...current, emailId]);
   }
   async function create(): Promise<void> {
+    setErrorMsg("");
     setBusy(true);
     try {
       await createChainFromEmail(store, {
@@ -86,6 +96,12 @@ export function CreateChainFromEmailModal(props: CreateChainFromEmailModalProps)
       });
       onCreated();
       onClose();
+    } catch (error) {
+      if (isEventChainNodeLimitError(error)) {
+        setErrorMsg(uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES }));
+      } else {
+        setErrorMsg(error instanceof Error ? error.message : "");
+      }
     } finally {
       setBusy(false);
     }
@@ -99,6 +115,9 @@ export function CreateChainFromEmailModal(props: CreateChainFromEmailModalProps)
           <button type="button" className={BUTTON} onClick={onClose}>{uiT(locale, "common.close")}</button>
         </header>
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto ci-scroll p-3">
+          {errorMsg.length > 0 ? (
+            <div role="alert" data-testid="create-chain-limit-error" className="border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1 text-[11px] text-[var(--ci-warn-text)]">{errorMsg}</div>
+          ) : null}
           <label className="flex flex-col gap-1 text-[10px] ci-text-muted">
             <span>{uiT(locale, "chains.titleLabel")}</span>
             <input value={title} onChange={(event) => setTitle(event.target.value)} className={FIELD} />

@@ -18,6 +18,7 @@ import type {
   ExtractedItem,
   StoredEmail,
 } from "../../index";
+import { EventChainNodeLimitError, MAX_EVENT_CHAIN_NODES } from "../../index";
 import { getOverridesSnapshot, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
 import { projectActions, resolveProjectEmails, type TrackedProject } from "../state/projectStore";
 import { store as runtimeStore } from "./runtime";
@@ -711,9 +712,10 @@ async function reconcileEventChainsBody(
       if (uniqueEmailIds.size < 2 && !hasActiveStage) continue;
       if (uniqueEmailIds.size < 2 && !hasExplicitTopic) continue;
     }
-    const latest = latestBy(group) ?? group[0];
+    const limitedGroup = [...group].sort((left, right) => left.occurredAt - right.occurredAt).slice(-MAX_EVENT_CHAIN_NODES);
+    const latest = latestBy(limitedGroup) ?? limitedGroup[0];
     if (latest === undefined) continue;
-    const explicit = latestBy(group.filter((candidate) => candidate.explicitStage !== undefined));
+    const explicit = latestBy(limitedGroup.filter((candidate) => candidate.explicitStage !== undefined));
     const stage = explicit?.explicitStage ?? latest.stage;
     maxRank += 10;
     const chain = freshChain({
@@ -730,10 +732,14 @@ async function reconcileEventChainsBody(
     newChainIds.add(chain.id);
     chainById.set(chain.id, chain);
     chainByKey.set(chainKey(chain.projectId, chain.topicKey), chain);
-    for (const candidate of group) assignments.push({ candidate, chain });
+    for (const candidate of limitedGroup) assignments.push({ candidate, chain });
   }
 
   const existingNodes = await store.event_nodes.toArray();
+  const nodeCountByChain = new Map<string, number>();
+  for (const existing of existingNodes) {
+    nodeCountByChain.set(existing.chainId, (nodeCountByChain.get(existing.chainId) ?? 0) + 1);
+  }
   const existingNodeById = new Map(existingNodes.map((node) => [node.id, node] as const));
   const activityByChain = new Map<string, number>();
   for (const existing of existingNodes) {
@@ -763,6 +769,8 @@ async function reconcileEventChainsBody(
   for (const assignment of assignments) {
     const { candidate, chain } = assignment;
     const existing = existingNodeById.get(nodeIdForEmail(candidate.email.id, candidate.item.id));
+    const existingInChain = existing !== undefined && existing.chainId === chain.id;
+    if (!existingInChain && (nodeCountByChain.get(chain.id) ?? 0) >= MAX_EVENT_CHAIN_NODES) continue;
     const title = existing?.titleManualOverride === true
       ? existing.title
       : resolveDistinctNodeTitle({
@@ -790,6 +798,7 @@ async function reconcileEventChainsBody(
     if (existing?.timeManualOverride === true) node.timeManualOverride = true;
     if (existing?.titleManualOverride === true) node.titleManualOverride = true;
     if (existing === undefined || !sameNodeRecord(existing, node)) nodesToWrite.push(node);
+    if (!existingInChain) nodeCountByChain.set(chain.id, (nodeCountByChain.get(chain.id) ?? 0) + 1);
     const previousActivity = activityByChain.get(chain.id) ?? 0;
     if (node.occurredAt > previousActivity) activityByChain.set(chain.id, node.occurredAt);
     affectedChainIds.add(chain.id);
@@ -869,6 +878,10 @@ export async function addStandaloneEventNode(
     const matches = all.filter((entry) => entry.topicKey === normalized
       && (input.projectId === undefined || entry.projectId === (input.projectId ?? null)));
     chain = matches.find((entry) => entry.isArchived !== true) ?? matches[0];
+  }
+  if (chain !== undefined) {
+    const count = await store.event_nodes.where("chainId").equals(chain.id).count();
+    if (count >= MAX_EVENT_CHAIN_NODES) throw new EventChainNodeLimitError();
   }
   const now = Date.now();
   if (chain === undefined) {
@@ -1179,6 +1192,10 @@ export async function mergeEventChains(
   const target = await store.event_chains.get(targetChainId);
   if (source === undefined || target === undefined) return null;
   const sourceNodes = await store.listEventNodes(sourceChainId);
+  const targetNodes = await store.listEventNodes(targetChainId);
+  const mergedNodeIds = new Set<string>(targetNodes.map((node) => node.id));
+  for (const node of sourceNodes) mergedNodeIds.add(node.id);
+  if (mergedNodeIds.size > MAX_EVENT_CHAIN_NODES) throw new EventChainNodeLimitError();
   for (const node of sourceNodes) await store.putEventNode({ ...node, chainId: targetChainId });
   const bound = new Set([...target.boundEmailIds, ...source.boundEmailIds]);
   target.boundEmailIds = [...bound];
@@ -1199,6 +1216,15 @@ export async function bindEmailsToChain(
   const chain = await store.event_chains.get(chainId);
   if (chain === undefined) return null;
   const ids = [...new Set(emailIds.map((id) => id.trim()).filter((id) => id.length > 0))];
+  const existingNodes = await store.listEventNodes(chain.id);
+  const existingNodeIds = new Set(existingNodes.map((node) => node.id));
+  let newNodes = 0;
+  for (const emailId of ids) {
+    const email = await store.emails.get(emailId);
+    if (email === undefined) continue;
+    if (!existingNodeIds.has(nodeIdForEmail(emailId, `bound_${chain.id}`))) newNodes += 1;
+  }
+  if (existingNodes.length + newNodes > MAX_EVENT_CHAIN_NODES) throw new EventChainNodeLimitError();
   chain.boundEmailIds = [...new Set([...chain.boundEmailIds, ...ids])];
   const boundSet = new Set(chain.boundEmailIds);
   chain.unboundEmailIds = chain.unboundEmailIds.filter((id) => !boundSet.has(id));
@@ -1388,6 +1414,12 @@ export async function mergeMultipleEventChains(
   const target = await store.event_chains.get(targetChainId);
   if (target === undefined) return null;
   const unique = [...new Set(sourceChainIds.map((id) => id.trim()).filter((id) => id.length > 0 && id !== targetChainId))];
+  const projectedNodeIds = new Set<string>();
+  for (const node of await store.listEventNodes(targetChainId)) projectedNodeIds.add(node.id);
+  for (const sourceId of unique) {
+    for (const node of await store.listEventNodes(sourceId)) projectedNodeIds.add(node.id);
+  }
+  if (projectedNodeIds.size > MAX_EVENT_CHAIN_NODES) throw new EventChainNodeLimitError();
   for (const sourceId of unique) {
     await mergeEventChains(store, sourceId, targetChainId);
   }
@@ -1438,7 +1470,7 @@ export async function findRelatedEmailsForChainSeed(
     if (matched) related.push(email);
   }
   related.sort((left, right) => right.receivedAt - left.receivedAt);
-  const max = Math.max(1, Math.min(200, Math.floor(limit)));
+  const max = Math.max(1, Math.min(MAX_EVENT_CHAIN_NODES - 1, Math.floor(limit)));
   return related.slice(0, max);
 }
 
@@ -1469,6 +1501,7 @@ export async function createChainFromEmail(
     const email = await store.emails.get(id);
     if (email !== undefined) emails.push(email);
   }
+  if (emails.length > MAX_EVENT_CHAIN_NODES) throw new EventChainNodeLimitError();
   const items = await store.items.toArray();
   const itemsByEmail = new Map<string, ExtractedItem[]>();
   for (const item of items) {

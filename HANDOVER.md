@@ -1,9 +1,15 @@
-# Clever Inbox — v0.1.11 Handover Update / v0.1.11 交接更新
+# Clever Inbox — v0.1.12 Handover Update / v0.1.12 交接更新
 
-> **v0.1.11 update / v0.1.11 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.11 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.11，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.12 update / v0.1.12 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.12 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.12，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
 
-## v0.1.11 Delta / v0.1.11 增量说明
+## v0.1.12 Delta / v0.1.12 增量说明
+
+**v0.1.12 delta / v0.1.12 增量：** In-place web-layout translation (`src/ui/services/htmlDomTranslation.ts`) keeps pictures, tables, styles, and anchor targets while replacing readable text and link labels, and treats malicious translated output as inert text. The detail toolbar keeps Original / Translated / Bilingual across Clean Layout, web layout, and plain text, with a target-language picker, cached reads, and Retranslate. Home fills the visible screen height, supports Pin to Top, bottom drag-to-stretch, and reset. The right summary pane folds to a 40px rail. Related Mail gains a read-only Event Chain tab. `MAX_EVENT_CHAIN_NODES = 100` is enforced across the live registry, reconciliation, manual nodes, binding, merging, chain creation, direct writes, and Copilot preflight with no dirty writes. Packaging produces `clever-inbox-v0.1.12.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+**v0.1.12 增量：** 网页排版原位翻译（`src/ui/services/htmlDomTranslation.ts`）完整保留图片、表格、样式与链接目标，只替换可读文字与链接显示文字，并把恶意译文当作惰性纯文本处理。邮件详情顶栏在精简视图、网页排版与纯文本视图常驻「原文 / 译文 / 双语对照」，支持目标语言选择、本地缓存直出与重新翻译。首页铺满可视高度，支持置顶阅读、底部拖拽拉长与恢复屏幕高度。右侧摘要栏可收成 40px 窄侧轨。关联邮件新增只读事件链标签页。`MAX_EVENT_CHAIN_NODES = 100` 在实时注册表、对账、手动节点、绑定、合并、建链、直接写入与 Copilot 预检中强制执行，且零脏写。打包产物为 `clever-inbox-v0.1.12.xpi`；源码清点报告为 `docs/AI_REACHABILITY_REPORT.zh-CN.md`。
+
+### Carried over from v0.1.11 / 延续自 v0.1.11
 
 **v0.1.11 delta / v0.1.11 增量：** `FACTORY_PROMPT_VERSION = "2026.12.v4"` runs the refreshed factory migrate/banner/sync flow. Truncated micro-batch replies are salvaged into their valid prefix with the remainder re-driven, and single over-long emails are trimmed to a Markdown budget before retry. `LiveEventChainRegistry` converges chain creation through one writer with `org:topic` affinity locks and a noise gate. `runEpoch` bumps a generation per run so stale writes from an aborted run are discarded. `computeRepairPromptSignature` gives the pre-check one unified signature so compliant mail skips with zero requests. Stage 1 results stream into Stage 2 scheduling; the rate-limit cooldown is decoupled from the per-request timeout; `structuredCache` adds an LRU bound plus sliding-window backpressure. The DEV-only web harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/devHarnessClient.ts`) is eliminated from production via DCE. Packaging produces `clever-inbox-v0.1.11.xpi`.
 
@@ -18,7 +24,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.11 Evolution / 演进
+### v0.1.1 → v0.1.12 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -33,6 +39,7 @@
 | v0.1.9 | Phase 5.8: dual-stage adaptive micro-batching with binary-split fallback, a proactive per-endpoint LLM rate governor with AIMD concurrency and Retry-After cooldown, a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption and fatal auth/billing errors. |
 | v0.1.10 | Phase 5.9: factory prompt migration and factory-update banner, Stage 1 fast-track with zero Stage 2 calls, contextual chain recall, turbo rate governor, live Data Repair remount, dual-mode event chains with manage/split/merge/clean and full Copilot undo, and 50-card incremental inbox rendering for large mailboxes. |
 | v0.1.11 | Phase 5.10: prompt factory v4, truncation-salvage throughput and per-email Markdown budget trimming, single-writer `LiveEventChainRegistry` with `org:topic` affinity locks and noise gating, a `runEpoch` generation cancellation fence, unified `computeRepairPromptSignature` zero-request skips, Stage 1→Stage 2 streaming, decoupled cooldown/timeout, `structuredCache` LRU and sliding-window backpressure, and a DEV-only web harness with zero production DCE residue. |
+| v0.1.12 | Phase 5.10.1: in-place web-layout translation, persistent Original / Translated / Bilingual detail toolbar, full-screen Home workspace with Pin to Top and drag-to-stretch, collapsible right summary rail, read-only Event Chain tab, and the `MAX_EVENT_CHAIN_NODES = 100` hard limit across live updates, reconciliation, service writes, and Copilot proposals. |
 
 ### Current Source Tree / 当前源码目录树
 

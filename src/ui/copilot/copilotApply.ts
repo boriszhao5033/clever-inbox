@@ -1,4 +1,4 @@
-import { inspectAndCleanStoreTags, normalizeTopicKey, sanitizeEditableDirective, uiT } from "../../index";
+import { MAX_EVENT_CHAIN_NODES, inspectAndCleanStoreTags, isEventChainNodeLimitError, normalizeTopicKey, sanitizeEditableDirective, uiT } from "../../index";
 import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig } from "../../index";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store } from "../services/runtime";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "../services/runtimeSupport";
@@ -315,8 +315,10 @@ async function applyEventChainUpdate(
   const config: RulesConfig = { ...previousConfig, global: { ...previousConfig.global } };
   const language = config.global.output_language;
   let applied = 0;
+  let limitHit = false;
   for (const operation of operations) {
     const action = asString(operation["action"]);
+    try {
     if (action === "set_chain_mode") {
       const rawMode = asString(operation["mode"]).trim();
       if (rawMode !== "auto" && rawMode !== "update_only") continue;
@@ -543,6 +545,13 @@ async function applyEventChainUpdate(
       await service.cleanJunkEventChains(store, chainIds.length > 0 ? chainIds : undefined);
       applied += 1;
     }
+    } catch (error) {
+      if (isEventChainNodeLimitError(error)) {
+        limitHit = true;
+        break;
+      }
+      throw error;
+    }
   }
   await service.reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: language });
   return {
@@ -553,7 +562,9 @@ async function applyEventChainUpdate(
       previousProjects,
       previousRulesConfig: previousConfig,
     },
-    resultNote: uiT(locale, "tool.eventChainOps", { count: applied }),
+    resultNote: limitHit
+      ? uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES })
+      : uiT(locale, "tool.eventChainOps", { count: applied }),
   };
 }
 

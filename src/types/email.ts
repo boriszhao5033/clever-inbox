@@ -42,6 +42,9 @@ export interface StoredEmail extends EmailMeta {
   errorMsg?: string;
 }
 
+export type EmailTranslationViewMode = "cleaned" | "raw_html" | "raw_plain";
+export type EmailTranslationDisplayMode = "original" | "translated" | "bilingual";
+
 export interface EmailTranslationSegment {
   source: string;
   translated: string;
@@ -55,6 +58,7 @@ export interface EmailTranslationRecord {
   translatedMarkdown: string;
   segments: EmailTranslationSegment[];
   createdAt: number;
+  viewMode?: EmailTranslationViewMode;
 }
 
 export interface ExtractedItem {

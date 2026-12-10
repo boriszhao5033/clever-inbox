@@ -1,8 +1,8 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.11. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.12. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.11
+## What's New in v0.1.12
 
 - **Built-in instructions level up smoothly again:** The built-in organizing instructions move to a newer version. Any stage you never edited upgrades on its own, while anything you wrote yourself is kept exactly as written with a clear compare-and-switch notice.
 - **Automatic batch rescue and smart trimming:** If one message in a batch is unusually long or malformed, the app keeps the rest of the batch and handles the problem message on its own, and trims a single over-long message to a sensible length so the whole batch does not fail.
@@ -11,6 +11,14 @@
 - **Repairs that use less of your allowance:** Before each repair, the app runs a quick zero-call check and skips any message that already matches your current instructions, so only what truly needs fixing is processed.
 - **Smoother hand-off from screening to deep reading:** Once a quick screening batch is done it flows straight into the deeper processing, so batches keep moving one after another with less waiting.
 - **More relaxed request pacing:** The brief cool-down when the provider signals too many requests is now managed separately from the wait for a single request, so a short too-many-requests notice no longer trips up a long request that is already underway.
+
+### Carried over from v0.1.11
+
+
+- **Read every message in your own language from one toolbar:** The mail detail toolbar now keeps Original, Translated, and Bilingual side by side, with a target-language picker and a Retranslate button. It works in Clean Layout, in the original web layout where pictures, tables, and links stay exactly where they were, and in plain text. The app reuses the task model and keys you already configured, and it loads a saved local translation instantly when you open the same message and view again.
+- **A Home reading area that fits your screen and stretches on demand:** The three-pane mail area now fills the full visible screen height by default, so you can read with less scrolling. Click Pin to Top to bring the reading area to the top, or simply scroll down for a full-screen view. Drag the bottom handle to stretch the area taller when you want more room, and double-click the handle or click Reset Screen Height to return to screen height.
+- **More room when you need it:** In mail detail, click the > button on the right summary panel to fold it into a slim rail and let the message body fill the width; click < to bring it back. The left and right side panes can also be folded together for a clean full-width reading view.
+- **One-click chain reading and a clear progress limit:** The Related Mail area gains a read-only Event Chain tab that follows the chain from oldest to newest, highlights the message you are reading, and lets you jump to other mail and offline progress in the same chain. Each chain can hold up to 100 progress nodes; when it is full, the app keeps the chain intact and tells you to split it or start a new one instead of silently dropping progress.
 
 ### Carried over from v0.1.10
 
@@ -100,6 +108,8 @@ Common shortcuts:
 - Drag the horizontal handle at the bottom of the briefing to raise or tighten its height; double-click the handle to restore the default height.
 - When the briefing is expanded or taller, scroll down the whole Home page to browse and operate the three-pane mail workspace below.
 - The mail list and mail detail are never squeezed, and scrolling stays smooth.
+- The three-pane mail area fills the full visible screen height by default. Click Pin to Top to jump the reading area to the top, or scroll down for a full-screen reading view.
+- Drag the bottom handle of the mail area to stretch it taller when you want more room. Double-click the handle or click Reset Screen Height to return to screen height.
 - The list opens with the newest fifty messages and quietly adds more as you scroll near the bottom, so a mailbox with thousands of messages opens instantly; changing the search text or account returns the list to the top almost immediately.
 
 - The priority radar collapses to a single line when nothing urgent needs attention, expands when urgent mail arrives, and can be resized with the drag handle.
@@ -111,6 +121,8 @@ Common shortcuts:
 - The right information panel has Summary / Key Facts / Manual Correction on top and Related Mail below.
 - Drag the divider between them to adjust the height ratio; double-click the divider to restore the default ratio.
 - Related Mail can collapse or expand in one click.
+- Click the > button on the right summary panel to fold it into a slim rail and let the message fill the width; click < to bring the panel back. The left and right side panes can also be folded together for a full-width reading view.
+- When a message belongs to an event chain, a read-only Event Chain tab lists the chain from oldest to newest, highlights the current message, and lets you jump to other mail or offline progress in the same chain.
 
 ### 2.4 Kilo-Style Two-Column Settings
 
@@ -137,8 +149,9 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - shows an attachment list;
 - folds quoted history and reports how much was folded.
 
-- Click Translate in Clean Layout to read the message in your chosen language.
-- Switch between Original, Translated, and Bilingual views; the translation is cached locally for later reading.
+- The top toolbar keeps Original, Translated, and Bilingual within reach while you read, and also offers a target-language picker and Retranslate.
+- Translation works in Clean Layout, in the original web layout, and in plain text. In the web layout, pictures, tables, styles, and links stay in place; only the readable text changes and link labels follow the translation.
+- A finished translation is cached locally. Reopening the same message and view shows it instantly without another request; Retranslate forces a fresh version when you want one.
 
 ### 3.2 Original Mail Safe Sandbox View
 
@@ -146,6 +159,7 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - Blocks remote network images by default so senders cannot use tracking pixels to learn when you read mail.
 - Lets you show remote images for the current message on demand.
 - Offers a plain-text view as an alternative.
+- The same translation toolbar stays available in both the web layout and the plain-text view, so you can translate without leaving the original-mail reading mode.
 - Supports Open in Mail Client to jump to the original message.
 
 ## 4. Direct Summaries, Field Verification, Micro Summaries, and Single-Message Reprocess
@@ -205,6 +219,8 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - Each tracked matter can show a progress timeline that combines mail updates with offline progress.
 - Choose between automatic event discovery and update-only mode; in update-only mode new follow-up mail is added to an existing chain but no brand-new chain is created.
 - Every chain can be viewed strictly in time order, oldest to newest or newest to oldest, and each mail keeps its own distinct subject line inside the chain.
+- In mail detail, the read-only Event Chain tab follows the chain from oldest to newest, highlights the message you are reading, and opens other mail or offline progress in the same chain without any edit or delete controls.
+- Each event chain can hold up to 100 progress nodes. When a chain is full, the app keeps it intact and asks you to split it or start a new one instead of silently dropping progress.
 - Build a chain from a single email and let the app pull in closely related messages, or open the detailed management window to change a node's date and time, add or remove linked mail, split one chain into two, or merge several chains.
 - Clean up empty or single-message clutter with one click; mail in the mail client is never touched.
 - Use clear status badges to see what is urgent, active, mostly done, or completed; matters with no activity for 14 days are marked.

@@ -1,6 +1,6 @@
-## 0. v0.1.11 Update / v0.1.11 更新说明（Current，覆盖下文历史内容）
+## 0. v0.1.12 Update / v0.1.12 更新说明（Current，覆盖下文历史内容）
 
-**Status / 状态：** v0.1.11 Phase 5.10 complete, the prompt v4 migration, truncation-salvage throughput, single-writer event chains, generation cancellation, unified repair signature, cross-stage streaming, and DEV-only harness hardening release. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
+**Status / 状态：** v0.1.12 Phase 5.10.1 complete, the in-place web-layout translation, full-screen Home workspace, read-only event-chain reading, and 100-node event-chain hard-limit release. The project has moved far beyond the original core-only scope. Sections below marked historical describe v0.1.0–v0.1.1; the current executable truth is `src/` plus `docs/AI_INTERFACE_SPEC.md`.
 
 **EN:** The current product is the full Carbon workspace and global Copilot inside a Thunderbird 128+ extension. The original “core only, no UI” statement and the early repository tree in §3 are historical. The frozen core facade (six commands), the ten model slots, the local database schema, and the `MailAdapter` contract remain compatible.
 
@@ -9,7 +9,7 @@
 **Storage / 存储：** The main `CleverInboxDB` has migrated losslessly through Dexie v9 to **19 tables**, including `chat_delta_chunks`, `event_chains`, `event_nodes`, `email_translations`, and `repair_checkpoints`; the extended body store `CleverInboxBodyDB` stays at schema v2.
 **存储：** 主库 `CleverInboxDB` 已通过无损版本迁移演进至 **Dexie v9（19 张表）**，含 `chat_delta_chunks`、`event_chains`、`event_nodes`、`email_translations` 与 `repair_checkpoints`；扩展正文库 `CleverInboxBodyDB` 维持 schema v2。
 
-### 0.1 v0.1.1 → v0.1.11 Evolution / 演进记录
+### 0.1 v0.1.1 → v0.1.12 Evolution / 演进记录
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -24,8 +24,9 @@
 | v0.1.9 | Phase 5.8: dual-stage adaptive micro-batching (`src/core/microBatchPrompts.ts`), a proactive per-endpoint LLM rate governor with AIMD concurrency and Retry-After cooldown (`src/ui/services/llmRateGovernor.ts`), a 180s heartbeat-driven watchdog, newest-first decoupled initial sync with hot-window finalization, and zero-loss checkpoint retention across pause, soft-cap, interruption, and fatal auth/billing errors. |
 | v0.1.10 | Phase 5.9: default factory-prompt version migration (`2026.12.v3`) with outdated-custom comparison, Stage 1 fast-track routing for promos/settled receipts/expired codes with zero Stage 2 calls, contextual `active_event_chains` recall (max 25 chains, under 800 tokens), a `turbo` default rate governor, live Data Repair remount hydration, dual-mode event chains with chronological nodes and manage/split/merge/clean tools, and 50-card incremental inbox rendering for 4,200+ messages. |
 | v0.1.11 | Phase 5.10: prompt factory version `2026.12.v4`; micro-batch truncation salvage plus per-email Markdown budget trimming; `LiveEventChainRegistry` single-writer chain convergence with `org:topic` fine-grained affinity locking and noise gating; a `runEpoch` generation cancellation fence; `computeRepairPromptSignature` unified-signature re-check with zero-request skips; Stage 1→Stage 2 cross-stage streaming scheduling; decoupled rate-limit cooldown and per-request timeout; `structuredCache` LRU plus sliding-window backpressure; and a DEV-only local web harness with zero production DCE residue. |
+| v0.1.12 | Phase 5.10.1: `htmlDomTranslation.ts` translates readable text in place while preserving pictures, tables, styles, anchors, and link labels; the detail toolbar keeps Original / Translated / Bilingual across cleaned, web, and plain views with local cache reuse and Retranslate; Home fills the visible screen, pins to top, and stretches by bottom drag; the right summary pane folds to a rail; Related Mail gains a read-only Event Chain tab; and `MAX_EVENT_CHAIN_NODES = 100` is enforced across live updates, reconciliation, manual nodes, binding, merging, chain creation, direct writes, and Copilot proposals. |
 
-### 0.1.1 v0.1.11 Architecture / v0.1.11 架构要点
+### 0.1.1 v0.1.12 Architecture / v0.1.12 架构要点
 - **Factory prompt migration.** `FACTORY_PROMPT_VERSION = "2026.12.v3"`. `PromptPolicyRecord.factoryVersion` lets `migratePromptPolicies()` silently upgrade default rows, flag outdated custom rows for the factory-update banner, and sync them back to default on demand.
 - **Fast-track short circuit.** Stage 1 emits `tags` and `needs_deep_extraction`; promos, settled receipts, expired codes past 15 minutes, and routine low-priority notices commit directly as `ext.fast_tracked` items with BLUF summaries and sanitized tags, while custom-field and active-chain mail still runs Stage 2.
 - **Contextual chain recall and turbo pacing.** `buildActiveEventChainsCatalog` ranks batch-relevant chains within 25 entries and under 800 tokens. The rate governor defaults to `turbo` (pacing 0, initial 6, max 8, unlimited RPM), halves concurrency on a real 429, and recovers without dropping mail.
@@ -46,6 +47,11 @@
 - **Cross-stage streaming and decoupled timing.** Stage 1 results stream straight into Stage 2 scheduling; rate-limit cooldown is decoupled from the per-request timeout so a short cooldown never aborts an in-flight long request.
 - **Cache and backpressure.** `structuredCache` uses an LRU bound plus sliding-window backpressure to keep memory and throughput stable.
 - **DEV-only web harness.** The local web harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/devHarnessClient.ts`) runs only under DEV and is fully eliminated from production builds via DCE.
+- **In-place web-layout translation.** `src/ui/services/htmlDomTranslation.ts` extracts natural-language blocks, skips style, code, amounts, and URLs, serializes anchors as placeholders, and rebuilds translated DOM safely with text nodes. Pictures, tables, styles, and link targets survive; only readable text and link labels change.
+- **Persistent detail translation.** The detail toolbar keeps Original / Translated / Bilingual across Clean Layout, web layout, and plain text, with a target-language picker, cached reads, and Retranslate.
+- **Full-screen Home workspace.** The three-pane mail area fills the visible screen height, supports Pin to Top, bottom drag-to-stretch with persisted height, edge auto-grow, and double-click or button reset.
+- **Read-only event-chain reading.** The Related Mail panel gains a read-only Event Chain tab with chronological mail and offline nodes, current-mail highlight, and cross-mail jumping.
+- **Event-chain hard limit.** `MAX_EVENT_CHAIN_NODES = 100` is enforced in `LiveEventChainRegistry`, `reconcileEventChains`, `addStandaloneEventNode`, `bindEmailsToChain`, `mergeEventChains`, `createChainFromEmail`, `store.putEventNode`, and Copilot preflight with a bilingual message and no dirty writes.
 ### 0.2 Current Source Tree / 当前真实源码目录树
 
 ```text

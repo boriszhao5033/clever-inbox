@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.11
+**Version / 版本:** v0.1.12
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -995,3 +995,11 @@ For ordinary notifications that do not enter deep extraction, the pipeline creat
 ---
 
 *End of AI interface specification. / AI 接口规范总纲结束。*
+
+### 1.12 v0.1.12 Runtime Additions / v0.1.12 运行时新增
+- **In-place web-layout translation.** `src/ui/services/htmlDomTranslation.ts` extracts translatable natural-language blocks, skips style, code, plain amounts, and plain URLs, serializes anchor labels as `[[A0:...]]` placeholders, and rebuilds output with text nodes so untrusted translation payloads cannot become scripts, images, or event handlers. Pictures, tables, styles, and anchor targets are preserved.
+- **Persistent translation toolbar.** `EmailDetailSplitPane` shares translation state with `EmailDetailHeader` across Clean Layout, web layout, and plain text. `email_translations` is keyed by mail, target language, view mode, and content hash; cached reads are instant, and Retranslate forces a fresh write. Slot resolution falls through `email_translate`, `chat`, `tier1`, then `tier2`.
+- **Full-screen Home mail workspace.** `HomePage` defaults to the visible screen height, supports Pin to Top, bottom drag-to-stretch persisted in `ci.home.workspaceHeight`, a 40ms bottom-edge auto-grow timer capped at 2400px, and reset by double-click or button.
+- **Collapsible right summary rail.** The detail right pane collapses to a 40px rail with persisted state `ci.pane.detailRightCollapsed`; the middle detail section fills the width while collapsed.
+- **Read-only related event chain.** The Related Mail panel may expose `Event Chain (N)` with chronologically sorted mail and offline nodes, a `data-current-email="true"` highlight, and cross-mail selection; it offers no edit or delete controls.
+- **Event-chain hard limit.** `MAX_EVENT_CHAIN_NODES = 100` is enforced by `LiveEventChainRegistry`, `reconcileEventChains`, `addStandaloneEventNode`, `bindEmailsToChain`, `mergeEventChains`, `createChainFromEmail`, `store.putEventNode`, and Copilot preflight. Over-limit writes raise `EventChainNodeLimitError` with no partial persistence, and Copilot returns a bilingual limit message.
