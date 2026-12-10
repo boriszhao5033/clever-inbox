@@ -153,20 +153,77 @@ function usageTokens(payload: unknown): number {
   return sum > 0 ? Math.round(sum) : 0;
 }
 
-async function recordResponseUsage(response: Response, requestBody: BodyInit | null | undefined, input: RequestInfo | URL): Promise<void> {
-  const text = await response.text();
+interface SseUsage { usageTokens: number; contentChars: number }
+function parseSseUsage(text: string): SseUsage {
+  let usage = 0;
+  let chars = 0;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("data:")) continue;
+    const data = line.slice(5).trim();
+    if (data.length === 0 || data === "[DONE]") continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(data) as unknown; } catch { continue; }
+    if (!isRecord(parsed)) continue;
+    const frameUsage = usageTokens(parsed);
+    if (frameUsage > 0) usage = frameUsage;
+    const choices = parsed["choices"];
+    if (!Array.isArray(choices)) continue;
+    const first = choices[0];
+    if (!isRecord(first)) continue;
+    const delta = first["delta"];
+    if (isRecord(delta) && typeof delta["content"] === "string") { chars += delta["content"].length; continue; }
+    const message = first["message"];
+    if (isRecord(message) && typeof message["content"] === "string") chars += message["content"].length;
+  }
+  return { usageTokens: usage, contentChars: chars };
+}
+async function recordResponseUsage(
+  response: Response,
+  requestBody: BodyInit | null | undefined,
+  input: RequestInfo | URL,
+  signal?: AbortSignal,
+): Promise<void> {
+  const isStream = (() => {
+    try {
+      const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+      return contentType.includes("text/event-stream") || contentType.includes("application/x-ndjson");
+    } catch {
+      return false;
+    }
+  })();
+  const requestChars = typeof requestBody === "string" ? requestBody.length : 0;
   let tokens = 0;
-  try { tokens = usageTokens(JSON.parse(text) as unknown); } catch { tokens = 0; }
-  if (tokens <= 0) {
-    const requestChars = typeof requestBody === "string" ? requestBody.length : 0;
-    tokens = Math.ceil((requestChars + text.length) / 4);
+  if (isStream && response.body !== null && response.body !== undefined) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    try {
+      for (;;) {
+        if (signal?.aborted === true) { await reader.cancel().catch(() => undefined); return; }
+        const chunk = await reader.read();
+        if (chunk.done === true) break;
+        if (chunk.value !== undefined) text += decoder.decode(chunk.value, { stream: true });
+      }
+      text += decoder.decode();
+    } catch {
+      try { await reader.cancel(); } catch { /* already closed */ }
+    } finally {
+      try { reader.releaseLock(); } catch { /* already released */ }
+    }
+    if (signal?.aborted === true) return;
+    const parsed = parseSseUsage(text);
+    tokens = parsed.usageTokens > 0 ? parsed.usageTokens : Math.ceil((requestChars + parsed.contentChars) / 4);
+  } else {
+    const text = await response.text();
+    try { tokens = usageTokens(JSON.parse(text) as unknown); } catch { tokens = 0; }
+    if (tokens <= 0) tokens = Math.ceil((requestChars + text.length) / 4);
   }
   if (tokens > 0) {
     tokenActions.recordTokens(tokens);
     recordGovernorTokenUsage(input, tokens);
   }
 }
-
 const watchdogHeartbeatListeners = new Set<() => void>();
 
 export function registerWatchdogHeartbeat(fn: () => void): () => void {
@@ -194,7 +251,7 @@ export const monitoredFetch: typeof fetch = markGovernedFetch(async (input: Requ
     notifyWatchdogHeartbeat();
     if (response.ok) {
       llmSuccessCount += 1;
-      void recordResponseUsage(response.clone(), init?.body, input).catch(() => undefined);
+      void recordResponseUsage(response.clone(), init?.body, input, init?.signal ?? undefined).catch(() => undefined);
     }
     return response;
   } catch (error) {

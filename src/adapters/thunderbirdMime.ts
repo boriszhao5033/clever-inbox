@@ -40,6 +40,11 @@ export interface ExtractedMimeResult extends ExtractedMimeParts {
   cidMap: Record<string, string>;
   ingestionStatus: IngestionStatus;
   bodySchemaVersion: 2;
+  inReplyTo?: string;
+  references?: readonly string[];
+  listUnsubscribe?: boolean;
+  autoSubmitted?: boolean;
+  threadRootKey?: string;
 }
 
 export const LARGE_IMAGE_BYTES = 15 * 1024;

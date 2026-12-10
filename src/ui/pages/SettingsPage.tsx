@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { uiT, type LocaleCode, type UiKey } from "../../index";
 import { AccountAiDateSection } from "../components/AccountAiDateSection";
+import { BatchAcceleratorPoolSection } from "../components/BatchAcceleratorPoolSection";
 import { ConfigCheckpointsSection } from "../components/ConfigCheckpointsSection";
 import { GeneralPrefsSection } from "../components/GeneralPrefsSection";
 import { KeyFileDropzone } from "../components/KeyFileDropzone";
@@ -176,10 +177,18 @@ export function SettingsPage({ locale }: SettingsPageProps) {
         <div className="space-y-4">
           <NamedKeysSection locale={locale} />
           <KeyFileDropzone locale={locale} />
+          <BatchAcceleratorPoolSection locale={locale} />
         </div>
       );
     }
-    if (visibleTab === "models") return <SlotConfigSection locale={locale} />;
+    if (visibleTab === "models") {
+      return (
+        <div className="space-y-4">
+          <SlotConfigSection locale={locale} />
+          <BatchAcceleratorPoolSection locale={locale} />
+        </div>
+      );
+    }
     if (visibleTab === "prompts") {
       return (
         <div className="space-y-4">

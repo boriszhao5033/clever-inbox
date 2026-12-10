@@ -1,9 +1,15 @@
-# Clever Inbox — v0.1.12 Handover Update / v0.1.12 交接更新
+# Clever Inbox — v0.1.13 Handover Update / v0.1.13 交接更新
 
-> **v0.1.12 update / v0.1.12 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.12 with the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.12，包含完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.13 update / v0.1.13 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.13 with a dual-mode maximum-throughput engine, a dual-signature audit funnel, hard-interrupt pause, incremental loading, and the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.13，包含双模式极限吞吐引擎、双签名查验漏斗、硬中断暂停、增量加载与完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
 
-## v0.1.12 Delta / v0.1.12 增量说明
+## v0.1.13 Delta / v0.1.13 增量说明
+
+**v0.1.13 delta / v0.1.13 增量：** The pipeline gains a dual-mode maximum-throughput engine: zero-CoT parameters are injected per endpoint and a rejected field is stripped once on HTTP 400/422; Stage-1 system prompts stay byte-identical with single-flight canary warmup; `callStreamingNdjsonLLM` parses single-character-key NDJSON line by line; `verifyEmailFactAnchors` blocks numeric hallucinations and untranslated English with single-email isolation reruns; `emailDehydrator` pre-structures RFC 5322 headers, dehydrates off the main thread, and clones identical broadcast mail; `BbrConcurrencyPool` adapts concurrency while the optional `batchAcceleratorPool` stores up to two masked endpoints with one-way local keys; `reduceCandidateEventChains` merges synonymous chains under the 100-node cap; `WriteBehindFlusher` coalesces ~400ms commits under the run-epoch fence. Mode B `computeDualRepairSignatures` yields `stage1_sig`/`stage2_sig` for the three-tier audit funnel; `TaskAbortRegistry` aborts in-flight streams on pause in under ~50ms and commits each email atomically on resume. The Rules tag pool and matched mail and the Project event chains load incrementally on scroll. Packaging produces `clever-inbox-v0.1.13.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+**v0.1.13 增量：** 流水线新增双模式极限吞吐引擎：按端点注入 Zero-CoT 参数，HTTP 400/422 时一次性剥离被拒字段；初筛系统提示词保持字节恒定并配合单飞金丝雀预热；`callStreamingNdjsonLLM` 逐行解析单字符键 NDJSON；`verifyEmailFactAnchors` 拦截数字幻觉与未翻译英文并支持单封隔离重跑；`emailDehydrator` 预构图 RFC 5322 头、在主线程外零损脱水并克隆相同广播邮件；`BbrConcurrencyPool` 自适应并发，可选 `batchAcceleratorPool` 保存至多两个密钥单向本地保存的掩码端点；`reduceCandidateEventChains` 在 100 节点上限内归并同义链；`WriteBehindFlusher` 在运行世代栅栏内约 400ms 合并刷盘。Mode B 的 `computeDualRepairSignatures` 产出 `stage1_sig`/`stage2_sig` 支撑三级查验漏斗；`TaskAbortRegistry` 在暂停时约 50ms 内中断在途流并整封原子落库。规则页标签池与匹配邮件、专项追踪事件链随滚动增量加载。打包产物为 `clever-inbox-v0.1.13.xpi`；源码清点报告为 `docs/AI_REACHABILITY_REPORT.zh-CN.md`。
+
+### Carried over from v0.1.12 / 延续自 v0.1.12
 
 **v0.1.12 delta / v0.1.12 增量：** In-place web-layout translation (`src/ui/services/htmlDomTranslation.ts`) keeps pictures, tables, styles, and anchor targets while replacing readable text and link labels, and treats malicious translated output as inert text. The detail toolbar keeps Original / Translated / Bilingual across Clean Layout, web layout, and plain text, with a target-language picker, cached reads, and Retranslate. Home fills the visible screen height, supports Pin to Top, bottom drag-to-stretch, and reset. The right summary pane folds to a 40px rail. Related Mail gains a read-only Event Chain tab. `MAX_EVENT_CHAIN_NODES = 100` is enforced across the live registry, reconciliation, manual nodes, binding, merging, chain creation, direct writes, and Copilot preflight with no dirty writes. Packaging produces `clever-inbox-v0.1.12.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
 
@@ -24,7 +30,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.12 Evolution / 演进
+### v0.1.1 → v0.1.13 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -40,6 +46,7 @@
 | v0.1.10 | Phase 5.9: factory prompt migration and factory-update banner, Stage 1 fast-track with zero Stage 2 calls, contextual chain recall, turbo rate governor, live Data Repair remount, dual-mode event chains with manage/split/merge/clean and full Copilot undo, and 50-card incremental inbox rendering for large mailboxes. |
 | v0.1.11 | Phase 5.10: prompt factory v4, truncation-salvage throughput and per-email Markdown budget trimming, single-writer `LiveEventChainRegistry` with `org:topic` affinity locks and noise gating, a `runEpoch` generation cancellation fence, unified `computeRepairPromptSignature` zero-request skips, Stage 1→Stage 2 streaming, decoupled cooldown/timeout, `structuredCache` LRU and sliding-window backpressure, and a DEV-only web harness with zero production DCE residue. |
 | v0.1.12 | Phase 5.10.1: in-place web-layout translation, persistent Original / Translated / Bilingual detail toolbar, full-screen Home workspace with Pin to Top and drag-to-stretch, collapsible right summary rail, read-only Event Chain tab, and the `MAX_EVENT_CHAIN_NODES = 100` hard limit across live updates, reconciliation, service writes, and Copilot proposals. |
+| v0.1.13 | Phase 5.11: dual-mode maximum-throughput engine (zero-CoT injection, byte-identical prefix cache with single-flight canary warmup, line-by-line streaming NDJSON), sub-ms fact anchors with single-email isolation, RFC 5322 pre-structuring with zero-loss dehydration and broadcast clone, BBR adaptive concurrency and an optional masked accelerator pool, lock-free Map-Reduce chains, ~400ms write-behind flush, Mode B `stage1_sig`/`stage2_sig` three-tier audit funnel, `<50ms` `TaskAbortRegistry` hard-interrupt pause with atomic commit, and incremental scroll loading for Rules tags and project chains. |
 
 ### Current Source Tree / 当前源码目录树
 

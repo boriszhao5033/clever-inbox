@@ -272,8 +272,10 @@ export async function inspectAndCleanStoreTags(
     }
   }
   if (opts?.dryRun !== true) {
-    if (orphanItemIds.length > 0) await store.items.bulkDelete(orphanItemIds);
-    if (changedItems.length > 0) await store.items.bulkPut(changedItems);
+    await store.transaction("rw", store.items, async () => {
+      if (orphanItemIds.length > 0) await store.items.bulkDelete(orphanItemIds);
+      if (changedItems.length > 0) await store.items.bulkPut(changedItems);
+    });
   }
   const seen = new Set<string>();
   const activeTags: string[] = [];

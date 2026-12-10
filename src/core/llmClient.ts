@@ -1,6 +1,7 @@
 import { jsonrepair } from "jsonrepair";
 import type { z } from "zod";
 import type { ModelSlotConfig } from "../types/config";
+import { registerStreamReaderCancel } from "./runEpoch";
 
 export type ChatContentPart =
   | { type: "text"; text: string }
@@ -11,6 +12,8 @@ export interface ChatMessage {
   content: string | readonly ChatContentPart[];
 }
 
+export type ThinkingMode = "disabled" | "enabled" | "default";
+
 export interface LLMClientOptions {
   fetchImpl?: typeof fetch;
   baseBackoffMs?: number;
@@ -18,6 +21,10 @@ export interface LLMClientOptions {
   temperature?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Zero-CoT control. Only injected when explicitly disabled/enabled. */
+  thinkingMode?: ThinkingMode;
+  /** Ask the endpoint for a streaming response (SSE / NDJSON). Defaults to false. */
+  stream?: boolean;
 }
 
 export class LLMHttpError extends Error {
@@ -65,6 +72,10 @@ function isTimeoutError(error: unknown): boolean {
 }
 
 function abortError(): Error { const error = new Error("LLM request aborted"); error.name = "LLMAbortError"; return error; }
+
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -180,6 +191,18 @@ function extractAssistantContent(body: unknown): string | undefined {
   return normalizeContent(message["content"]);
 }
 
+function extractDeltaContent(body: unknown): string | undefined {
+  if (!isRecord(body)) return undefined;
+  const choices = body["choices"];
+  if (!isArray(choices)) return undefined;
+  const first = choices[0];
+  if (!isRecord(first)) return undefined;
+  const delta = first["delta"];
+  if (!isRecord(delta)) return undefined;
+  const content = delta["content"];
+  return typeof content === "string" ? content : undefined;
+}
+
 function isRetryableStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status < 600);
 }
@@ -191,6 +214,57 @@ function backoffDelay(attempt: number, baseBackoffMs: number): number {
 function wait(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/* ------------------------------------------------------------------ */
+/* Adaptive zero-thinking capability cache                            */
+/* ------------------------------------------------------------------ */
+
+const endpointCapabilityCache = new Map<string, boolean>();
+
+function endpointCacheKey(baseUrl: string, model: string): string {
+  return `${baseUrl.replace(/\/+$/, "").toLowerCase()}::${model.toLowerCase()}`;
+}
+
+/** True unless the endpoint has previously rejected (400/422) a thinking field. */
+export function getEndpointZeroThinkingSupport(baseUrl: string, model: string): boolean {
+  return endpointCapabilityCache.get(endpointCacheKey(baseUrl, model)) !== false;
+}
+
+export function resetEndpointCapabilityCache(): void {
+  endpointCapabilityCache.clear();
+}
+
+function markEndpointZeroThinkingUnsupported(baseUrl: string, model: string): void {
+  endpointCapabilityCache.set(endpointCacheKey(baseUrl, model), false);
+}
+
+interface ThinkingFieldPlan {
+  fields: Record<string, unknown>;
+  omitTemperature: boolean;
+}
+
+function resolveThinkingFields(slot: ModelSlotConfig, mode: ThinkingMode | undefined): ThinkingFieldPlan | null {
+  if (mode === undefined || mode === "default") return null;
+  const disabled = mode === "disabled";
+  if (disabled && getEndpointZeroThinkingSupport(slot.baseUrl, slot.model) === false) return null;
+  const lowerModel = slot.model.toLowerCase();
+  const lowerBase = slot.baseUrl.toLowerCase();
+  const isDeepseek = lowerModel.includes("deepseek") || lowerBase.includes("deepseek");
+  const isGemini = lowerModel.includes("gemini") || lowerBase.includes("googleapis");
+  if (isDeepseek) {
+    return disabled
+      ? { fields: { thinking: { type: "disabled" }, temperature: 0.1 }, omitTemperature: false }
+      : { fields: { thinking: { type: "enabled" } }, omitTemperature: true };
+  }
+  if (isGemini) {
+    return disabled
+      ? { fields: { thinkingConfig: { thinkingBudget: 0 } }, omitTemperature: false }
+      : { fields: { thinkingConfig: { thinkingBudget: 2048 } }, omitTemperature: false };
+  }
+  return disabled
+    ? { fields: { reasoning_effort: "none" }, omitTemperature: false }
+    : { fields: { reasoning_effort: "medium" }, omitTemperature: false };
 }
 
 export async function callTextLLM(
@@ -210,6 +284,7 @@ export async function callTextLLM(
     Authorization: `Bearer ${slot.apiKey}`,
   };
   let jsonMode = opts?.jsonMode === true;
+  let thinkingMode: ThinkingMode | undefined = opts?.thinkingMode;
   let attempts = 0;
   let response: Response | undefined;
   let lastTimeoutSignal: AbortSignal | undefined;
@@ -224,16 +299,16 @@ export async function callTextLLM(
         ? timeoutSignal
         : AbortSignal.any([externalSignal, timeoutSignal as AbortSignal]);
     lastTimeoutSignal = timeoutSignal;
+    const plan = resolveThinkingFields(slot, thinkingMode);
+    const body: Record<string, unknown> = { model: slot.model, messages };
+    if (plan === null || !plan.omitTemperature) body["temperature"] = temperature;
+    if (jsonMode) body["response_format"] = { type: "json_object" };
+    if (plan !== null) Object.assign(body, plan.fields);
     const requestInit: RequestInit = {
       method: "POST",
       headers,
       ...(signal === undefined ? {} : { signal }),
-      body: JSON.stringify({
-        model: slot.model,
-        messages,
-        temperature,
-        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-      }),
+      body: JSON.stringify(body),
     };
     try {
       current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, timeoutMs) : requestInit);
@@ -254,6 +329,12 @@ export async function callTextLLM(
         continue;
       }
       throw new Error("LLM request failed after retries: network error");
+    }
+
+    if ((current.status === 400 || current.status === 422) && plan !== null) {
+      markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
+      thinkingMode = undefined;
+      continue;
     }
 
     if (current.status === 400 && jsonMode) {
@@ -339,4 +420,300 @@ export async function callStructuredLLM<T>(
     `Structured output validation failed after retry: ${errorSummary}`,
     redactSecret(secondRaw, slot.apiKey),
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Streaming NDJSON caller                                            */
+/* ------------------------------------------------------------------ */
+
+export interface StreamingNdjsonOptions extends LLMClientOptions {
+  /** Fired for every fully-parsed object/line, in arrival order. */
+  onObject?: (obj: unknown, lineIndex: number) => void;
+  /** Optional epoch; a stream reader cancel callback is registered for it. */
+  epoch?: number;
+}
+
+export interface StreamingNdjsonResult {
+  objects: unknown[];
+  rawText: string;
+  partialDisconnect: boolean;
+}
+
+function readContentType(response: Response): string {
+  try {
+    const headers: Headers | undefined = response.headers;
+    if (headers === undefined || headers === null) return "";
+    return (headers.get("content-type") ?? "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function parseNdjsonObjectLine(rawLine: string): unknown {
+  let line = rawLine.replace(/\r$/, "").trim();
+  if (line.length === 0 || line === "[DONE]") return undefined;
+  if (line.startsWith("data:")) {
+    line = line.slice(5).trim();
+    if (line.length === 0 || line === "[DONE]") return undefined;
+  }
+  if (line.startsWith("```")) {
+    line = line.replace(/^```[a-zA-Z0-9_-]*\s*/, "").replace(/```$/, "").trim();
+    if (line.length === 0) return undefined;
+  }
+  if (!(line.startsWith("{") || line.startsWith("["))) return undefined;
+  return tryParseLooseObject(line);
+}
+
+function emitParsedObject(parsed: unknown, emit: (obj: unknown) => void): boolean {
+  if (isArray(parsed)) {
+    let reached = false;
+    for (const item of parsed) { emit(item); reached = true; }
+    return reached;
+  }
+  if (isRecord(parsed) && isArray(parsed["results"])) {
+    let reached = false;
+    for (const item of parsed["results"]) { emit(item); reached = true; }
+    return reached;
+  }
+  if (parsed !== undefined) { emit(parsed); return true; }
+  return false;
+}
+
+async function readStreamingNdjson(
+  response: Response,
+  contentType: string,
+  requestSignal: AbortSignal | undefined,
+  externalSignal: AbortSignal | undefined,
+  epoch: number | undefined,
+  onObject: StreamingNdjsonOptions["onObject"],
+): Promise<StreamingNdjsonResult> {
+  const objects: unknown[] = [];
+  let rawText = "";
+  let lineIndex = 0;
+  const emit = (obj: unknown): void => {
+    objects.push(obj);
+    if (onObject !== undefined) {
+      try { onObject(obj, lineIndex); } catch { /* consumer callback must never break parsing */ }
+    }
+    lineIndex += 1;
+  };
+  const isEventStream = contentType.includes("text/event-stream");
+  let lineCarry = "";
+  let contentCarry = "";
+  let streamedContent = "";
+  let partialDisconnect = false;
+
+  const handleResultLine = (line: string): void => {
+    const parsed = parseNdjsonObjectLine(line);
+    if (parsed !== undefined) emitParsedObject(parsed, emit);
+  };
+
+  const flushContent = (final: boolean): void => {
+    let newlineIndex = contentCarry.indexOf("\n");
+    while (newlineIndex >= 0) {
+      const line = contentCarry.slice(0, newlineIndex);
+      contentCarry = contentCarry.slice(newlineIndex + 1);
+      if (line.trim().length > 0) handleResultLine(line);
+      newlineIndex = contentCarry.indexOf("\n");
+    }
+    if (final && contentCarry.trim().length > 0) {
+      handleResultLine(contentCarry);
+      contentCarry = "";
+    }
+  };
+
+  const processFrameLine = (rawLine: string): void => {
+    const line = rawLine.replace(/\r$/, "");
+    if (!isEventStream) {
+      if (line.trim().length === 0) return;
+      handleResultLine(line);
+      return;
+    }
+    const trimmed = line.trim();
+    if (trimmed.length === 0 || trimmed.startsWith(":")) return;
+    if (!trimmed.startsWith("data:")) return;
+    const data = trimmed.slice(5).trim();
+    if (data.length === 0 || data === "[DONE]") return;
+    const parsed = tryParseLooseObject(data);
+    if (parsed === undefined) { handleResultLine(data); return; }
+    const delta = extractDeltaContent(parsed);
+    if (delta !== undefined) { streamedContent += delta; contentCarry += delta; flushContent(false); return; }
+    const messageContent = extractAssistantContent(parsed);
+    if (messageContent !== undefined) { streamedContent += messageContent; contentCarry += messageContent; flushContent(false); return; }
+    emitParsedObject(parsed, emit);
+  };
+
+  const body = response.body;
+  if (body === null || body === undefined) {
+    return { objects, rawText, partialDisconnect: false };
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const cancelReader = (): void => { void reader.cancel().catch(() => undefined); };
+  const registration = epoch === undefined ? undefined : registerStreamReaderCancel(epoch, cancelReader);
+  externalSignal?.addEventListener("abort", cancelReader, { once: true });
+
+  try {
+    for (;;) {
+      if (externalSignal?.aborted === true) {
+        cancelReader();
+        throw abortError();
+      }
+      const chunk = await reader.read();
+      if (chunk.done === true) break;
+      const value = chunk.value;
+      if (value === undefined) continue;
+      const text = decoder.decode(value, { stream: true });
+      rawText += text;
+      lineCarry += text;
+      let newlineIndex = lineCarry.indexOf("\n");
+      while (newlineIndex >= 0) {
+        const rawLine = lineCarry.slice(0, newlineIndex);
+        lineCarry = lineCarry.slice(newlineIndex + 1);
+        processFrameLine(rawLine);
+        newlineIndex = lineCarry.indexOf("\n");
+      }
+    }
+    if (lineCarry.trim().length > 0) processFrameLine(lineCarry);
+    if (contentCarry.trim().length > 0) flushContent(true);
+    if (streamedContent.trim().length > 0) {
+      const fenced = /\x60\x60\x60(?:json)?\s*([\s\S]*?)\x60\x60\x60/i.exec(streamedContent)?.[1]?.trim();
+      const whole = tryParseLooseObject(fenced !== undefined && fenced.length > 0 ? fenced : streamedContent);
+      if (whole !== undefined) {
+        emitParsedObject(whole, (candidate) => {
+          const key = JSON.stringify(candidate);
+          if (objects.some((existing) => JSON.stringify(existing) === key)) return;
+          emit(candidate);
+        });
+      }
+    }
+    if (isSignalAborted(externalSignal)) throw abortError();
+  } catch (error) {
+    if (externalSignal?.aborted === true) {
+      cancelReader();
+      throw abortError();
+    }
+    if (objects.length >= 1) {
+      partialDisconnect = true;
+    } else {
+      throw error;
+    }
+  } finally {
+    externalSignal?.removeEventListener("abort", cancelReader);
+    registration?.dispose();
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+  return { objects, rawText, partialDisconnect };
+}
+
+/**
+ * Calls an OpenAI-compatible chat endpoint asking for a streamed response and
+ * parses it as either SSE `data:` frames carrying `choices[0].delta.content` or
+ * a bare newline-delimited JSON byte stream. Falls back transparently to a
+ * normal `application/json` completion (the shape used by existing unit-test
+ * mocks) and to non-streaming when an endpoint rejects `stream: true` (400/422).
+ */
+export async function callStreamingNdjsonLLM(
+  slot: ModelSlotConfig,
+  messages: readonly ChatMessage[],
+  opts?: StreamingNdjsonOptions,
+): Promise<StreamingNdjsonResult> {
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+  const url = `${slot.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const timeoutMs = Math.max(1, opts?.timeoutMs ?? 60_000);
+  const temperature = opts?.temperature ?? 0.1;
+  const externalSignal = opts?.signal;
+  const governed = isGovernedFetch(fetchImpl);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${slot.apiKey}`,
+  };
+  let thinkingMode: ThinkingMode | undefined = opts?.thinkingMode;
+  let useStream = opts?.stream !== false;
+  let includeStreamUsage = true;
+  let response: Response | undefined;
+  const timeoutSignal = governed ? undefined : AbortSignal.timeout(timeoutMs);
+  const requestSignal = governed
+    ? externalSignal
+    : externalSignal === undefined
+      ? timeoutSignal
+      : AbortSignal.any([externalSignal, timeoutSignal as AbortSignal]);
+
+  for (let guard = 0; guard < 6; guard += 1) {
+    const plan = resolveThinkingFields(slot, thinkingMode);
+    const body: Record<string, unknown> = { model: slot.model, messages };
+    if (plan === null || !plan.omitTemperature) body["temperature"] = temperature;
+    if (useStream) {
+      body["stream"] = true;
+      if (includeStreamUsage) body["stream_options"] = { include_usage: true };
+    }
+    if (plan !== null) Object.assign(body, plan.fields);
+    const requestInit: RequestInit = {
+      method: "POST",
+      headers,
+      ...(requestSignal === undefined ? {} : { signal: requestSignal }),
+      body: JSON.stringify(body),
+    };
+    let current: Response;
+    try {
+      current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, timeoutMs) : requestInit);
+    } catch (error) {
+      if (externalSignal?.aborted) throw abortError();
+      if (timeoutSignal?.aborted === true || isTimeoutError(error)) throw new LLMTimeoutError(timeoutMs);
+      throw error;
+    }
+    if ((current.status === 400 || current.status === 422) && plan !== null) {
+      markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
+      thinkingMode = undefined;
+      continue;
+    }
+    if ((current.status === 400 || current.status === 422) && useStream && includeStreamUsage) {
+      includeStreamUsage = false;
+      continue;
+    }
+    if ((current.status === 400 || current.status === 422) && useStream) {
+      useStream = false;
+      continue;
+    }
+    response = current;
+    break;
+  }
+
+  if (response === undefined) throw new Error("LLM request failed");
+  if (!response.ok) throw new LLMHttpError(response.status, `LLM HTTP ${response.status}`);
+
+  const contentType = readContentType(response);
+  const bodyStream = response.body;
+  const canStream = bodyStream !== null && bodyStream !== undefined
+    && (contentType.includes("text/event-stream") || contentType.includes("application/x-ndjson"));
+  if (canStream) {
+    return readStreamingNdjson(response, contentType, requestSignal, externalSignal, opts?.epoch, opts?.onObject);
+  }
+
+  const text = await response.text().catch((error: unknown) => {
+    if (externalSignal?.aborted) throw abortError();
+    if (timeoutSignal?.aborted === true) throw new LLMTimeoutError(timeoutMs);
+    throw error;
+  });
+  const objects: unknown[] = [];
+  let lineIndex = 0;
+  const emit = (obj: unknown): void => {
+    objects.push(obj);
+    if (opts?.onObject !== undefined) {
+      try { opts.onObject(obj, lineIndex); } catch { /* consumer callback must never break parsing */ }
+    }
+    lineIndex += 1;
+  };
+  const envelope = tryParseLooseObject(text);
+  const content = extractAssistantContent(envelope) ?? text;
+  const parsedContent = tryParseLooseObject(content);
+  const emitted = emitParsedObject(parsedContent, emit);
+  if (!emitted) {
+    for (const line of content.split(/\r?\n/)) {
+      if (line.trim().length === 0) continue;
+      const parsedLine = parseNdjsonObjectLine(line);
+      if (parsedLine !== undefined) emitParsedObject(parsedLine, emit);
+    }
+  }
+  return { objects, rawText: text, partialDisconnect: false };
 }

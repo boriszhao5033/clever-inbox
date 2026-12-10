@@ -6,6 +6,7 @@ import {
 } from "../services/runtime";
 import { useTokenTelemetry } from "../state/tokenStore";
 import { useRateGovernorState } from "../services/llmRateGovernor";
+import { useDataRepairState } from "../services/dataRepairEngine";
 import { uiActions, useUiState } from "../state/uiStore";
 import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
 
@@ -43,6 +44,7 @@ export function StatusBar({ locale }: StatusBarProps) {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
   const governor = useRateGovernorState();
+  const repair = useDataRepairState();
   const uiState = useUiState();
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [retryingAll, setRetryingAll] = useState(false);
@@ -154,6 +156,16 @@ export function StatusBar({ locale }: StatusBarProps) {
             <span className="shrink-0 tabular-nums text-[var(--ci-text-muted)]">
               {uiT(locale, "status.progress", { completed: jobState.completed, total: jobState.total })}
             </span>
+            {repair.running ? (
+              <span className="shrink-0 truncate tabular-nums text-[var(--ci-text-muted)]" data-testid="status-data-repair-inflight-heartbeat">
+                {uiT(locale, "data.repairInflightHeartbeat", {
+                  processed: Math.min(repair.totalCandidates, repair.auditedCount + repair.failedCount),
+                  total: repair.totalCandidates,
+                  auditing: repair.inFlightAuditCount,
+                  recleaning: repair.inFlightRecleanCount,
+                })}
+              </span>
+            ) : null}
             {governor.coolingDown && governor.remainingSeconds > 0 ? (
               <span className="truncate text-[var(--ci-warn-text)]" data-testid="status-rate-cooldown">
                 {uiT(locale, "status.rateLimitCooldown", { seconds: governor.remainingSeconds })}

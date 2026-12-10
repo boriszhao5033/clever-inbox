@@ -1,6 +1,6 @@
-# 智件箱 v0.1.12｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v0.1.13｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v0.1.12（Phase 5.10.1）
+> 适用版本：v0.1.13（Phase 5.11）
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -78,6 +78,7 @@
 | **纯图片邮件文字识别内置固定指令** | 固定只读，不开放改写，避免图片内容诱导识别行为。 |
 | **未经人工点击确认卡的静默后台保存或改动** | 所有会改动数据的助手动作都必须先预览、后确认，不能静默生效。 |
 | **单条事件链 100 节点上限与助手单轮最多 5 次连续动作的保护** | 防止单链无限膨胀与单轮失控连续操作。 |
+| **可选批处理并发加速服务的访问密钥明文读取与导出** | 这些附加服务的密钥同样只做本地单向保存，界面与助手只显示掩码状态，无法读取或导出明文，避免被诱导后把数据转发到别处。 |
 
 ### 2.5 🔒 第三档：底层写死不可改——类别 B（当前仅支持界面手动调节，尚未接入内置 AI 的常规功能与设置）
 
@@ -145,6 +146,18 @@
 - 简报历史记录的预览、下载、删除、按时间清理，以及“清除上次简报时间点”。
 - 规则页最近 10 份配置快照的手动浏览与回滚。
 - 设置页配置存档的差异预览、恢复、锁定与删除。
+
+#### 2.5.8 设置页：可选批处理并发加速服务池（含 v0.1.13 新增）
+
+- 新增、编辑、启用或停用、删除至多两个批处理并发加速服务。
+- 为每个加速服务填写名称、服务地址、模型名称与访问密钥。
+- 访问密钥只以掩码状态显示，切换、保存与删除均在界面手动完成。
+
+#### 2.5.9 数据中心、规则页与专项追踪页：在途进度、瞬时暂停与滚动续载（含 v0.1.13 新增）
+
+- 整理与数据修复运行中实时显示正在处理、已完成与排队中的邮件数量。
+- 点击暂停或停止会瞬时生效，正在途中的请求立即中断，尚未处理完的邮件原样保留，之后可一键继续续跑。
+- 规则页标签筛选池与匹配邮件列表、专项追踪页的事件链列表随滚动逐步续载，切换搜索或筛选后回到首批。
 
 ---
 
@@ -270,6 +283,31 @@
 | `src/i18n/uiCopilotEn.ts` / `src/i18n/uiCopilotZh.ts` | 事件链节点上限与计数文案，中英对齐。 | `tests/uiPhase4a.test.tsx` |
 | `tests/phase5101HomeAndTranslation.test.tsx`（新增） | Phase 5.10.1 全量新增能力测试。 | 本文件 |
 | `docs/AI_REACHABILITY_REPORT.zh-CN.md`（重写） | 本报告：客户能力与安全边界清单 + 内部安全审查附表 + v0.1.12 源码索引。 | 文档审阅 |
+
+# 附录：v0.1.13（Phase 5.11）源码变更清点简表
+
+> 本附录记录 Phase 5.11 / v0.1.13 新增与修改文件及测试映射；详细审计结论见上文第一、第二部分。
+
+| 文件 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| `src/core/factAnchorVerifier.ts`（新增） | 亚毫秒事实锚点校验：拦截原文中不存在的金额数字与未翻译英文，并检测高复杂邮件以分流。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/core/emailDehydrator.ts`（新增） | RFC 5322 预构图、正文零损脱水、广播副本去重与「洗一克多」克隆。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/core/bbrConcurrencyPool.ts`（新增） | 仿 BBR 自适应并发池：按吞吐与延迟升降并发，限流与延迟骤升时回退到安全下限。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/core/writeBehindFlusher.ts`（新增） | 约 400ms 合并刷盘，在运行世代栅栏内原子落库，避免晚到写入。 | `tests/phase511HardInterruptPause.test.ts` |
+| `src/ui/services/batchAcceleratorPool.ts`（新增） | 至多两个可选批处理加速端点，密钥单向本地保存，列表仅回显掩码。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/ui/components/BatchAcceleratorPoolSection.tsx`（新增） | 设置页加速服务池界面：新增、编辑、启停、删除与掩码状态。 | `tests/phase511ThroughputAndFunnel.test.ts`、`tests/uiPhase4a.test.tsx` |
+| `src/core/llmClient.ts` | Zero-CoT 参数注入、HTTP 400/422 能力自适应剥离、单字符键流式 NDJSON 逐行解析。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/core/runner.ts` | 字节恒定前缀缓存、单飞金丝雀预热、单封隔离重跑、洗一克多、写后合并刷盘接入。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/core/microBatchPrompts.ts` | 动态批次上下文后置、批次标记中和与流式输出契约。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/core/eventChains.ts` | 无锁 Map-Reduce 建链归并与 100 节点上限保护。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/core/runEpoch.ts` | `TaskAbortRegistry` 任务级硬中断注册与运行世代栅栏。 | `tests/phase511HardInterruptPause.test.ts` |
+| `src/core/repairSignature.ts` | Mode B 双签名 `stage1_sig` / `stage2_sig`。 | `tests/phase511ThroughputAndFunnel.test.ts` |
+| `src/ui/services/dataRepairEngine.ts` | 三级查验漏斗、在途进度显示、瞬时暂停与断点接力。 | `tests/phase511ThroughputAndFunnel.test.ts`、`tests/phase511HardInterruptPause.test.ts` |
+| `src/ui/pages/RulesPage.tsx` | 标签筛选池与匹配邮件随滚动增量加载。 | `tests/phase511DynamicLoading.test.tsx` |
+| `src/ui/pages/ProjectsPage.tsx` | 事件链列表随滚动增量加载。 | `tests/phase511DynamicLoading.test.tsx` |
+| `tests/phase511ThroughputAndFunnel.test.ts`（新增） | Phase 5.11 吞吐、双签名漏斗、建链归并与加速池测试。 | 本文件 |
+| `tests/phase511HardInterruptPause.test.ts`（新增） | Phase 5.11 毫秒级硬中断暂停与断点续跑测试。 | 本文件 |
+| `tests/phase511DynamicLoading.test.tsx`（新增） | Phase 5.11 规则页与专项追踪页增量加载测试。 | 本文件 |
 
 ## 附：最终门禁
 

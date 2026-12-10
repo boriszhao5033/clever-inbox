@@ -1,5 +1,5 @@
 import type { MailAdapter } from "../types/adapter";
-import type { ConfigSnapshot, NamedKeySummary, RulesConfig } from "../types/config";
+import type { ConfigSnapshot, ModelSlotConfig, NamedKeySummary, RulesConfig } from "../types/config";
 import type {
   CoreEngineAPI,
   ExtractedItem,
@@ -28,6 +28,7 @@ export interface CoreEngineDeps {
   llmOptions?: LLMClientOptions;
   initialLocale?: LocaleCode;
   getBootstrapPrompt?: () => string | undefined;
+  getAcceleratorSlots?: () => Promise<readonly ModelSlotConfig[]>;
 }
 
 export function createCoreEngine(deps: CoreEngineDeps): CoreEngineAPI {

@@ -133,7 +133,16 @@ export const uiWorkspaceZh = {
   "rules.historyTitle": "最近配置快照（最多 10 份）",
   "rules.rollback": "回滚此版本",
   "rules.rolledBack": "已恢复至所选版本。",
-  "data.statsApproxSize": "本地约占 {size}",
+  "rules.tagPoolTitle": "按标签筛选",
+  "rules.tagSearchPlaceholder": "搜索标签",
+  "rules.clearTagFilter": "清除标签筛选",
+  "rules.emptyTagPool": "暂无可筛选的标签。",
+  "rules.loadMoreTags": "展开更多标签",
+  "rules.hitCount": "命中 {count} 封",
+  "chains.searchPlaceholder": "搜索事件链名称或状态",
+  "chains.stageFilterAll": "全部阶段",
+  "chains.totalCount": "共 {count} 条事件链",
+  "chains.emptyFiltered": "没有符合当前搜索或阶段筛选的事件链。",  "data.statsApproxSize": "本地约占 {size}",
   "data.statsRules": "分类规则 {count}",
   "data.sliceTitle": "导出范围与筛选条件",
   "data.scopeAll": "全部本地邮件",
@@ -369,5 +378,6 @@ export const uiWorkspaceZh = {
   "data.repairCheckpointChanged": "暂停期间指令或范围已改变，可继续上次进度，或放弃进度重新开始。",
   "data.repairProgressFraction": "{processed} / {total}（{percent}%）",
   "data.repairActiveModels": "查验模型：{audit} · 提取模型：{stage2}",
-  "data.repairActiveModelsUnset": "尚未配置查验模型，开始前请先配置。"
+  "data.repairActiveModelsUnset": "尚未配置查验模型，开始前请先配置。",
+  "data.repairInflightHeartbeat": "已处理 {processed} / {total} · 正在并发查验 {auditing} 封 / 批量重洗 {recleaning} 封"
 } as const;

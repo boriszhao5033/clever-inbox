@@ -176,3 +176,84 @@ export type {
   ExtractedMimeParts, ExtractedMimeResult, TbAttachmentInfo, TbInlineTextPart, TbMimePart,
 } from "./adapters/thunderbirdMime";
 export type { TbAccount, TbFolder, TbGetFullOptions, TbMessageHeader, TbMessagePage, TbMessageQuery } from "./adapters/thunderbird";
+
+/* Phase 5.11 — core engine layer exports */
+
+export {
+  TaskAbortRegistry,
+  getTaskAbortRegistry,
+  beginEpochAbortScope,
+  abortActiveEpoch,
+  getActiveEpochSignal,
+  registerStreamReaderCancel,
+  registerAbortTimer,
+  registerWorkerAbort,
+} from "./core/runEpoch";
+export type { EpochAbortScope, EpochAbortReason, EpochAbortRegistration } from "./core/runEpoch";
+
+export {
+  computeDualRepairSignatures,
+  computeStage1Signature,
+  computeStage2Signature,
+} from "./core/repairSignature";
+export type { DualRepairSignatures } from "./core/repairSignature";
+
+export {
+  callStreamingNdjsonLLM,
+  getEndpointZeroThinkingSupport,
+  resetEndpointCapabilityCache,
+} from "./core/llmClient";
+export type { StreamingNdjsonOptions, StreamingNdjsonResult, ThinkingMode } from "./core/llmClient";
+
+export {
+  verifyEmailFactAnchors,
+  detectHighComplexityEmail,
+  isUntranslatedEnglish,
+} from "./core/factAnchorVerifier";
+export type { FactAnchorResult, FactAnchorFailureReason } from "./core/factAnchorVerifier";
+
+export {
+  dehydrateEmailMarkdown,
+  dehydrateEmailsInWorker,
+  groupIdenticalBroadcastEmails,
+  clusterAndPackStage1Batches,
+  packStage2DynamicBatches,
+  fnv1aHash,
+} from "./core/emailDehydrator";
+export type {
+  DehydratedEmail,
+  DehydrateOptions,
+  DehydratedEmailResult,
+  BroadcastCloneGroup,
+} from "./core/emailDehydrator";
+
+export {
+  buildStandardTagDictionary,
+  decodeCompactTags,
+  buildStage1NdjsonMessages,
+  buildStage2NdjsonMessages,
+  parseStage1BatchOutput,
+  parseStage2BatchOutput,
+} from "./core/microBatchPrompts";
+export type {
+  StandardTagDictionary,
+  NdjsonPromptOptions,
+  ParsedStage1Result,
+  ParsedStage2Result,
+} from "./core/microBatchPrompts";
+
+export {
+  BbrConcurrencyPool,
+  EndpointPoolDispatcher,
+  splitCanaryWarmup,
+  runSingleFlightCanaryWarmup,
+  shouldTailHedge,
+  runWithTailHedge,
+} from "./core/bbrConcurrencyPool";
+export type { BbrPoolOptions, EndpointHealth, CanarySplit, TailHedgeInput } from "./core/bbrConcurrencyPool";
+
+export { reduceCandidateEventChains } from "./core/eventChains";
+export type { CandidateEventChain, ReduceCandidateEventChainsOptions } from "./core/eventChains";
+
+export { WriteBehindFlusher } from "./core/writeBehindFlusher";
+export type { WriteBehindBatch, WriteBehindFlusherOptions } from "./core/writeBehindFlusher";

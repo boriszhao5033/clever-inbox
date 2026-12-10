@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.12
+**Version / 版本:** v0.1.13
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -131,6 +131,26 @@ interface PromptPolicyRecord {
 - **Decoupled timing.** The rate-limit cooldown is decoupled from the per-request timeout, so a short cooldown does not abort an in-flight long request.
 - **Cache and backpressure.** `structuredCache` applies an LRU bound plus sliding-window backpressure to keep memory and throughput stable.
 - **DEV-only web harness.** The local web harness scripts under `scripts/` are gated to local development and eliminated from production builds via dead-code elimination, so no harness code ships in the packaged extension.
+
+### 1.12 v0.1.12 Runtime Additions / v0.1.12 运行时新增
+- **In-place web-layout translation.** `src/ui/services/htmlDomTranslation.ts` extracts translatable natural-language blocks, skips style, code, plain amounts, and plain URLs, serializes anchor labels as `[[A0:...]]` placeholders, and rebuilds output with text nodes so untrusted translation payloads cannot become scripts, images, or event handlers. Pictures, tables, styles, and anchor targets are preserved.
+- **Persistent translation toolbar.** `EmailDetailSplitPane` shares translation state with `EmailDetailHeader` across Clean Layout, web layout, and plain text. `email_translations` is keyed by mail, target language, view mode, and content hash; cached reads are instant, and Retranslate forces a fresh write. Slot resolution falls through `email_translate`, `chat`, `tier1`, then `tier2`.
+- **Full-screen Home mail workspace.** `HomePage` defaults to the visible screen height, supports Pin to Top, bottom drag-to-stretch persisted in `ci.home.workspaceHeight`, a 40ms bottom-edge auto-grow timer capped at 2400px, and reset by double-click or button.
+- **Collapsible right summary rail.** The detail right pane collapses to a 40px rail with persisted state `ci.pane.detailRightCollapsed`; the middle detail section fills the width while collapsed.
+- **Read-only related event chain.** The Related Mail panel may expose `Event Chain (N)` with chronologically sorted mail and offline nodes, a `data-current-email="true"` highlight, and cross-mail selection; it offers no edit or delete controls.
+- **Event-chain hard limit.** `MAX_EVENT_CHAIN_NODES = 100` is enforced by `LiveEventChainRegistry`, `reconcileEventChains`, `addStandaloneEventNode`, `bindEmailsToChain`, `mergeEventChains`, `createChainFromEmail`, `store.putEventNode`, and Copilot preflight. Over-limit writes raise `EventChainNodeLimitError` with no partial persistence, and Copilot returns a bilingual limit message.
+
+### 1.13 v0.1.13 Runtime Additions / v0.1.13 运行时新增
+
+- **Dual-mode maximum-throughput engine.** A zero-CoT lane disables or neutralizes reasoning per endpoint (DeepSeek `thinking`, Gemini `thinkingConfig.thinkingBudget = 0`, OpenAI-compatible `reasoning_effort: "none"`), remembers each endpoint's capability, and strips a rejected thinking field once on HTTP 400/422 without resending it. Stage-1 system prompts stay byte-identical so the provider prefix cache is reused; a single-flight canary warms the cache before the rest of the wave starts; dynamic batch context is appended after the untrusted-email fence; and Stage 1 streams single-character-key NDJSON objects parsed line by line, so a mid-stream disconnect keeps every complete line and reruns only the missing emails.
+- **Sub-millisecond fact anchors with single-email isolation.** `verifyEmailFactAnchors` rejects numeric hallucinations (an amount absent from the source text) and untranslated English in non-English output. A contaminated Stage 2 result is re-driven through a batch-size-one channel so sibling messages pass untouched.
+- **RFC 5322 pre-structuring, zero-loss dehydration, and broadcast clone.** `emailDehydrator` builds deterministic headers and body digests, dehydrates bodies off the main thread, and detects identical broadcast copies so one model pass is cloned to each sibling recipient without extra calls ("wash once, fan out").
+- **BBR concurrency and an optional accelerator pool.** `BbrConcurrencyPool` ramps concurrency while latency stays healthy and backs off on latency collapse or rate limiting. `batchAcceleratorPool` stores up to two optional batch accelerator endpoints whose keys are one-way local writes; `listMaskedAcceleratorEndpoints` returns mask-only status with no key material.
+- **Lock-free Map-Reduce chain building.** `reduceCandidateEventChains` merges synonymous candidates by organization and topic, keeps strict time order, caps at `MAX_EVENT_CHAIN_NODES = 100`, drops receipt/OTP noise, and preserves manual chains.
+- **400ms write-behind flush.** `WriteBehindFlusher` coalesces committed email and item batches on an approximately 400ms interval under the run-epoch fence, so cancelled or superseded runs never persist late writes.
+- **Mode B dual signatures and the three-tier audit funnel.** `computeDualRepairSignatures` yields `stage1_sig` and `stage2_sig`. Data repair skips untouched fast-track mail, reruns only Stage 2 for deep-rule mail after a Stage-2-only change, and packs up to 28 audit candidates into one streaming request whose Stage 1 and Stage 2 consumers rewrite concurrently.
+- **Hard-interrupt pause.** `TaskAbortRegistry` aborts every in-flight stream on pause in under ~50ms, restores originals, persists pending ids, and commits each email atomically on resume.
+- **Dynamic incremental loading.** The Rules page tag pool and matched-mail list and the Project Tracking event-chain list mount the first capped batch and grow on scroll, resetting on search or filter changes.
 
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
@@ -995,11 +1015,3 @@ For ordinary notifications that do not enter deep extraction, the pipeline creat
 ---
 
 *End of AI interface specification. / AI 接口规范总纲结束。*
-
-### 1.12 v0.1.12 Runtime Additions / v0.1.12 运行时新增
-- **In-place web-layout translation.** `src/ui/services/htmlDomTranslation.ts` extracts translatable natural-language blocks, skips style, code, plain amounts, and plain URLs, serializes anchor labels as `[[A0:...]]` placeholders, and rebuilds output with text nodes so untrusted translation payloads cannot become scripts, images, or event handlers. Pictures, tables, styles, and anchor targets are preserved.
-- **Persistent translation toolbar.** `EmailDetailSplitPane` shares translation state with `EmailDetailHeader` across Clean Layout, web layout, and plain text. `email_translations` is keyed by mail, target language, view mode, and content hash; cached reads are instant, and Retranslate forces a fresh write. Slot resolution falls through `email_translate`, `chat`, `tier1`, then `tier2`.
-- **Full-screen Home mail workspace.** `HomePage` defaults to the visible screen height, supports Pin to Top, bottom drag-to-stretch persisted in `ci.home.workspaceHeight`, a 40ms bottom-edge auto-grow timer capped at 2400px, and reset by double-click or button.
-- **Collapsible right summary rail.** The detail right pane collapses to a 40px rail with persisted state `ci.pane.detailRightCollapsed`; the middle detail section fills the width while collapsed.
-- **Read-only related event chain.** The Related Mail panel may expose `Event Chain (N)` with chronologically sorted mail and offline nodes, a `data-current-email="true"` highlight, and cross-mail selection; it offers no edit or delete controls.
-- **Event-chain hard limit.** `MAX_EVENT_CHAIN_NODES = 100` is enforced by `LiveEventChainRegistry`, `reconcileEventChains`, `addStandaloneEventNode`, `bindEmailsToChain`, `mergeEventChains`, `createChainFromEmail`, `store.putEventNode`, and Copilot preflight. Over-limit writes raise `EventChainNodeLimitError` with no partial persistence, and Copilot returns a bilingual limit message.

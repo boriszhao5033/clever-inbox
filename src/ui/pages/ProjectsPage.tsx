@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useRef, useState } from "react";
 import {
   CANONICAL_EVENT_STAGES,
   computeProjectEffectiveStatus,
@@ -14,6 +13,7 @@ import {
   type ExtractedItem,
   type LocaleCode,
   type ProjectEffectiveStatus,
+  type Rule,
   type StoredEmail,
 } from "../../index";
 import { EventChainListPanel } from "../components/EventChainListPanel";
@@ -34,10 +34,11 @@ import {
   sortEventNodesChronologically,
   type JunkEventChainPreview,
 } from "../services/eventChainService";
-import { queries, store, updateGlobalPreferences } from "../services/runtime";
-import { mergeEmailItemsWithOverride, useManualOverrides } from "../state/manualOverrideStore";
+import { store, updateGlobalPreferences } from "../services/runtime";
 import { projectActions, resolveProjectEmails, useProjectState } from "../state/projectStore";
+import { refreshWorkspaceLiveStore, useMergedWorkspaceItems, useWorkspaceLiveData } from "../state/workspaceLiveStore";
 import { uiActions, useUiState } from "../state/uiStore";
+export { CHAINS_PAGE_CHUNK_SIZE } from "../components/EventChainListPanel";
 
 type ProjectView = "chains" | "timeline" | "comparison";
 export interface ProjectsPageProps { locale: LocaleCode; }
@@ -47,14 +48,10 @@ const TAB = "ci-seg-btn";
 const FREE_CHAINS_ID = "__free_chains__";
 
 export function ProjectsPage({ locale }: ProjectsPageProps) {
-  const emails = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
-  const items = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
-  const config = useLiveQuery(() => queries.getConfig(), []);
-  const chainRows = useLiveQuery(() => store.event_chains.toArray(), []);
-  const nodeRows = useLiveQuery(() => store.event_nodes.toArray(), []);
+  const workspace = useWorkspaceLiveData();
+  const { itemsByEmail } = useMergedWorkspaceItems();
   const projects = useProjectState();
   const uiState = useUiState();
-  const overrides = useManualOverrides();
   const [view, setView] = useState<ProjectView>("chains");
   const [activeId, setActiveId] = useState<string | null>(() => uiState.viewportContext.active_project_id);
   const [showAdjust, setShowAdjust] = useState(false);
@@ -68,7 +65,10 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   const [quickNote, setQuickNote] = useState("");
   const [junkPreview, setJunkPreview] = useState<JunkEventChainPreview[] | null>(null);
   const [, setRevision] = useState(0);
-  const onChanged = (): void => { setRevision((value) => value + 1); };
+  const onChanged = (): void => {
+    setRevision((value) => value + 1);
+    void refreshWorkspaceLiveStore();
+  };
 
   useEffect(() => {
     if (activeId === FREE_CHAINS_ID) return;
@@ -83,18 +83,19 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
     setSetDraft(active?.setName ?? "");
   }, [activeId, projects]);
 
-  if (emails === undefined || items === undefined || config === undefined || chainRows === undefined || nodeRows === undefined) {
+  if (workspace === undefined) {
     return <main className="flex h-full items-center justify-center bg-[var(--ci-bg-canvas)] text-xs text-[var(--ci-text-muted)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</main>;
   }
 
-  const outputLanguage = config.global.output_language;
-  const rawByEmail = new Map<string, ExtractedItem[]>();
-  for (const item of items) {
-    const existing = rawByEmail.get(item.emailId);
-    if (existing === undefined) rawByEmail.set(item.emailId, [item]); else existing.push(item);
+  const emails = workspace.emails;
+  const items = workspace.items;
+  const config = workspace.config;
+  const chainRows = workspace.eventChains;
+  const nodeRows = workspace.eventNodes;
+  if (config === undefined) {
+    return <main className="flex h-full items-center justify-center bg-[var(--ci-bg-canvas)] text-xs text-[var(--ci-text-muted)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</main>;
   }
-  const itemsByEmail = new Map<string, ExtractedItem[]>();
-  for (const email of emails) itemsByEmail.set(email.id, mergeEmailItemsWithOverride(email, rawByEmail.get(email.id) ?? [], overrides[email.id]));
+  const outputLanguage = config.global.output_language;
   const emailsById = new Map<string, StoredEmail>();
   for (const email of emails) emailsById.set(email.id, email);
   const rules = config.rules;
@@ -289,6 +290,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                 emailsById={emailsById}
                 sortMode={sortMode}
                 viewProjectId={null}
+                chainMode={config.global.event_chain_mode}
                 onChanged={onChanged}
               />
             </div>
@@ -362,42 +364,20 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                   sortMode={sortMode}
                   viewProjectId={project.id}
                   outputLanguage={outputLanguage}
+                  chainMode={config.global.event_chain_mode}
                   onChanged={onChanged}
                 />
               ) : (
                 linkedEmails.length === 0 ? (
                   <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "projects.emptyTimeline")}</p>
                 ) : (
-                  <div className="flex flex-col gap-2">
-                    {linkedEmails.map((email) => {
-                      const emailItems = itemsByEmail.get(email.id) ?? [];
-                      const primary = emailItems[0];
-                      const date = new Date(email.receivedAt).toLocaleDateString(locale);
-                      return (
-                        <article key={email.id} className="border border-[var(--ci-border-default)] p-3 dark:border-[var(--ci-border-default)]">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ci-text-muted)]">
-                            <span>{date}</span>
-                            <span className="truncate">{email.sender}</span>
-                          </div>
-                          <h2 className="mt-1 text-xs font-semibold">{email.subject}</h2>
-                          <p className="mt-1 text-[11px] leading-5 text-[var(--ci-text-secondary)]">{primary?.summary ?? email.cleanMarkdown.slice(0, 180)}</p>
-                          <div className="mt-2 flex flex-wrap items-center gap-1">
-                            <TagBadgeGroup rules={rules} ruleIds={emailItems.map((item) => item.ruleId)} extraTags={[]} locale={locale} />
-                          </div>
-                          {emailItems.slice(0, 1).map((item) => (
-                            <div key={item.id} className="mt-2 flex flex-wrap gap-1">
-                              {Object.entries(item.fields).slice(0, 4).map(([key, value]) => (
-                                <VerifiedFieldPill key={`${item.id}:${key}`} fieldKey={key} label={key} value={value} status={item.verifyMap[key]} locale={locale} />
-                              ))}
-                            </div>
-                          ))}
-                          <div className="mt-2">
-                            <button type="button" onClick={() => viewInInbox(email.id)} className={BUTTON}>{uiT(locale, "rules.inspectInInbox")}</button>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
+                  <ProjectTimeline
+                    locale={locale}
+                    emails={linkedEmails}
+                    itemsByEmail={itemsByEmail}
+                    rules={rules}
+                    onInspect={viewInInbox}
+                  />
                 )
               )}
             </div>
@@ -436,5 +416,93 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
         </div>
       ) : null}
     </main>
+  );
+}
+const TIMELINE_PAGE_CHUNK_SIZE = 35;
+
+interface ProjectTimelineProps {
+  locale: LocaleCode;
+  emails: readonly StoredEmail[];
+  itemsByEmail: ReadonlyMap<string, readonly ExtractedItem[]>;
+  rules: readonly Rule[];
+  onInspect: (emailId: string) => void;
+}
+
+function ProjectTimeline({ locale, emails, itemsByEmail, rules, onInspect }: ProjectTimelineProps) {
+  const [limit, setLimit] = useState(TIMELINE_PAGE_CHUNK_SIZE);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const signature = emails.length === 0 ? "" : `${emails[0]?.id ?? ""}|${emails[emails.length - 1]?.id ?? ""}|${emails.length}`;
+  const loadMore = (): void => {
+    setLimit((current) => (current >= emails.length ? current : Math.min(current + TIMELINE_PAGE_CHUNK_SIZE, emails.length)));
+  };
+  useEffect(() => {
+    setLimit(TIMELINE_PAGE_CHUNK_SIZE);
+    const root = rootRef.current;
+    let node: HTMLElement | null = root?.parentElement ?? null;
+    while (node !== null) {
+      const overflow = window.getComputedStyle(node).overflowY;
+      if (overflow === "auto" || overflow === "scroll" || node.className.includes("overflow-y-auto") || node.className.includes("overflow-auto")) break;
+      node = node.parentElement;
+    }
+    if (node !== null) node.scrollTop = 0;
+  }, [signature]);
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (sentinel === null || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+    }, { rootMargin: "0px 0px 200px 0px" });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [signature, emails.length]);
+  useEffect(() => {
+    let node: HTMLElement | null = rootRef.current?.parentElement ?? null;
+    while (node !== null) {
+      const overflow = window.getComputedStyle(node).overflowY;
+      if (overflow === "auto" || overflow === "scroll" || node.className.includes("overflow-y-auto") || node.className.includes("overflow-auto")) break;
+      node = node.parentElement;
+    }
+    if (node === null) return;
+    const container: HTMLElement = node;
+    const onScroll = (): void => {
+      if (container.scrollHeight - container.scrollTop - container.clientHeight <= 200) loadMore();
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => container.removeEventListener("scroll", onScroll);
+  }, [signature, emails.length]);
+  const visible = emails.slice(0, limit);
+  return (
+    <div ref={rootRef} className="flex flex-col gap-2">
+      {visible.map((email) => {
+        const emailItems = itemsByEmail.get(email.id) ?? [];
+        const primary = emailItems[0];
+        const date = new Date(email.receivedAt).toLocaleDateString(locale);
+        return (
+          <article key={email.id} data-testid="project-timeline-mail-row" className="border border-[var(--ci-border-default)] p-3 dark:border-[var(--ci-border-default)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ci-text-muted)]">
+              <span>{date}</span>
+              <span className="truncate">{email.sender}</span>
+            </div>
+            <h2 className="mt-1 text-xs font-semibold">{email.subject}</h2>
+            <p className="mt-1 text-[11px] leading-5 text-[var(--ci-text-secondary)]">{primary?.summary ?? ""}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              <TagBadgeGroup rules={rules} ruleIds={emailItems.map((item) => item.ruleId)} extraTags={[]} locale={locale} />
+            </div>
+            {emailItems.slice(0, 1).map((item) => (
+              <div key={item.id} className="mt-2 flex flex-wrap gap-1">
+                {Object.entries(item.fields).slice(0, 4).map(([key, value]) => (
+                  <VerifiedFieldPill key={`${item.id}:${key}`} fieldKey={key} label={key} value={value} status={item.verifyMap[key]} locale={locale} />
+                ))}
+              </div>
+            ))}
+            <div className="mt-2">
+              <button type="button" onClick={() => onInspect(email.id)} className={BUTTON}>{uiT(locale, "rules.inspectInInbox")}</button>
+            </div>
+          </article>
+        );
+      })}
+      {visible.length < emails.length ? <div ref={sentinelRef} data-testid="project-timeline-load-more-sentinel" className="h-px w-full" /> : null}
+    </div>
   );
 }

@@ -21,6 +21,12 @@ export interface CleanedEmail {
   otpCode?: string;
   otpSentence?: string;
   isBlockedSender: boolean;
+  inReplyTo?: string;
+  references?: readonly string[];
+  listUnsubscribe?: boolean;
+  autoSubmitted?: boolean;
+  threadRootKey?: string;
+  dehydratedHash?: string;
   attachments: AttachmentMeta[];
 }
 
@@ -40,6 +46,12 @@ export interface StoredEmail extends EmailMeta {
   isIgnored: boolean;
   errorCode?: string;
   errorMsg?: string;
+  inReplyTo?: string;
+  references?: readonly string[];
+  listUnsubscribe?: boolean;
+  autoSubmitted?: boolean;
+  threadRootKey?: string;
+  dehydratedHash?: string;
 }
 
 export type EmailTranslationViewMode = "cleaned" | "raw_html" | "raw_plain";
@@ -142,6 +154,8 @@ export interface SyncProgressEvent {
   completed: number;
   total: number;
   currentEmailId?: string;
+  inFlightStage1?: number;
+  inFlightStage2?: number;
   noticeKey?: I18nKey;
 }
 
@@ -196,6 +210,7 @@ export interface CoreEngineAPI {
     bypassSoftCap?: boolean;
     projectEmailIds?: ReadonlySet<string>;
     repairSignature?: string;
+    dualSignatures?: { combined: string; stage1Sig: string; stage2Sig: string };
     resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
     expectedEpoch?: number;
     scopedEmailIds?: readonly string[];
@@ -207,11 +222,14 @@ export interface CoreEngineAPI {
       onProgress?: (event: SyncProgressEvent) => void;
       projectEmailIds?: ReadonlySet<string>;
       repairSignature?: string;
+    dualSignatures?: { combined: string; stage1Sig: string; stage2Sig: string };
       resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
       skipReconcile?: boolean;
       expectedEpoch?: number;
+      signal?: AbortSignal;
+      onCommittedEmailIds?: (emailIds: readonly string[]) => void;
     }
-  ): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean }>;
+  ): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean; committedEmailIds?: readonly string[] }>;
 
   setIgnored(
     target: { emailIds?: string[]; itemIds?: string[] },

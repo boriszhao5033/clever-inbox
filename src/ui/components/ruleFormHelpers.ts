@@ -1,4 +1,4 @@
-﻿import {
+import {
   uiT,
   type CustomField,
   type DisplayMode,
@@ -125,4 +125,18 @@ export function matchesMailFilters(
 
 export function cloneFields(fields: readonly CustomField[]): CustomField[] {
   return fields.map((field) => ({ ...field }));
+}
+
+export function matchesTagQuery(tag: string, query: string): boolean {
+  const trimmed = query.trim().toLowerCase();
+  return trimmed.length === 0 || tag.toLowerCase().includes(trimmed);
+}
+
+export function emailMatchesTag(
+  emailId: string,
+  selectedTag: string,
+  emailIdsByTag: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (selectedTag.length === 0) return true;
+  return emailIdsByTag.get(selectedTag)?.has(emailId) === true;
 }

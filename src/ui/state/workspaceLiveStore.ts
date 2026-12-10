@@ -56,10 +56,20 @@ const EMPTY_MERGED: MergedWorkspaceItems = Object.freeze({
 
 let snapshot: WorkspaceLiveSnapshot | undefined;
 let pendingData: WorkspaceLiveData | null = null;
+let lastData: WorkspaceLiveData | null = null;
 let lastCommitAt = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let queryTimer: ReturnType<typeof setTimeout> | null = null;
+let lastQueryAt = 0;
+
+interface QueryWaiter {
+  resolve: (data: WorkspaceLiveData) => void;
+  reject: (error: unknown) => void;
+}
+let queryWaiters: QueryWaiter[] = [];
 let busy = false;
 let subscription: { unsubscribe: () => void } | null = null;
+let subscriptionGeneration = 0;
 let jobUnsubscribe: (() => void) | null = null;
 let repairUnsubscribe: (() => void) | null = null;
 let transitionsBound = false;
@@ -133,6 +143,14 @@ function summarizeNamedKeys(
     }));
 }
 
+async function runQueryNow(): Promise<WorkspaceLiveData> {
+  const generation = subscriptionGeneration;
+  lastQueryAt = Date.now();
+  const data = await runQuery();
+  if (generation === subscriptionGeneration) lastData = data;
+  return data;
+}
+
 async function runQuery(): Promise<WorkspaceLiveData> {
   const [emails, items, reports, configRow, namedKeyMetas, namedKeySecrets, eventChains, eventNodes] = await Promise.all([
     runtimeStore.emails.toArray(),
@@ -184,9 +202,51 @@ function emit(): void {
 }
 
 function commitData(data: WorkspaceLiveData): void {
+  lastData = data;
   snapshot = buildSnapshot(data);
   lastCommitAt = Date.now();
   emit();
+}
+
+function resolveQueryWaiters(data: WorkspaceLiveData): void {
+  const waiters = queryWaiters;
+  queryWaiters = [];
+  for (const waiter of waiters) waiter.resolve(data);
+}
+
+async function flushDeferredQuery(): Promise<void> {
+  if (queryWaiters.length === 0) return;
+  try {
+    const data = await runQueryNow();
+    resolveQueryWaiters(data);
+  } catch (error) {
+    const waiters = queryWaiters;
+    queryWaiters = [];
+    for (const waiter of waiters) waiter.reject(error);
+  }
+}
+
+function scheduleDeferredQuery(): void {
+  if (queryTimer !== null || queryWaiters.length === 0) return;
+  const delay = Math.max(0, THROTTLE_MS - (Date.now() - lastQueryAt));
+  queryTimer = setTimeout(() => {
+    queryTimer = null;
+    void flushDeferredQuery();
+  }, delay);
+}
+
+function queryWorkspaceData(): Promise<WorkspaceLiveData> {
+  if (snapshot === undefined || !isBackgroundBusy()) return runQueryNow();
+  return new Promise<WorkspaceLiveData>((resolve, reject) => {
+    queryWaiters.push({ resolve, reject });
+    scheduleDeferredQuery();
+  });
+}
+
+export async function refreshWorkspaceLiveStore(): Promise<void> {
+  const data = await runQueryNow();
+  commitData(data);
+  resolveQueryWaiters(data);
 }
 
 function flushPending(): void {
@@ -224,17 +284,27 @@ function handleBusyTransition(): void {
       clearTimeout(flushTimer);
       flushTimer = null;
     }
+    if (queryTimer !== null) {
+      clearTimeout(queryTimer);
+      queryTimer = null;
+    }
     flushPending();
+    void flushDeferredQuery();
   }
   busy = nextBusy;
 }
 
 function start(): void {
   if (subscription !== null) return;
+  subscriptionGeneration += 1;
+  const generation = subscriptionGeneration;
   busy = isBackgroundBusy();
   try {
-    subscription = liveQuery(runQuery).subscribe({
-      next: (data) => handleData(data),
+    subscription = liveQuery(queryWorkspaceData).subscribe({
+      next: (data) => {
+        if (generation !== subscriptionGeneration) return;
+        handleData(data);
+      },
       error: (error: unknown) => {
         console.error("[CleverInbox]", error);
         subscription = null;
@@ -255,7 +325,18 @@ function stop(): void {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  flushPending();
+  if (queryTimer !== null) {
+    clearTimeout(queryTimer);
+    queryTimer = null;
+  }
+  if (lastData !== null && queryWaiters.length > 0) resolveQueryWaiters(lastData);
+  queryWaiters = [];
+  pendingData = null;
+  lastData = null;
+  snapshot = undefined;
+  subscription?.unsubscribe();
+  subscription = null;
+  subscriptionGeneration += 1;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -339,4 +420,83 @@ export function useMergedWorkspaceItems(): MergedWorkspaceItems {
     pruneMergeCache(validIds);
     return { itemsByEmail, effectiveItems };
   }, [data, overrides]);
+}
+
+export interface WorkspaceTagMetadata {
+  readonly tag: string;
+  readonly count: number;
+}
+
+export interface WorkspaceMetadataIndex {
+  readonly ruleHitCounts: ReadonlyMap<string, number>;
+  readonly unmatchedCount: number;
+  readonly tagPool: readonly WorkspaceTagMetadata[];
+  readonly emailIdsByTag: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+const EMPTY_METADATA_INDEX: WorkspaceMetadataIndex = Object.freeze({
+  ruleHitCounts: new Map<string, number>(),
+  unmatchedCount: 0,
+  tagPool: [],
+  emailIdsByTag: new Map<string, ReadonlySet<string>>(),
+});
+
+function collectExtraTags(item: ExtractedItem): readonly string[] {
+  const raw = item.ext["extra_tags"];
+  if (!Array.isArray(raw)) return [];
+  const tags: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== "string") continue;
+    const tag = value.trim();
+    if (tag.length > 0 && !tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
+}
+
+function buildMetadataIndex(
+  data: WorkspaceLiveData,
+  overrides: Readonly<Record<string, EmailManualOverride>>,
+): WorkspaceMetadataIndex {
+  const rawByEmail = groupItemsByEmail(data.items);
+  const ruleHitCounts = new Map<string, number>();
+  const tagEmailIds = new Map<string, Set<string>>();
+  let unmatchedCount = 0;
+  for (const email of data.emails) {
+    const items = rawByEmail.get(email.id) ?? EMPTY_ITEMS;
+    const override = overrides[email.id];
+    const ruleIds = new Set<string>();
+    const tags = new Set<string>();
+    for (const item of mergeEmailItemsWithOverride(email, items, override)) {
+      if (typeof item.ruleId === "string" && item.ruleId.trim().length > 0) ruleIds.add(item.ruleId);
+    }
+    for (const item of items) {
+      for (const tag of collectExtraTags(item)) tags.add(tag);
+    }
+    for (const tag of override?.extraTags ?? []) {
+      const trimmed = tag.trim();
+      if (trimmed.length > 0) tags.add(trimmed);
+    }
+    if (ruleIds.size === 0) unmatchedCount += 1;
+    for (const ruleId of ruleIds) ruleHitCounts.set(ruleId, (ruleHitCounts.get(ruleId) ?? 0) + 1);
+    for (const tag of tags) {
+      const bucket = tagEmailIds.get(tag);
+      if (bucket === undefined) tagEmailIds.set(tag, new Set([email.id]));
+      else bucket.add(email.id);
+    }
+  }
+  const tagPool = [...tagEmailIds.entries()]
+    .map(([tag, ids]) => ({ tag, count: ids.size }))
+    .sort((left, right) => right.count - left.count || left.tag.localeCompare(right.tag));
+  const emailIdsByTag = new Map<string, ReadonlySet<string>>();
+  for (const [tag, ids] of tagEmailIds) emailIdsByTag.set(tag, ids);
+  return { ruleHitCounts, unmatchedCount, tagPool, emailIdsByTag };
+}
+
+export function useWorkspaceMetadataIndex(): WorkspaceMetadataIndex {
+  const data = useWorkspaceLiveData();
+  const overrides = useManualOverrides();
+  return useMemo<WorkspaceMetadataIndex>(
+    () => (data === undefined ? EMPTY_METADATA_INDEX : buildMetadataIndex(data, overrides)),
+    [data, overrides],
+  );
 }

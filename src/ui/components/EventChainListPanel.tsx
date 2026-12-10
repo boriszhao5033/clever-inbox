@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CANONICAL_EVENT_STAGES,
   defaultStageLabel,
@@ -9,6 +9,7 @@ import {
 } from "../../index";
 import type {
   CanonicalEventStage,
+  EventChainGenerationMode,
   EventChainRecord,
   EventChainSortMode,
   EventNodeRecord,
@@ -44,10 +45,14 @@ export interface EventChainListPanelProps {
   viewProjectId: string | null;
   onChanged: () => void;
   outputLanguage?: string;
+  chainMode?: EventChainGenerationMode;
 }
 
 const BUTTON = "ci-btn ci-btn-xs";
 const FIELD = "w-full border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)]";
+const CONTROL_FIELD = "border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)]";
+export const CHAINS_PAGE_CHUNK_SIZE = 35;
+const CHAINS_LOAD_GATE_MS = 200;
 
 interface ChainCardProps {
   chain: EventChainRecord;
@@ -68,8 +73,8 @@ function formatDate(ts: number): string {
 
 function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onChanged, onMove, nodeTimeOrder, outputLanguage }: ChainCardProps) {
   const [manageOpen, setManageOpen] = useState(false);
-  const orderedNodes = sortEventNodesChronologically(nodes, nodeTimeOrder);
   const [expanded, setExpanded] = useState(false);
+  const orderedNodes = expanded ? sortEventNodesChronologically(nodes, nodeTimeOrder) : [];
   const [editingStatus, setEditingStatus] = useState(false);
   const [statusStage, setStatusStage] = useState<CanonicalEventStage>(chain.canonicalStage);
   const [statusLabel, setStatusLabel] = useState(chain.statusLabel);
@@ -270,17 +275,19 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
           </div>
         </div>
       ) : null}
-      <EventChainManageModal
-        locale={locale}
-        chain={chain}
-        nodes={nodes}
-        allChains={allChains}
-        projects={projects}
-        outputLanguage={outputLanguage}
-        open={manageOpen}
-        onClose={() => setManageOpen(false)}
-        onChanged={onChanged}
-      />
+      {manageOpen ? (
+        <EventChainManageModal
+          locale={locale}
+          chain={chain}
+          nodes={nodes}
+          allChains={allChains}
+          projects={projects}
+          outputLanguage={outputLanguage}
+          open
+          onClose={() => setManageOpen(false)}
+          onChanged={onChanged}
+        />
+      ) : null}
     </article>
   );
 }
@@ -296,8 +303,16 @@ export function EventChainListPanel({
   viewProjectId,
   onChanged,
   outputLanguage = "en-US",
+  chainMode = "auto",
 }: EventChainListPanelProps) {
   const [nodeTimeOrder, setNodeTimeOrder] = useState<"asc" | "desc">("asc");
+  const [search, setSearch] = useState("");
+  const [stageFilter, setStageFilter] = useState<"all" | CanonicalEventStage>("all");
+  const [visibleLimit, setVisibleLimit] = useState(CHAINS_PAGE_CHUNK_SIZE);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadGateRef = useRef(0);
+
   async function move(chainId: string, direction: -1 | 1): Promise<void> {
     const next = reorderChainsInPartition(chains, chainId, direction);
     for (const chain of next) {
@@ -308,13 +323,86 @@ export function EventChainListPanel({
     }
     onChanged();
   }
+
+  const query = search.trim().toLowerCase();
+  const filtered = chains.filter((chain) => {
+    if (stageFilter !== "all" && chain.canonicalStage !== stageFilter) return false;
+    if (query.length === 0) return true;
+    return [chain.title, chain.topicKey, chain.statusLabel].join(" ").toLowerCase().includes(query);
+  });
+  const ordered = sortPartitionedChains([...filtered], sortMode);
+  const visible = ordered.slice(0, visibleLimit);
+  const loadMore = (): void => {
+    const now = Date.now();
+    if (now - loadGateRef.current < CHAINS_LOAD_GATE_MS) return;
+    loadGateRef.current = now;
+    setVisibleLimit((current) => (current >= ordered.length ? current : Math.min(current + CHAINS_PAGE_CHUNK_SIZE, ordered.length)));
+  };
+
+  useEffect(() => {
+    setVisibleLimit(CHAINS_PAGE_CHUNK_SIZE);
+    loadGateRef.current = 0;
+    let node: HTMLElement | null = rootRef.current?.parentElement ?? null;
+    while (node !== null) {
+      const overflow = window.getComputedStyle(node).overflowY;
+      if (overflow === "auto" || overflow === "scroll" || node.className.includes("overflow-y-auto") || node.className.includes("overflow-auto")) break;
+      node = node.parentElement;
+    }
+    if (node !== null) node.scrollTop = 0;
+  }, [viewProjectId, sortMode, search, stageFilter, chainMode]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (sentinel === null || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+    }, { rootMargin: "0px 0px 200px 0px" });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [ordered.length, visibleLimit, viewProjectId, sortMode, search, stageFilter, chainMode]);
+
+  useEffect(() => {
+    let node: HTMLElement | null = rootRef.current?.parentElement ?? null;
+    while (node !== null) {
+      const overflow = window.getComputedStyle(node).overflowY;
+      if (overflow === "auto" || overflow === "scroll" || node.className.includes("overflow-y-auto") || node.className.includes("overflow-auto")) break;
+      node = node.parentElement;
+    }
+    if (node === null) return;
+    const container: HTMLElement = node;
+    const onScroll = (): void => {
+      if (container.scrollHeight - container.scrollTop - container.clientHeight <= 200) loadMore();
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => container.removeEventListener("scroll", onScroll);
+  }, [ordered.length, search, stageFilter, sortMode]);
+
   if (chains.length === 0) {
     return <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)]">{viewProjectId === null ? uiT(locale, "chains.emptyFree") : uiT(locale, "chains.emptyProject")}</p>;
   }
-  const ordered = [...chains];
+
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-end">
+    <div ref={rootRef} className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-1">
+        <input
+          data-testid="chains-search-input"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={uiT(locale, "chains.searchPlaceholder")}
+          className={`${CONTROL_FIELD} min-w-0 flex-1`}
+        />
+        <select
+          data-testid="chains-stage-filter-select"
+          value={stageFilter}
+          onChange={(event) => setStageFilter(event.target.value === "all" ? "all" : event.target.value as CanonicalEventStage)}
+          className={CONTROL_FIELD}
+        >
+          <option value="all">{uiT(locale, "chains.stageFilterAll")}</option>
+          {CANONICAL_EVENT_STAGES.map((stage) => (
+            <option key={stage} value={stage}>{defaultStageLabel(stage, locale)}</option>
+          ))}
+        </select>
+        <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.totalCount", { count: chains.length })}</span>
         <button
           type="button"
           data-testid="chain-node-time-order-btn"
@@ -325,7 +413,8 @@ export function EventChainListPanel({
           {uiT(locale, nodeTimeOrder === "asc" ? "chains.nodeTimeOrderAsc" : "chains.nodeTimeOrderDesc")}
         </button>
       </div>
-      {sortPartitionedChains(ordered, sortMode).map((chain) => (
+      {visible.length === 0 ? <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "chains.emptyFiltered")}</p> : null}
+      {visible.map((chain) => (
         <ChainCard
           key={chain.id}
           chain={chain}
@@ -340,6 +429,7 @@ export function EventChainListPanel({
           outputLanguage={outputLanguage}
         />
       ))}
+      {visible.length < ordered.length ? <div ref={sentinelRef} data-testid="chains-load-more-sentinel" className="h-px w-full" /> : null}
     </div>
   );
 }

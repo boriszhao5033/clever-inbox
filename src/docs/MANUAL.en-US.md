@@ -1,8 +1,17 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.12. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.13. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.12
+## What's New in v0.1.13
+
+- **Faster organizing and leaner repairs:** A batch now handles more messages smoothly at once, so the whole organize finishes noticeably sooner. Data repair first runs a quick zero-call check and only audits the messages that truly need an update, skipping anything that already matches your current instructions.
+- **Live in-flight progress while running:** While organizing or repairing, progress now shows how many messages are being worked on right now, how many are done, and how many are still queued, so you always know the pace instead of waiting on a silent screen.
+- **Pause stops instantly and never overwrites unfinished mail:** Pressing pause or stop takes effect in an instant, cancels requests already in flight, and leaves unfinished messages exactly as they were, so nothing is overwritten with half-finished content. You can continue later and pick up cleanly from the breakpoint.
+- **Optional parallel accelerator pool:** In Settings you can optionally add up to two batch accelerator services so a large organize can spread its requests across several lines and finish faster. Addresses and keys are stored locally one way only, and the screen shows mask-only status.
+- **Automatic cleanup of stray fragments:** At the end of each run the app now clears orphaned fragment tags and invalid single-message chains, keeping your tag pool and project tracking tidy while fully preserving the normal content you edited by hand.
+- **Smoother scrolling in Rules & Filters and Project Tracking:** The tag pool and matched mail in Rules & Filters, and the event chains in Project Tracking, now load gradually as you scroll: the first batch appears quickly and more flows in seamlessly as you scroll down, so thousands of tags or chains open instantly.
+
+### Carried over from v0.1.12
 
 - **Built-in instructions level up smoothly again:** The built-in organizing instructions move to a newer version. Any stage you never edited upgrades on its own, while anything you wrote yourself is kept exactly as written with a clear compare-and-switch notice.
 - **Automatic batch rescue and smart trimming:** If one message in a batch is unusually long or malformed, the app keeps the rest of the batch and handles the problem message on its own, and trims a single over-long message to a sensible length so the whole batch does not fail.

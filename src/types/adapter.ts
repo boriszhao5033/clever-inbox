@@ -1,4 +1,4 @@
-﻿export interface EmailCursor {
+export interface EmailCursor {
   accountId: string;
   folderId?: string;
   folderName?: string;
@@ -63,6 +63,12 @@ export interface RawEmail extends EmailMeta {
   cidMap?: Record<string, string>;
   ingestionStatus?: IngestionStatus;
   bodySchemaVersion?: number;
+  inReplyTo?: string;
+  references?: readonly string[];
+  listUnsubscribe?: boolean;
+  autoSubmitted?: boolean;
+  threadRootKey?: string;
+  dehydratedHash?: string;
 }
 
 export interface MailAdapter {

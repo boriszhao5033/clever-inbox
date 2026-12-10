@@ -831,6 +831,7 @@ async function reconcileEventChainsBody(
   if (chainsToWrite.size > 0) await store.event_chains.bulkPut([...chainsToWrite.values()]);
 
   await pruneEmptyGhostChains(store);
+  await cleanJunkEventChains(store);
 
   return { chainCount: affectedChainIds.size, nodeCount: assignments.length };
 }
@@ -1602,7 +1603,7 @@ export async function previewJunkEventChains(store: CleverInboxStore): Promise<J
     const email = emailById.get(only.emailId);
     const emailItems = email === undefined ? [] : itemsByEmail.get(email.id) ?? [];
     const item = emailItems.find((entry) => entry.id === only.itemId) ?? emailItems[0];
-    const noise = email !== undefined && item !== undefined ? isAutoChainNoiseCandidate(email, item) : false;
+    const noise = chain.projectId === null && email !== undefined && item !== undefined ? isAutoChainNoiseCandidate(email, item) : false;
     const settledOrphan = chain.canonicalStage === "completed" && chain.projectId === null && chain.boundEmailIds.length === 0;
     if (noise || settledOrphan) preview.push({ chain, nodeCount: 1, reason: "single_noise" });
   }

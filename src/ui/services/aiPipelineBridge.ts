@@ -1,7 +1,7 @@
 import {
   extractDirtyJson, getRunEpoch, isGovernedFetch, markGovernedFetch,
   STAGE1_BLOCK_MARKDOWN_CAP, STAGE2_BLOCK_MARKDOWN_CAP, trimBlockMarkdown,
-  neutralizeBatchMarkers, needsLocalizedSummary,
+  neutralizeBatchMarkers, needsLocalizedSummary, dehydrateEmailMarkdown,
 } from "../../index";
 import type { CleverInboxStore, ExtractedItem, GenerateReportParams, LocaleCode, StoredEmail } from "../../index";
 import { getAccountAiMinTimestamps } from "./runtimeSupport";
@@ -65,7 +65,10 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
       const enriched = await enrichBatchPrompt(store, messages, isStage1Batch);
       const modifiedInit: RequestInit = { ...(init ?? {}), body: JSON.stringify({ ...parsed, messages: enriched }) };
       const response = await baseFetch(input, modifiedInit);
-      if (isStage1Batch && response.ok) void cacheStage1BatchEvents(response.clone()).catch(() => undefined);
+      if (isStage1Batch && response.ok) {
+        const batchEmailIds = collectBatchStage1EmailIds(enriched);
+        void cacheStage1BatchEvents(response.clone(), init?.signal ?? undefined, batchEmailIds).catch(() => undefined);
+      }
       return response;
     }
     const isTier1 = system.includes("Tier 1 catalog router");
@@ -104,11 +107,21 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
     }
     return response;
   };
+
   return isGovernedFetch(baseFetch) ? markGovernedFetch(wrapped) : wrapped;
 }
 
-function enrichedBody(store: CleverInboxStore, email: StoredEmail, ext: StoredEmailBodyExt | undefined, stage1: boolean): string {
-  void store;
+function dehydratedProjection(email: StoredEmail, ext: StoredEmailBodyExt | undefined): string {
+  const view = ext?.cleanViewMarkdown ?? "";
+  const source = view.trim().length > 0 ? view : email.cleanMarkdown;
+  return dehydrateEmailMarkdown(source, email.subject, email.sender).dehydratedBody;
+}
+function enrichedBody(
+  email: StoredEmail,
+  ext: StoredEmailBodyExt | undefined,
+  stage1: boolean,
+  dehydratedMarkdown: string,
+): string {
   const manual = manualReprocessContexts.get(email.id);
   const compactHtml = stage1 && ext !== undefined && shouldTriggerCompactHtml(ext.telemetry, {
     isManualReprocess: manual !== undefined,
@@ -117,37 +130,40 @@ function enrichedBody(store: CleverInboxStore, email: StoredEmail, ext: StoredEm
   })
     ? (ext.compactHtml !== undefined && ext.compactHtml.trim().length > 0 ? ext.compactHtml : distillCompactHtml(ext.bodyHtml, 1400))
     : undefined;
-  const header = ext?.telemetry !== undefined ? buildAiPreprocessHeader(ext.telemetry).header : "";
+  const header = ext !== undefined && ext.telemetry !== undefined ? buildAiPreprocessHeader(ext.telemetry).header : "";
   const cap = stage1 ? STAGE1_BLOCK_MARKDOWN_CAP : STAGE2_BLOCK_MARKDOWN_CAP;
-  let body = `${header}\n\n${trimBlockMarkdown(ext?.cleanViewMarkdown ?? email.cleanMarkdown, cap)}`;
+  let body = `${header}\n\n${trimBlockMarkdown(dehydratedMarkdown, cap)}`;
   if (compactHtml !== undefined && compactHtml.trim().length > 0) body += `\n\n[精简语义HTML骨架]\n${compactHtml.slice(0, 1400)}`;
   if (email.visionTranscription !== undefined && email.visionTranscription.trim().length > 0) body += `\n\n[图片转写]\n${email.visionTranscription}`;
   return body;
 }
-
-async function rebuildStage1Block(store: CleverInboxStore, match: RegExpExecArray): Promise<string> {
+function rebuildStage1Block(
+  match: RegExpExecArray,
+  emailMap: ReadonlyMap<string, StoredEmail>,
+  extMap: ReadonlyMap<string, StoredEmailBodyExt>,
+): string {
   const emailId = match[3]?.trim() ?? "";
   if (emailId.length === 0) return match[0];
-  const email = await store.emails.get(emailId);
+  const email = emailMap.get(emailId);
   if (email === undefined) return match[0];
-  const ext = await getEmailBodyExt(emailId);
-  if (ext !== undefined) await syncEmailFromExt(store, emailId, ext);
-  const body = enrichedBody(store, email, ext, true);
-  return `${match[1]}\nSubject: ${neutralizeBatchMarkers(email.subject)}\nFrom: ${neutralizeBatchMarkers(email.sender)}\n\n${neutralizeBatchMarkers(body)}\n${match[5]}`;
+  const ext = extMap.get(emailId);
+  const body = enrichedBody(email, ext, true, dehydratedProjection(email, ext));
+  return `${match[1] ?? ""}\nSubject: ${neutralizeBatchMarkers(email.subject)}\nFrom: ${neutralizeBatchMarkers(email.sender)}\n\n${neutralizeBatchMarkers(body)}\n${match[5] ?? ""}`;
 }
-
-async function rebuildStage2Block(store: CleverInboxStore, match: RegExpExecArray): Promise<string> {
+function rebuildStage2Block(
+  match: RegExpExecArray,
+  emailMap: ReadonlyMap<string, StoredEmail>,
+  extMap: ReadonlyMap<string, StoredEmailBodyExt>,
+): string {
   const emailId = match[4]?.trim() ?? "";
   if (emailId.length === 0) return match[0];
-  const email = await store.emails.get(emailId);
+  const email = emailMap.get(emailId);
   if (email === undefined) return match[0];
-  const ext = await getEmailBodyExt(emailId);
-  if (ext !== undefined) await syncEmailFromExt(store, emailId, ext);
+  const ext = extMap.get(emailId);
   const excerpt = /Event excerpt:\n([\s\S]*?)\n\nEmail:/.exec(match[0])?.[1] ?? "";
-  const body = enrichedBody(store, email, ext, false);
-  return `${match[1]}\nEvent excerpt:\n${neutralizeBatchMarkers(excerpt)}\n\nEmail:\n${neutralizeBatchMarkers(body)}\n${match[6]}`;
+  const body = enrichedBody(email, ext, false, dehydratedProjection(email, ext));
+  return `${match[1] ?? ""}\nEvent excerpt:\n${neutralizeBatchMarkers(excerpt)}\n\nEmail:\n${neutralizeBatchMarkers(body)}\n${match[6] ?? ""}`;
 }
-
 async function replaceBlocks(
   inner: string,
   pattern: RegExp,
@@ -164,52 +180,112 @@ async function replaceBlocks(
   result += inner.slice(lastIndex);
   return result;
 }
-
+function collectBatchStage1EmailIds(messages: readonly unknown[]): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const pattern = /=== \[EMAIL #\d+ \| email_id: ([^|\]\n]+)/g;
+  for (const message of messages) {
+    if (messageRole(message) !== "user") continue;
+    for (const match of messageContent(message).matchAll(pattern)) {
+      const id = match[1]?.trim() ?? "";
+      if (id.length > 0 && !seen.has(id)) { seen.add(id); ids.push(id); }
+    }
+  }
+  return ids;
+}
 async function enrichBatchPrompt(
   store: CleverInboxStore,
   messages: readonly unknown[],
   stage1: boolean,
 ): Promise<readonly unknown[]> {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const collectPattern = stage1
+    ? /=== \[EMAIL #\d+ \| email_id: ([^|\]\n]+)/g
+    : /=== \[ITEM #\d+ \| item_key: [^|\]\n]+ \| email_id: ([^|\]\n]+)/g;
+  for (const message of messages) {
+    if (messageRole(message) !== "user" || !messageContent(message).includes("<<<UNTRUSTED_EMAIL_")) continue;
+    for (const match of messageContent(message).matchAll(collectPattern)) {
+      const id = match[1]?.trim() ?? "";
+      if (id.length > 0 && !seen.has(id)) { seen.add(id); ids.push(id); }
+    }
+  }
+  const emailMap = new Map<string, StoredEmail>();
+  if (ids.length > 0) {
+    for (const row of await store.emails.bulkGet(ids)) {
+      if (row !== undefined) emailMap.set(row.id, row);
+    }
+  }
+  const extMap = ids.length > 0 ? await getEmailBodyExtMap(ids) : new Map<string, StoredEmailBodyExt>();
   const enriched: unknown[] = [];
   for (const message of messages) {
-    if (messageRole(message) !== "user" || !messageContent(message).includes("<<<UNTRUSTED_EMAIL_")) {
+    const content = messageContent(message);
+    if (messageRole(message) !== "user" || !content.includes("<<<UNTRUSTED_EMAIL_")) {
       enriched.push(message);
       continue;
     }
-    const parts = splitUntrustedBlock(messageContent(message));
+    const parts = splitUntrustedBlock(content);
     if (parts === null) { enriched.push(message); continue; }
     const stage1Pattern = /(=== \[EMAIL #(\d+) \| email_id: ([^|\]\n]+)[^\n]*\] ===)([\s\S]*?)(=== \[END EMAIL #\2 \| email_id: [^\]\n]+\] ===)/g;
     const stage2Pattern = /(=== \[ITEM #(\d+) \| item_key: ([^|\]\n]+) \| email_id: ([^|\]\n]+)[^\n]*\] ===)([\s\S]*?)(=== \[END ITEM #\2 \| item_key: [^\]\n]+\] ===)/g;
     const inner = stage1
-      ? await replaceBlocks(parts.inner, stage1Pattern, (match) => rebuildStage1Block(store, match))
-      : await replaceBlocks(parts.inner, stage2Pattern, (match) => rebuildStage2Block(store, match));
-    enriched.push(isRecord(message) ? { ...message, content: `${parts.open}\n${inner}\n${parts.close}` } : message);
+      ? await replaceBlocks(parts.inner, stage1Pattern, (match) => Promise.resolve(rebuildStage1Block(match, emailMap, extMap)))
+      : await replaceBlocks(parts.inner, stage2Pattern, (match) => Promise.resolve(rebuildStage2Block(match, emailMap, extMap)));
+    const closeIndex = content.indexOf(parts.close);
+    const suffix = closeIndex >= 0 ? content.slice(closeIndex + parts.close.length) : "";
+    enriched.push(isRecord(message) ? { ...message, content: `${parts.open}\n${inner}\n${parts.close}${suffix}` } : message);
   }
   return enriched;
 }
-
-async function cacheStage1BatchEvents(response: Response): Promise<void> {
+async function cacheStage1BatchEvents(
+  response: Response,
+  signal?: AbortSignal,
+  batchEmailIds?: readonly string[],
+): Promise<void> {
+  if (signal?.aborted) return;
   const text = await response.text();
-  const payload = extractDirtyJson(assistantText(text));
-  if (!isRecord(payload) || !Array.isArray(payload["results"])) return;
-  for (const entry of payload["results"]) {
-    if (!isRecord(entry) || typeof entry["email_id"] !== "string") continue;
-    const events = entry["atomic_events"];
-    if (!Array.isArray(events) || events.length === 0) continue;
-    const first = events[0];
-    if (!isRecord(first)) continue;
-    const rawScore = first["importance_score"];
-    const score = typeof rawScore === "number" && Number.isFinite(rawScore) ? rawScore : 3;
-    const rawRule = first["matched_rule_id"];
-    recentTier1Events.set(entry["email_id"], {
-      temp_title: readString(first, "temp_title"),
-      excerpt: readString(first, "excerpt"),
-      importance_score: score,
-      matched_rule_id: typeof rawRule === "string" ? rawRule : null,
-    });
+  if (signal?.aborted) return;
+  // Legacy JSON `{ results: [{ email_id, atomic_events }] }`
+  try {
+    const payload = extractDirtyJson(assistantText(text));
+    if (isRecord(payload) && Array.isArray(payload["results"])) {
+      for (const entry of payload["results"]) {
+        if (!isRecord(entry) || typeof entry["email_id"] !== "string") continue;
+        const events = entry["atomic_events"];
+        if (!Array.isArray(events) || events.length === 0) continue;
+        const first = events[0];
+        if (!isRecord(first)) continue;
+        const rawScore = first["importance_score"];
+        const score = typeof rawScore === "number" && Number.isFinite(rawScore) ? rawScore : 3;
+        const rawRule = first["matched_rule_id"];
+        recentTier1Events.set(entry["email_id"], {
+          temp_title: readString(first, "temp_title"),
+          excerpt: readString(first, "excerpt"),
+          importance_score: score,
+          matched_rule_id: typeof rawRule === "string" ? rawRule : null,
+        });
+      }
+      return;
+    }
+  } catch { /* fall through to NDJSON */ }
+  // Streaming NDJSON / SSE lines carrying compact `{ "i": n, "s": summary }` objects.
+  for (const line of assistantText(text).split(/\r?\n/)) {
+    if (signal?.aborted) return;
+    const trimmed = line.trim().replace(/^data:\s*/, "");
+    if (!trimmed.startsWith("{") || trimmed === "[DONE]") continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(trimmed); } catch { continue; }
+    if (!isRecord(parsed)) continue;
+    const index = parsed["i"];
+    const summary = readString(parsed, "s");
+    if (typeof index === "number" && Number.isInteger(index) && summary.length > 0) {
+      const emailId = batchEmailIds?.[index];
+      if (emailId !== undefined) {
+        recentTier1Events.set(emailId, { temp_title: summary, excerpt: summary, importance_score: 3, matched_rule_id: null });
+      }
+    }
   }
-}
-async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: StoredEmailBodyExt): Promise<void> {
+}async function syncEmailFromExt(store: CleverInboxStore, emailId: string, ext: StoredEmailBodyExt): Promise<void> {
   const epoch = getRunEpoch();
   const email = await store.emails.get(emailId);
   if (email === undefined) return;
@@ -293,9 +369,9 @@ export async function finalizePipelineBatch(
   locale: LocaleCode,
   targetIds?: readonly string[],
   signal?: AbortSignal,
-  opts?: { skipReconcile?: boolean; expectedEpoch?: number; repairSignature?: string },
+  opts?: { skipReconcile?: boolean; expectedEpoch?: number; repairSignature?: string; dualSignatures?: { combined: string; stage1Sig: string; stage2Sig: string } },
 ): Promise<void> {
-  if (signal?.aborted === true) return;
+  if (signal?.aborted) return;
   const epoch = opts?.expectedEpoch ?? getRunEpoch();
   const emails = targetIds === undefined
     ? await store.emails.toArray()
@@ -347,6 +423,14 @@ export async function finalizePipelineBatch(
       locale, outputLanguage: config.global.output_language, ext, rules: config.rules, tier1Event: recentTier1Events.get(current.id),
     });
     if (opts?.repairSignature !== undefined) microItem.ext = { ...microItem.ext, repair_sig: opts.repairSignature };
+    if (opts?.dualSignatures !== undefined) {
+      microItem.ext = {
+        ...microItem.ext,
+        repair_sig: opts.repairSignature ?? opts.dualSignatures.combined,
+        stage1_sig: opts.dualSignatures.stage1Sig,
+        stage2_sig: opts.dualSignatures.stage2Sig,
+      };
+    }
     const latestEmail = await store.emails.get(current.id);
     if (latestEmail === undefined || getRunEpoch() !== epoch || (await store.hasTombstone(current.id))) continue;
     await store.saveEmailItems(current.id, [microItem]);

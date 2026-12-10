@@ -255,7 +255,11 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   }, [emails.length, items.length, rules, running, repairState.lastCompletedAt, repairState.paused]);
 
   const checkpointActive = checkpoint !== null && (checkpoint.pendingEmailIds.length > 0 || checkpoint.failedEmailIds.length > 0) && !running;
-  const liveTotals = running || (repairState.paused && checkpointActive);
+  const pausedResumeAvailable = !running && repairState.paused && repairState.remainingCount > 0;
+  const resumePendingCount = checkpoint !== null
+    ? checkpoint.pendingEmailIds.length + checkpoint.failedEmailIds.length
+    : repairState.remainingCount;
+  const liveTotals = running || (repairState.paused && (checkpointActive || pausedResumeAvailable));
   const candidates = plan === null ? 0 : plan.candidates.length;
   const displayCandidates = liveTotals && repairState.totalCandidates > 0 ? repairState.totalCandidates : candidates;
   const excludedIgnored = plan === null ? 0 : plan.excludedIgnoredCount;
@@ -556,9 +560,9 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
           </button>
         </div>
 
-        {checkpointActive && checkpoint !== null ? (
+        {checkpointActive || pausedResumeAvailable ? (
           <div className="space-y-2 rounded border border-[var(--accent-border)] bg-[var(--accent-subtle-bg)] px-3 py-2">
-            {checkpointChanged ? (
+            {checkpoint !== null && checkpointActive && checkpointChanged ? (
               <p className="text-[11px] leading-5" data-testid="data-repair-checkpoint-changed">
                 {uiT(locale, "data.repairCheckpointChanged")}
               </p>
@@ -570,16 +574,18 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                 onClick={() => { void handleResume(); }}
                 className="ci-btn ci-btn-primary ci-btn-sm"
               >
-                {uiT(locale, "data.repairResume", { count: checkpoint.pendingEmailIds.length + checkpoint.failedEmailIds.length })}
+                {uiT(locale, "data.repairResume", { count: resumePendingCount })}
               </button>
-              <button
-                type="button"
-                data-testid="data-repair-discard-btn"
-                onClick={() => { void handleDiscard(); }}
-                className="ci-btn ci-btn-sm"
-              >
-                {uiT(locale, "data.repairDiscard")}
-              </button>
+              {checkpoint !== null ? (
+                <button
+                  type="button"
+                  data-testid="data-repair-discard-btn"
+                  onClick={() => { void handleDiscard(); }}
+                  className="ci-btn ci-btn-sm"
+                >
+                  {uiT(locale, "data.repairDiscard")}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -645,6 +651,16 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
               <p className="text-[11px] tabular-nums ci-text-secondary" data-testid="data-repair-progress-fraction">
                 {uiT(locale, "data.repairProgressFraction", { processed, total, percent })}
               </p>
+              {running ? (
+                <p className="text-[11px] tabular-nums ci-text-muted" data-testid="data-repair-inflight-heartbeat">
+                  {uiT(locale, "data.repairInflightHeartbeat", {
+                    processed,
+                    total,
+                    auditing: repairState.inFlightAuditCount,
+                    recleaning: repairState.inFlightRecleanCount,
+                  })}
+                </p>
+              ) : null}
               {repairState.failedCount > 0 ? <p className="text-[11px] text-[var(--ci-danger-text)]">{uiT(locale, "data.repairFailedCount", { count: repairState.failedCount })}</p> : null}
               {repairState.paused && repairState.pauseReason !== null ? (
                 <p className="text-[11px] ci-text-secondary" data-testid="data-repair-paused">

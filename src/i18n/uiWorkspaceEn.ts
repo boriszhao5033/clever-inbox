@@ -133,7 +133,16 @@ export const uiWorkspaceEn = {
   "rules.historyTitle": "Recent Configuration History (Up to 10)",
   "rules.rollback": "Restore",
   "rules.rolledBack": "Configuration restored.",
-  "data.statsApproxSize": "Approx. local size {size}",
+  "rules.tagPoolTitle": "Filter by tag",
+  "rules.tagSearchPlaceholder": "Search tags",
+  "rules.clearTagFilter": "Clear tag filter",
+  "rules.emptyTagPool": "No tags available yet.",
+  "rules.loadMoreTags": "Show more tags",
+  "rules.hitCount": "{count} messages matched",
+  "chains.searchPlaceholder": "Search event chains or status",
+  "chains.stageFilterAll": "All stages",
+  "chains.totalCount": "{count} event chains",
+  "chains.emptyFiltered": "No event chains match the current search or stage filter.",  "data.statsApproxSize": "Approx. local size {size}",
   "data.statsRules": "Active categories {count}",
   "data.sliceTitle": "Export Scope & Filters",
   "data.scopeAll": "All local mail",
@@ -369,5 +378,6 @@ export const uiWorkspaceEn = {
   "data.repairCheckpointChanged": "Your instructions or scope changed while paused. Resume the saved progress, or discard it and start fresh.",
   "data.repairProgressFraction": "{processed} / {total} ({percent}%)",
   "data.repairActiveModels": "Audit model: {audit} · Extraction model: {stage2}",
-  "data.repairActiveModelsUnset": "No audit model configured yet. Configure one before starting."
+  "data.repairActiveModelsUnset": "No audit model configured yet. Configure one before starting.",
+  "data.repairInflightHeartbeat": "Processed {processed} / {total} · Auditing {auditing} / Batch re-cleaning {recleaning} in flight"
 } as const;

@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, MockAdapter, ThunderbirdAdapter,
-  bumpRunEpoch, callTextLLM, createCoreEngine, createCoreQueries,
+  abortActiveEpoch, beginEpochAbortScope, callTextLLM, createCoreEngine, createCoreQueries,
+  getRunEpoch,
 } from "../../index";
 import type {
   ChatMessage, CoreEngineAPI, GenerateReportParams, GlobalConfig, LLMClientOptions,
@@ -15,6 +16,7 @@ import { WindowedAdapter } from "./windowedAdapter";
 import { createPipelineFetch } from "./aiPipelineBridge";
 import { createPipelineEngine } from "./pipelineEngine";
 import { getEffectiveBootstrapGuidance } from "./promptPolicyStore";
+import { resolveActiveAcceleratorSlots } from "./batchAcceleratorPool";
 import {
   backfillLegacyBodies as runBackfillLegacy,
   backfillSingleEmailBody as runBackfillSingle,
@@ -115,6 +117,7 @@ Object.defineProperty(llmOptions, "signal", { enumerable: true, get: () => activ
 const rawEngine: CoreEngineAPI = createCoreEngine({
   store, adapter: windowedAdapter, llmOptions, initialLocale: DETECTED_BROWSER_LOCALE,
   getBootstrapPrompt: () => getEffectiveBootstrapGuidance(),
+  getAcceleratorSlots: () => resolveActiveAcceleratorSlots(store),
 });
 export const engine: CoreEngineAPI = createPipelineEngine({
   rawEngine, store, adapter: windowedAdapter, locale: DETECTED_BROWSER_LOCALE,
@@ -182,7 +185,7 @@ export function handleProgress(event: SyncProgressEvent): void {
 export function beginJob(kind: JobKind): AbortController {
   activeController?.abort();
   clearJobTimeout();
-  bumpRunEpoch();
+  beginEpochAbortScope("SUPERSEDED");
   windowedAdapter.setAccountMinTimestamps(getAccountAiMinTimestamps());
   const controller = new AbortController();
   activeController = controller;
@@ -198,21 +201,22 @@ export function releaseJobController(controller: AbortController): boolean {
 }
 async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise<boolean> {
   const controller = beginJob(kind);
+  const expectedEpoch = getRunEpoch();
   const task = (async (): Promise<boolean> => {
     try {
       await operation();
+      if (getRunEpoch() !== expectedEpoch || activeController !== controller) return false;
       if (controller.signal.aborted) {
         await cleanupAbortedEmails(store);
-        if (activeController !== controller) return false;
+        if (getRunEpoch() !== expectedEpoch || activeController !== controller) return false;
         setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
         return false;
       }
-      if (activeController !== controller) return false;
       setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null });
       return true;
     } catch (error) {
       if (controller.signal.aborted) await cleanupAbortedEmails(store);
-      if (activeController !== controller) return false;
+      if (getRunEpoch() !== expectedEpoch || activeController !== controller) return false;
       if (controller.signal.aborted) {
         setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
         return false;
@@ -259,11 +263,16 @@ export async function runBackgroundAutoSyncIfIdle(): Promise<boolean> {
   return (await forceReprocessEmails(emailIds)).ok;
 }
 export function stopActiveJob(): void {
-  const hadActive = activeController !== null || jobState.running;
-  bumpRunEpoch();
-  activeController?.abort();
+  const controller = activeController;
+  const hadActive = controller !== null || jobState.running;
+  abortActiveEpoch("USER_PAUSED");
+  if (controller !== null && !controller.signal.aborted) {
+    try { controller.abort("USER_PAUSED"); } catch { }
+  }
   clearJobTimeout();
-  if (hadActive) setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+  if (!hadActive) return;
+  if (controller !== null) releaseJobController(controller);
+  setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
   void cleanupAbortedEmails(store);
 }
 export function trackActiveJobPromise<T>(task: Promise<T>): Promise<T> {

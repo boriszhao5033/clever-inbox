@@ -194,6 +194,14 @@ export function extractFullMimeData(
   const htmlBody = chooseBody(htmlParts.join("\n"), inlineHtml.join("\n"));
   const textBody = chooseBody(textParts.join("\n"), inlineText.join("\n"));
 
+  const references = parseReferenceIds(headerRaw(full?.headers, "references"));
+  const inReplyToRaw = headerRaw(full?.headers, "in-reply-to");
+  const messageIdRaw = headerRaw(full?.headers, "message-id");
+  const listUnsubscribeRaw = headerRaw(full?.headers, "list-unsubscribe");
+  const autoSubmittedRaw = headerRaw(full?.headers, "auto-submitted");
+  const threadRootRaw = [references[0], inReplyToRaw, messageIdRaw]
+    .find((value) => value !== undefined && value.trim().length > 0) ?? "";
+  const threadRootKey = normalizeHeaderId(threadRootRaw);
   let ingestionStatus: IngestionStatus = "ok";
   if (opts.fetchFailed === true) ingestionStatus = "partial_error";
   else if ((decryptionFailed || hasEncryptedContainer) && htmlBody.trim() === "" && textBody.trim() === "") {
@@ -213,5 +221,20 @@ export function extractFullMimeData(
     cidMap,
     ingestionStatus,
     bodySchemaVersion: 2,
+    inReplyTo: inReplyToRaw.trim().length > 0 ? inReplyToRaw.trim() : undefined,
+    references: references.length > 0 ? references : undefined,
+    listUnsubscribe: listUnsubscribeRaw.trim().length > 0,
+    autoSubmitted: autoSubmittedRaw.trim().length > 0 && autoSubmittedRaw.trim().toLowerCase() !== "no",
+    threadRootKey: threadRootKey.length > 0 ? threadRootKey : undefined,
   };
+}
+
+
+function parseReferenceIds(raw: string): string[] {
+  if (raw.trim().length === 0) return [];
+  return raw.split(/\s+/).map((token) => token.trim()).filter((token) => token.length > 0);
+}
+
+function normalizeHeaderId(raw: string): string {
+  return raw.trim().replace(/^</, "").replace(/>$/, "").trim().toLowerCase();
 }

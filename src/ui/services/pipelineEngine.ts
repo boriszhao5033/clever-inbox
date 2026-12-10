@@ -1,7 +1,7 @@
-import { computeEmailId, computeRepairPromptSignature } from "../../index";
+import { computeEmailId, computeDualRepairSignatures, getRunEpoch, inspectAndCleanStoreTags } from "../../index";
 import type {
   CleverInboxStore, CoreEngineAPI, EmailMeta, GenerateReportParams, LocaleCode, MailAdapter, RawEmail,
-  StoredEmail, SyncProgressEvent,
+  StoredEmail, SyncProgressEvent, DualRepairSignatures,
 } from "../../index";
 import {
   applyIgnoreGateToReportParams, applyPreQueueIgnoreGate, buildIgnoreContext, finalizePipelineBatch, hasManualReprocessContext,
@@ -134,10 +134,10 @@ async function retryPartialEmails(deps: PipelineEngineDeps): Promise<string[]> {
   return retriedIds;
 }
 
-async function computeRepairSignature(deps: PipelineEngineDeps): Promise<string> {
+async function computeRepairSignatures(deps: PipelineEngineDeps): Promise<DualRepairSignatures> {
   const config = await deps.store.getConfig(deps.locale);
   const directives = await deps.store.getPromptDirectives();
-  return computeRepairPromptSignature(config, directives, getEffectiveBootstrapGuidance(deps.locale));
+  return computeDualRepairSignatures(config, directives, getEffectiveBootstrapGuidance(deps.locale));
 }
 
 async function collectResumableIds(store: CleverInboxStore, blockedIds: ReadonlySet<string>): Promise<string[]> {
@@ -154,7 +154,8 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       const config = await deps.store.getConfig(deps.locale);
       const blockedIds = await deps.store.getTombstoneIdSet();
       const ignoreCtx = await buildIgnoreContext(deps.store);
-      const repairSignature = await computeRepairSignature(deps);
+      const dualSignatures = await computeRepairSignatures(deps);
+      const repairSignature = dualSignatures.combined;
       const startingCursors = await deps.store.listAccountCursors();
       const startingTimestampByAccount = new Map<string, number>();
       for (const cursor of startingCursors) {
@@ -177,13 +178,14 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
         rawEngineCalls += 1;
         const result = await deps.rawEngine.syncNew({
           repairSignature,
+          dualSignatures,
           projectEmailIds,
           scopedEmailIds: scopedIds,
           onProgress: opts?.onProgress === undefined ? undefined : (event) => {
             opts.onProgress?.({ ...event, completed: offset + event.completed, total: scopedTotal });
           },
           onWindowCompleted: async (emailIds) => {
-            await finalizePipelineBatch(deps.store, deps.locale, emailIds, undefined, { repairSignature });
+            await finalizePipelineBatch(deps.store, deps.locale, emailIds, undefined, { repairSignature, dualSignatures });
             await opts?.onWindowCompleted?.(emailIds);
           },
         });
@@ -231,23 +233,33 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       if (rawEngineCalls === 0) await runScoped([], 0, total);
       const remainingResumable = await collectResumableIds(deps.store, blockedIds);
       const targetIds = [...new Set([...allTargetIds, ...remainingResumable])];
-      await finalizePipelineBatch(deps.store, deps.locale, targetIds, undefined, { repairSignature });
+      await finalizePipelineBatch(deps.store, deps.locale, targetIds, undefined, { repairSignature, dualSignatures });
       invalidateEmailIndex(deps.store);
       return { batchId: lastBatchId, processedCount: processed, failedCount: failed };
     },
     async rerunAI(emailIds, opts) {
+      const expectedEpoch = opts?.expectedEpoch ?? getRunEpoch();
       const allowSingleManual = emailIds.length > 0 && emailIds.every((id) => hasManualReprocessContext(id));
       const gate = await applyPreQueueIgnoreGate(deps.store, emailIds, allowSingleManual);
-      const repairSignature = await computeRepairSignature(deps);
+      const dualSignatures = await computeRepairSignatures(deps);
+      const repairSignature = dualSignatures.combined;
       const rerunOpts = {
         ...opts,
         projectEmailIds: opts?.projectEmailIds ?? collectProjectEmailIds(),
         repairSignature,
+        dualSignatures,
+        expectedEpoch,
       };
       const result = await deps.rawEngine.rerunAI(gate.allowedIds, rerunOpts);
+      if (result.aborted === true || getRunEpoch() !== expectedEpoch) return result;
+      if (opts?.skipReconcile !== true) {
+        try { await inspectAndCleanStoreTags(deps.store); } catch { /* tag sweep must never break a rerun */ }
+      }
       await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds, undefined, {
         skipReconcile: opts?.skipReconcile === true,
+        expectedEpoch,
         repairSignature,
+        dualSignatures,
       });
       return result;
     },

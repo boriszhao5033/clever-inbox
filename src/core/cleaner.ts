@@ -72,7 +72,11 @@ export function cleanEmail(raw: RawEmail, opts?: { blockedSenders?: readonly str
     const names = raw.attachments.map((a) => a.name).join(", ");
     cleanMarkdown = `${markdown}\n\n[Attachments: ${names}]`;
   }
-  return { cleanMarkdown, rawPlainText, linkMap, specialType, otpCode, otpSentence, isBlockedSender: isSenderBlocked(raw.sender, opts?.blockedSenders ?? []), attachments: [...raw.attachments] };
+  const threadRootKey = deriveThreadRootKey(raw);
+  return { cleanMarkdown, rawPlainText, linkMap, specialType, otpCode, otpSentence,
+    isBlockedSender: isSenderBlocked(raw.sender, opts?.blockedSenders ?? []), attachments: [...raw.attachments],
+    inReplyTo: raw.inReplyTo, references: raw.references, listUnsubscribe: raw.listUnsubscribe,
+    autoSubmitted: raw.autoSubmitted, threadRootKey };
 }
 
 function sanitize(html: string): Element | null {
@@ -231,4 +235,12 @@ function findSentence(text: string, code: string): string | undefined {
 
 function matches(domain: string, pattern: string): boolean {
   return domain === pattern || domain.endsWith(`.${pattern}`);
+}
+
+function deriveThreadRootKey(raw: RawEmail): string | undefined {
+  const references = raw.references ?? [];
+  const candidate = [references[0], raw.inReplyTo, raw.threadRootKey, raw.headerMessageId]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0) ?? "";
+  const normalized = candidate.trim().replace(/^</, "").replace(/>$/, "").trim().toLowerCase();
+  return normalized.length > 0 ? normalized : undefined;
 }

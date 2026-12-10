@@ -478,7 +478,7 @@ describe("Phase 5.9 high-throughput pipeline, contextual chain recall, and turbo
   it("defaults to turbo, runs concurrent calls without 45 RPM pacing, and absorbs a 429 then recovers", async () => {
     expect(getApiRateProfile()).toBe("turbo");
     const initial = getRateGovernorSnapshot();
-    expect(initial.currentConcurrency).toBe(6);
+    expect(initial.currentConcurrency).toBe(12);
     expect(initial.coolingDown).toBe(false);
 
     let active = 0;
@@ -499,7 +499,7 @@ describe("Phase 5.9 high-throughput pipeline, contextual chain recall, and turbo
     console.info(`[phase59] turbo burst: 24 requests in ${elapsed.toFixed(1)}ms, max concurrency ${maxActive}`);
     expect(responses.every((response) => response.status === 200)).toBe(true);
     expect(maxActive).toBeGreaterThanOrEqual(2);
-    expect(maxActive).toBeLessThanOrEqual(8);
+    expect(maxActive).toBeLessThanOrEqual(36);
     expect(elapsed).toBeLessThan(1_500);
 
     resetRateGovernor();
@@ -520,7 +520,7 @@ describe("Phase 5.9 high-throughput pipeline, contextual chain recall, and turbo
     const duringCooldown = await captured;
     console.info(`[phase59] 429 cooldown: coolingDown=${duringCooldown.coolingDown}, concurrency=${duringCooldown.currentConcurrency}`);
     expect(duringCooldown.coolingDown).toBe(true);
-    expect(duringCooldown.currentConcurrency).toBe(3);
+    expect(duringCooldown.currentConcurrency).toBe(6);
 
     for (let index = 0; index < 12; index += 1) {
       const response = await limited("https://api.turbo.test/v1/chat/completions", { method: "POST", body: "{}" });
@@ -529,8 +529,8 @@ describe("Phase 5.9 high-throughput pipeline, contextual chain recall, and turbo
     const recovered = getRateGovernorSnapshot();
     console.info(`[phase59] recovered concurrency=${recovered.currentConcurrency}, coolingDown=${recovered.coolingDown}`);
     expect(recovered.coolingDown).toBe(false);
-    expect(recovered.currentConcurrency).toBeGreaterThanOrEqual(4);
-    expect(recovered.currentConcurrency).toBeLessThanOrEqual(8);
+    expect(recovered.currentConcurrency).toBeGreaterThanOrEqual(6);
+    expect(recovered.currentConcurrency).toBeLessThanOrEqual(36);
   });
 });
 describe("Phase 5.9 data repair page-switch remount keeps the live single source of truth", () => {

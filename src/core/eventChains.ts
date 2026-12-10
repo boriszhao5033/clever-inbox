@@ -867,3 +867,191 @@ function mergeLiveChains(
   }
   return output;
 }
+
+/* ------------------------------------------------------------------ */
+/* Phase 5.11 — lock-free Map-Reduce candidate chain merger           */
+/* ------------------------------------------------------------------ */
+
+export interface CandidateEventChain {
+  topicKey: string;
+  chainTitle: string;
+  canonicalStage: CanonicalEventStage;
+  statusLabel: string;
+  residualNote?: string | null;
+  threadRootKey?: string;
+  sender?: string;
+  senderDomain?: string;
+  emailId?: string;
+  itemId?: string | null;
+  occurredAt: number;
+  projectId?: string | null;
+  source?: EventNodeSource;
+  isManualChain?: boolean;
+}
+
+export interface ReduceCandidateEventChainsOptions {
+  nowMs?: number;
+  maxNodes?: number;
+}
+
+function reduceTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .split(" ")
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 2);
+}
+
+function reduceSharedTokens(left: readonly string[], right: readonly string[]): number {
+  const rightSet = new Set(right);
+  return new Set(left.filter((token) => rightSet.has(token))).size;
+}
+
+function reducePrefixMerge(left: string, right: string): boolean {
+  if (left === right) return true;
+  const shorter = left.length <= right.length ? left : right;
+  const longer = left.length <= right.length ? right : left;
+  return shorter.length >= 5 && longer.startsWith(`${shorter}-`);
+}
+
+function reduceSenderDomain(sender: string | undefined): string {
+  if (sender === undefined) return "";
+  const normalized = sender.toLowerCase();
+  const at = normalized.lastIndexOf("@");
+  const host = at >= 0 ? normalized.slice(at + 1) : normalized;
+  const labels = host.replace(/[^a-z0-9.-]+/g, "").split(".").filter((label) => label.length > 0);
+  return labels.length <= 2 ? labels.join(".") : labels.slice(-2).join(".");
+}
+
+function reduceStableHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+interface ReduceGroup {
+  topicKey: string;
+  title: string;
+  stage: CanonicalEventStage;
+  statusLabel: string;
+  residualNote?: string;
+  threadRootKey: string;
+  domain: string;
+  projectId: string | null;
+  tokens: string[];
+  emailIds: string[];
+  times: number[];
+  firstAt: number;
+  lastAt: number;
+  isManual: boolean;
+}
+
+function candidateIsNoise(candidate: CandidateEventChain): boolean {
+  const text = `${candidate.chainTitle} ${candidate.topicKey} ${candidate.statusLabel} ${candidate.residualNote ?? ""}`;
+  const otpSignal = OTP_PATTERN.test(text);
+  if (otpSignal) return !ACCOUNT_COMPROMISE_PATTERN.test(text);
+  if (PROMO_PATTERN.test(text)) return true;
+  if (RECEIPT_PATTERN.test(text) && !UNSETTLED_PATTERN.test(text)) return true;
+  if (LOGIN_PATTERN.test(text) && !ACCOUNT_COMPROMISE_PATTERN.test(text) && !LOGIN_FOLLOWUP_PATTERN.test(text)) return true;
+  return false;
+}
+
+function groupsMatch(group: ReduceGroup, topicKey: string, threadRootKey: string, domain: string, tokens: readonly string[], occurredAt: number): boolean {
+  if (threadRootKey.length > 0 && group.threadRootKey.length > 0 && threadRootKey === group.threadRootKey) return true;
+  if (group.topicKey === topicKey) return true;
+  const withinSpan = Math.abs(occurredAt - group.lastAt) <= MATCH_GAP_MS;
+  if (!withinSpan) return false;
+  if (reducePrefixMerge(group.topicKey, topicKey)) return true;
+  if (domain.length > 0 && domain === group.domain) {
+    if (reduceSharedTokens(group.tokens, tokens) >= 1) return true;
+  }
+  return false;
+}
+
+/**
+ * One-shot global reduce at the end of a batch. Merges concurrent same-affair
+ * candidates (RFC 5322 thread-root, shared sender domain, topic-token overlap and
+ * start/end span) into canonical chains, enforces the node cap, keeps bound
+ * emails time-ascending, and drops receipt / OTP / single-login noise chains.
+ */
+export function reduceCandidateEventChains(
+  candidates: readonly CandidateEventChain[],
+  opts?: ReduceCandidateEventChainsOptions,
+): EventChainRecord[] {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const maxNodes = Math.min(MAX_EVENT_CHAIN_NODES, Math.max(1, opts?.maxNodes ?? MAX_EVENT_CHAIN_NODES));
+  const sorted = [...candidates].sort((left, right) => left.occurredAt - right.occurredAt);
+  const groups: ReduceGroup[] = [];
+  for (const candidate of sorted) {
+    if (candidate.isManualChain !== true && candidateIsNoise(candidate)) continue;
+    const topicKey = normalizeTopicKey(candidate.topicKey || candidate.chainTitle);
+    if (topicKey.length === 0) continue;
+    const title = candidate.chainTitle.trim() || topicKey;
+    const threadRootKey = (candidate.threadRootKey ?? "").trim().toLowerCase();
+    const domain = (candidate.senderDomain ?? reduceSenderDomain(candidate.sender)).toLowerCase();
+    const tokens = [...new Set(reduceTokens(`${topicKey} ${title}`))];
+    const occurredAt = Number.isFinite(candidate.occurredAt) ? candidate.occurredAt : nowMs;
+    const existing = groups.find((group) => groupsMatch(group, topicKey, threadRootKey, domain, tokens, occurredAt));
+    const emailId = candidate.emailId ?? "";
+    if (existing !== undefined) {
+      if (candidate.isManualChain === true) existing.isManual = true;
+      existing.lastAt = Math.max(existing.lastAt, occurredAt);
+      existing.firstAt = Math.min(existing.firstAt, occurredAt);
+      if (emailId.length > 0 && !existing.emailIds.includes(emailId)) existing.emailIds.push(emailId);
+      existing.times.push(occurredAt);
+      if (candidate.canonicalStage !== "completed" && existing.stage === "completed") existing.stage = candidate.canonicalStage;
+      if (candidate.statusLabel.trim().length > 0) existing.statusLabel = candidate.statusLabel.trim();
+      if (candidate.residualNote !== null && candidate.residualNote !== undefined && candidate.residualNote.trim().length > 0) {
+        existing.residualNote = candidate.residualNote.trim();
+      }
+      if (existing.threadRootKey.length === 0) existing.threadRootKey = threadRootKey;
+      continue;
+    }
+    groups.push({
+      topicKey,
+      title,
+      stage: candidate.canonicalStage,
+      statusLabel: candidate.statusLabel.trim() || defaultStageLabel(candidate.canonicalStage, "en-US"),
+      residualNote: candidate.residualNote !== null && candidate.residualNote !== undefined && candidate.residualNote.trim().length > 0
+        ? candidate.residualNote.trim()
+        : undefined,
+      threadRootKey,
+      domain,
+      projectId: candidate.projectId ?? null,
+      tokens,
+      emailIds: emailId.length > 0 ? [emailId] : [],
+      times: [occurredAt],
+      firstAt: occurredAt,
+      lastAt: occurredAt,
+      isManual: candidate.isManualChain === true,
+    });
+  }
+  const chains: EventChainRecord[] = [];
+  for (const group of groups) {
+    const orderedEmails = group.emailIds.slice(0, maxNodes);
+    const timeAscending = [...group.times].sort((left, right) => left - right);
+    const lastActivityAt = timeAscending.length > 0 ? (timeAscending[timeAscending.length - 1] ?? group.lastAt) : group.lastAt;
+    const idBase = `${group.projectId ?? "standalone"}::${group.topicKey}::${group.threadRootKey}`;
+    chains.push({
+      id: `chain_reduced_${reduceStableHash(idBase)}`,
+      topicKey: group.topicKey,
+      title: group.title,
+      projectId: group.projectId,
+      canonicalStage: group.stage,
+      statusLabel: group.statusLabel,
+      residualNote: group.residualNote,
+      manualRank: 0,
+      boundEmailIds: orderedEmails,
+      unboundEmailIds: [],
+      lastActivityAt,
+      createdAt: Math.min(group.firstAt, nowMs),
+      updatedAt: nowMs,
+      ...(group.isManual ? { isManualChain: true } : {}),
+    });
+  }
+  return chains.sort((left, right) => left.lastActivityAt - right.lastActivityAt);
+}
