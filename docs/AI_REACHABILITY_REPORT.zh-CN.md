@@ -1,7 +1,7 @@
-# 智件箱 v0.1.13｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v0.1.14｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v0.1.13（Phase 5.11）
-> 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
+> 适用版本：v0.1.14（Phase 5.12，准 v1.0 封板版）。
+> 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（19 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
 ---
@@ -31,12 +31,12 @@
 | 范围 | 🟢 AI 完全可达 | 🟡 AI 部分可达 | 🔒 底层写死或仅界面手动 |
 | --- | --- | --- | --- |
 | 全局壳层 | 内置手册与能力规范可按需查阅 | — | 立即同步、停止任务、页面切换、深浅色快捷切换、手册开关、助手侧栏与会话管理 |
-| 首页 | 自定义专题简报、长期记忆、内置手册 | 今日简报日常面板的范围切换、二次确认、中途停止与日常时间点推进 | 全屏工作区、置顶阅读、底部拖拽拉长、阅读分栏、折叠与恢复 |
+| 首页 | 自定义专题简报、长期记忆、内置手册、单封/批量忽略与恢复邮件、高优雷达事项「已知晓」消警、单封/批量锁定修改与解除锁定 | 今日简报日常面板的范围切换、二次确认与中途停止 | 全屏工作区、置顶阅读、底部拖拽拉长、阅读分栏、折叠与恢复 |
 | 规则与筛选 | 分类规则全字段增删改、启用/停用、读取、逐项确认、一键回滚与对话回滚 | 规则修改后的历史邮件重跑范围选择 | 最近配置快照的手动浏览回滚 |
-| 专项追踪 | 事件链全生命周期、项目状态与颜色、对比表格生成/刷新与人工单元格保护 | 项目文字描述/关键词/关联规则、逐封关联邮件、隐藏或移动列、基于邮件建链前的候选逐封挑选 | 删除项目、忽略/恢复项目、对比表格列排序、节点正倒序与固化排序 |
-| 数据中心 | 标签健康清理、配置存档创建、账户最早处理日期、自定义专题简报 | 历史邮件数据修复、单封重新处理、本地邮件缓存精细清理 | 导出资料包下载与复制、配置导入/导出、历史正文补全、屏蔽重导留痕管理、简报历史维护 |
-| 设置 | 通用偏好、处理范围、三阶段处理指令、首次整理引导 | 指令保存后的跟进重跑动作 | 外观主题、强调色、启动自动简报、忽略列表展示、额度与并发速率、新手引导与连通性测试 |
-| 右侧全局智能助手 | 手册查阅、长期记忆读取/新增/修改/置顶/按范围保存 | — | 侧栏收起、会话新建/切换/删除 |
+| 专项追踪 | 事件链全生命周期、项目状态与颜色、对比表格生成/刷新与人工单元格保护、项目描述/关键词/关联分类规则、手动绑定或排除邮件、忽略/恢复项目与高风险确认删除项目 | 基于邮件建链前的候选逐封挑选 | 对比表格列排序、节点正倒序与固化排序 |
+| 数据中心 | 标签健康清理、配置存档创建与带差异预览恢复、账户最早处理日期、自定义专题简报、本地邮件清理（100% 可一键撤销与对话回滚）、屏蔽重导留痕检索与维护 | 历史邮件数据修复、单封重新处理 | 导出资料包下载与复制、配置导入/导出、历史正文补全、简报历史维护 |
+| 设置 | 通用偏好、处理范围、三阶段处理指令、首次整理引导、外观主题、强调色、启动自动简报、已忽略列表展示 | 指令保存后的跟进重跑动作 | 「自动批准锁定修改」安全开关本身、额度与并发速率、新手引导与连通性测试 |
+| 右侧全局智能助手 | 手册查阅、长期记忆读取/新增/修改/置顶/按范围保存、邮件治理、项目管理、工作区设置、外观偏好、留痕与存档维护、锁定修改 | — | 侧栏收起、会话新建/切换/删除 |
 
 ### 2.2 🟢 第一档：AI 完全可达
 
@@ -45,11 +45,17 @@
 | 页面/模块 | AI 可读取 | AI 可改动或执行 | 确认与回滚 |
 | --- | --- | --- | --- |
 | **规则与筛选页：分类规则** | 规则名称、颜色、优先级、展示样式、固定简报前缀、强制保留疑似推广邮件、匹配提示、自定义提取字段、启用状态 | 新增规则、删除规则、修改全部字段、启用/停用 | 确认卡逐项勾选；一键回滚；对话级回滚 |
-| **设置页：通用偏好与处理范围** | 输出语言、界面显示语言、所在时区、个人背景说明、正负向偏好、深度提取触发门槛、纯图片邮件自动识别开关、纳入扫描的文件夹类型、屏蔽发件人名单、单封邮件标签数量上限、事件链生成模式 | 修改上述全部偏好与开关；切换“自动发现并更新”或“仅更新已有事件链” | 确认卡；一键回滚；对话级回滚 |
+| **首页与邮件详情：单封/批量邮件直接治理** | 邮件处理状态、是否已忽略、高优雷达事项与所属账户 | 单封或批量忽略邮件、恢复邮件、把首页高优雷达事项标记为「已知晓」消警或恢复显示 | 确认卡显示动作类型、影响数量与标题样本；一键撤销；对话级回滚；首页雷达即时更新无需刷新 |
+| **专项追踪页：项目全生命周期管理** | 项目名称、描述、关键词过滤条件、关联分类规则、颜色、阶段状态、状态短标签、手动绑定或排除的邮件、是否已忽略 | 新建项目、修改上述全部字段、手动绑定或排除邮件、忽略或恢复项目、高风险确认删除项目（删除时自动把所属事件链转为自由事件链） | 确认卡逐项列出；删除项目红色高风险提示；一键撤销；对话级回滚 |
 | **专项追踪页：事件链全生命周期** | 事件链、进展节点、阶段状态、状态短标签、强调色、遗留说明、所属项目、项目整体状态、14 天无动态提醒 | 新建空白链；基于种子邮件自动回溯建链；记录线下/手动进展；修改链标题/阶段状态/状态短标签/强调色/遗留说明；更新项目整体状态与颜色；编辑或移除进展节点；关联或移出邮件；拆分事件链；合并事件链；移动归属项目并调整排序；归档/取消归档；清理无效单封杂链 | 确认卡；一键撤销；对话级回滚；单链 100 节点上限保护 |
+| **首页、专项追踪与邮件详情：锁定修改** | 邮件分类、额外标签、优先级、标题、摘要、提取字段，以及项目对比表单元格的锁定状态 | 锁定或解除锁定邮件字段与项目表格单元格；解除锁定时 100% 保留当前显示值；当后续动作依赖锁定先生效时，系统会自动前置确认窗口并在确认后无缝接续 | 专属《锁定修改确认窗口》，可全屏展开或改为独立标签页宽屏审核；一键撤销；对话级回滚；设置页可开启「自动批准锁定修改」免弹窗直通 |
+| **设置页：通用偏好与处理范围** | 输出语言、界面显示语言、所在时区、个人背景说明、正负向偏好、深度提取触发门槛、纯图片邮件自动识别开关、纳入扫描的文件夹类型、屏蔽发件人名单、单封邮件标签数量上限、事件链生成模式 | 修改上述全部偏好与开关；切换“自动发现并更新”或“仅更新已有事件链” | 确认卡；一键回滚；对话级回滚 |
+| **设置页：外观主题与阅读常规** | 当前主题、当前强调色、启动时是否自动生成简报、已忽略邮件列表的展示方式，并逐项回显修改前后的值 | 切换浅色、深色、跟随系统主题；选择预设强调色或自定义颜色；开关启动自动生成简报；切换已忽略邮件折叠或隐藏 | 确认卡显示每项修改前后值；一键撤销；对话级回滚；无法触碰「自动批准锁定修改」安全开关 |
 | **设置页：三阶段处理指令与首次整理引导** | 初筛、深度提取、简报生成三阶段当前生效指令；与出厂默认的差异；首次整理引导说明 | 局部替换、全文替换、末尾追加、恢复出厂默认；更新首次整理引导说明 | 前后对比确认卡；一键撤销；对话级回滚 |
-| **数据中心与设置页：标签健康、配置存档、账户最早处理日期** | 标签健康状况、异常与孤儿标签、配置存档列表、各账户最早处理日期 | 一键清理异常与孤儿标签；新建带备注的配置存档点；设置各邮箱账户的最早智能处理起始日期 | 确认卡；一键撤销；对话级回滚 |
+| **数据中心与设置页：标签健康、配置存档、账户最早处理日期** | 标签健康状况、异常与孤儿标签、配置存档列表与锁定状态、各账户最早处理日期 | 一键清理异常与孤儿标签；新建带备注的配置存档点；设置各邮箱账户的最早智能处理起始日期 | 确认卡；一键撤销；对话级回滚 |
+| **数据中心：屏蔽重导留痕与配置存档检索、锁定与恢复** | 已屏蔽重导留痕（按账户、关键词筛选）、配置存档（含锁定状态），以及当前配置与任一存档之间的结构化差异预览 | 移除选定留痕记录、全部清空留痕、锁定或解锁存档、按差异预览恢复历史配置存档 | 恢复前先把当前工作区完整快照进对话历史，因此恢复动作本身也可后悔；一键撤销；对话级回滚；永不回显密钥 |
 | **首页与数据中心：自定义专题简报** | 指定时间区间、自定义要求、预计条目数与额度消耗 | 生成定制简报；自动遵守忽略规则；不干扰日常简报的进度时间点 | 确认卡；一键撤销删除简报；对话级回滚 |
+| **数据中心：本地邮件清理** | 命中数量、阶段分布、受影响账户与标题样本 | 按处理阶段、标签、优先级、账户、日期、关键词、仅已忽略邮件，发起“彻底清除”或“清除并留痕”（单次至多 2000 封） | 清理前自动把邮件副本、提取结果、锁定修改、正文、事件链、简报与同步留痕写入本地短期恢复快照；一键撤销；对话级回滚；永不触碰原邮箱 |
 | **右侧全局智能助手：内置手册与长期记忆** | 内置双语手册、能力规范、长期记忆笔记标题/正文/范围/置顶状态 | 读取、新增、修改、置顶、按适用范围（全局/仅对话/指定项目/指定规则）保存长期记忆笔记 | 确认卡；一键撤销；对话级回滚 |
 
 ### 2.3 🟡 第二档：AI 部分可达
@@ -61,10 +67,8 @@
 | **规则变更后的历史邮件重跑范围** | 生成规则修改方案，并给出建议的重跑范围 | 在确认卡内手动单选：重跑匹配邮件 / 近 7 天 / 近 30 天 / 仅未来新邮件 |
 | **三阶段处理指令保存后的跟进重跑** | 完成指令修改，并给出“重跑当前邮件”或“打开数据修复”的建议 | 手动点击确认卡上的“重跑当前邮件”或“打开数据修复”快捷按钮 |
 | **首页“今日简报”日常面板** | 生成可回滚的自定义专题简报 | 日常面板的快捷范围切换、大范围二次确认、中途停止，以及推进“自上次简报以来”的日常时间点 |
-| **专项追踪项目与对比表格** | 读取项目；新建项目；生成/刷新结构化对比表格；设置项目分组名；自动保护人工改过的单元格；修改项目阶段状态与颜色并支持回滚 | 编辑项目文字描述、关键词过滤条件、关联分类规则；在手动调整抽屉中逐封增删关联邮件；隐藏或移动单列 |
 | **基于邮件新建事件链的候选逐封挑选** | 基于种子邮件自动回溯并生成建链方案 | 建链前在邮件详情顶栏的建链弹窗中手工逐封勾选或剔除候选关联邮件 |
 | **历史邮件数据修复与单封重新处理** | 读取暂停断点；发起逐层查验修复、完整重跑或继续上次暂停修复；支持近 7/30/90 天、全部邮件或当前选中单封邮件、按账户筛选、可选覆盖人工锁定项，并支持完整回滚 | 在数据中心手动选择“按当前收件箱筛选集修复”；手动打开“本次任务不因每日提醒上限中途暂停”；运行中手动点击“暂停修复”或“放弃进度重新开始” |
-| **本地邮件缓存精细清理** | 按处理阶段、标签、优先级、账户、日期、关键词、仅已忽略邮件发起“彻底清除”或“清除并留痕”的确认卡预览 | 清理前自动下载备份包仅限界面手动勾选；“彻底清除”后本地副本不可一键回滚恢复；仅“清除并留痕”可在界面移除留痕后重新同步拉回 |
 
 ### 2.4 🔒 第三档：底层写死不可改——类别 A（为安全与隐私刻意焊死的护栏）
 
@@ -76,6 +80,7 @@
 | **原文网页排版下远程图片默认隐私拦截开关** | 防止追踪像素静默回传；只允许本人手动为当前邮件临时开启。 |
 | **三阶段处理底层安全外壳与随机防诱导隔离边界** | 禁止通过修改指令破坏隔离结构、链接还原规则与输出约定。 |
 | **纯图片邮件文字识别内置固定指令** | 固定只读，不开放改写，避免图片内容诱导识别行为。 |
+| **设置页「自动批准锁定修改」安全开关本身** | 这是用户亲手决定的免弹窗直通闸门，助手只能读取其状态，绝不能自行改写。 |
 | **未经人工点击确认卡的静默后台保存或改动** | 所有会改动数据的助手动作都必须先预览、后确认，不能静默生效。 |
 | **单条事件链 100 节点上限与助手单轮最多 5 次连续动作的保护** | 防止单链无限膨胀与单轮失控连续操作。 |
 | **可选批处理并发加速服务的访问密钥明文读取与导出** | 这些附加服务的密钥同样只做本地单向保存，界面与助手只显示掩码状态，无法读取或导出明文，避免被诱导后把数据转发到别处。 |
@@ -93,12 +98,8 @@
 - 内置手册弹窗开关与阅读语言切换。
 - 右侧助手侧栏收起、会话新建、会话切换与会话删除。
 
-#### 2.5.2 设置页：外观与常规开关
+#### 2.5.2 设置页：引导与连通性
 
-- 浅色、深色、跟随系统三种主题。
-- 预设强调色与自定义取色器。
-- 启动时自动生成今日简报开关。
-- 已忽略邮件列表展示方式：折叠分组或隐藏。
 - 重新打开新手引导向导。
 - 模型连通性测试。
 
@@ -110,9 +111,9 @@
 - 请求并发速率档位切换：稳健 / 均衡 / 高速。
 - 底栏“未完成邮件队列”抽屉中的单封重试与全部重试。
 
-#### 2.5.4 首页：全屏工作区布局与阅读分栏（含 v0.1.12 新增）
+#### 2.5.4 首页：全屏工作区布局与阅读分栏
 
-- 高优先级雷达折叠、调高与“已知晓”消隐。
+- 高优先级雷达折叠与调高（「已知晓」消警已可由助手完成）。
 - 今日简报折叠、适应内容、拖拽调高。
 - 工作区顶栏“↑ 置顶阅读”。
 - 底部拖拽拉长工作区高度与“恢复屏幕高度”。
@@ -121,193 +122,154 @@
 - 右侧“摘要与关联”栏向右 `>` 收起、向左 `<` 恢复。
 - 右下角“关联邮件”在同一联系人 / 同类邮件 / 只读事件链标签页之间切换，以及点击读信。
 
-#### 2.5.5 邮件详情：单封操作与全视图翻译（含 v0.1.12 新增）
+#### 2.5.5 邮件详情：单封阅读与全视图翻译
 
 - 清洗视图与原文视图切换；原文视图支持网页排版与纯文本两种阅读方式。
 - 在邮件客户端中打开原邮件。
 - 顶栏常驻三态翻译切换：原文 / 译文 / 双语对照。
 - 临时切换目标语言、重新翻译、取消翻译。
-- 单封邮件“忽略此邮件 / 恢复此邮件”。
-- 单封邮件“手动修正结果”抽屉：人工修改分类、额外标签、优先级、标题、摘要与字段并保存锁定，或点击“优先此类 / 减少此类”。
+- 单封邮件“手动修正结果”抽屉中逐项填写并保存（助手可通过锁定修改完成同等效果，但最终审核在专属窗口内确认）。
 
-#### 2.5.6 专项追踪页：局部管理与排序
+#### 2.5.6 专项追踪页：局部排序
 
-- 删除项目。
-- 忽略/恢复项目。
 - 对比表格按列排序。
 - 事件链节点正序/倒序切换与“固化当前排序”按钮。
 
-#### 2.5.7 数据中心、规则页与设置页：导出备份与历史维护
+#### 2.5.7 数据中心与规则页：导出备份与历史维护
 
 - 五类导出资料包的下载与复制。
 - 工作区配置文件的导入与导出。
 - 补全历史残缺正文（零流量本地重读）。
-- 已屏蔽重导留痕记录的单条移除与全部清空。
 - 简报历史记录的预览、下载、删除、按时间清理，以及“清除上次简报时间点”。
 - 规则页最近 10 份配置快照的手动浏览与回滚。
-- 设置页配置存档的差异预览、恢复、锁定与删除。
 
-#### 2.5.8 设置页：可选批处理并发加速服务池（含 v0.1.13 新增）
+#### 2.5.8 设置页：可选批处理并发加速服务池
 
 - 新增、编辑、启用或停用、删除至多两个批处理并发加速服务。
 - 为每个加速服务填写名称、服务地址、模型名称与访问密钥。
 - 访问密钥只以掩码状态显示，切换、保存与删除均在界面手动完成。
 
-#### 2.5.9 数据中心、规则页与专项追踪页：在途进度、瞬时暂停与滚动续载（含 v0.1.13 新增）
+#### 2.5.9 数据中心、规则页与专项追踪页：在途进度、瞬时暂停与滚动续载
 
 - 整理与数据修复运行中实时显示正在处理、已完成与排队中的邮件数量。
 - 点击暂停或停止会瞬时生效，正在途中的请求立即中断，尚未处理完的邮件原样保留，之后可一键继续续跑。
 - 规则页标签筛选池与匹配邮件列表、专项追踪页的事件链列表随滚动逐步续载，切换搜索或筛选后回到首批。
 
+#### 2.5.10 锁定修改的审核面与安全开关
+
+- 在《锁定修改确认窗口》中逐行核对目标、字段、修改前与修改后值，并点击确认或取消。
+- 点击右上角按钮把窗口全屏展开，或改为在独立标签页中宽屏对照审核。
+- 在设置页亲手开启或关闭「自动批准锁定修改」免弹窗直通开关。
+
+#### 2.5.11 原生安全动作
+
+- 立即同步按钮。
+- 原生文件上传与下载（受浏览器用户激活安全限制）。
+
 ---
 
 # 第二部分：面向项目负责人的《安全审查 & 可达度补盲内部评估附表》
 
-> 审计口径：以 `src/ui/copilot/copilotToolSpecs.ts` 的 `COPILOT_TOOL_SPECS` 为唯一工具注册表。当前共 **13 个助手工具**：**5 个只读工具**（`read_manual`、`read_memory`、`search_local_emails`、`read_pipeline_prompts`、`read_event_chains`）与 **8 个 `propose-then-confirm` 工具**（`propose_rule_patch`、`write_memory`、`organize_project_table`、`generate_custom_report`、`propose_local_cleanup`、`propose_prompt_update`、`propose_event_chain_update`、`propose_data_repair`）。所有会改动数据的工具都先产生确认卡，用户确认后才写入。
+> 审计口径：以 `src/ui/copilot/copilotToolSpecs.ts` 的 `COPILOT_TOOL_SPECS` 为唯一工具注册表。当前共 **19 个助手工具**：**6 个只读工具**（`read_manual`、`read_memory`、`search_local_emails`、`read_pipeline_prompts`、`read_event_chains`、`read_workspace_maintenance`）与 **13 个 `propose-then-confirm` 工具**（`propose_rule_patch`、`write_memory`、`organize_project_table`、`generate_custom_report`、`propose_local_cleanup`、`propose_prompt_update`、`propose_event_chain_update`、`propose_locked_edits`、`propose_data_repair`、`propose_email_governance`、`propose_project_manage`、`propose_workspace_preferences`、`propose_workspace_maintenance`）。所有会改动数据的工具都先产生确认卡，用户确认后才写入。
+> 存储基线：主库 `CleverInboxDB` 已无损迁移至 **Dexie v10（21 张表）**，新增 `cleanup_recycle_snapshots` 与 `cleanup_recycle_chunks`；正文库 `CleverInboxBodyDB` 维持 schema v2。
 
-## 1. 「🟡 部分可达」与「🔒 类别 B」打通评估与取舍建议总表
+## 1. 19 个注册工具完整矩阵与写权限边界
 
-| # | 功能项与当前源码位置 | 打通方案 | 工作量预估 | 取舍建议 | 工程理由 |
-| --- | --- | --- | --- | --- | --- |
-| 1 | **单封/批量邮件忽略与恢复**：`src/core/store.ts` 的 `CleverInboxStore.setIgnored`；`src/core/engine.ts` 的 `engine.setIgnored`；当前入口在 `src/ui/components/EmailDetailHeader.tsx` 与 `ManualOverrideDrawer.tsx` | 复用 `setIgnored`，新增一个 `propose-ignore` 类工具或在现有清理/项目工具中增加明确的忽略动作；确认卡展示邮件数、账号与标题样本 | **0.5 人天** | **P1 推荐补齐** | 高频整理动作；`chatDeltaService` 的邮件快照已捕获 `isIgnored`，接入后可自然获得卡片级撤销与对话级回滚；不需新增存储模型。 |
-| 2 | **专项追踪项目元数据编辑、项目忽略/删除、单封邮件绑定增删**：`src/ui/state/projectStore.ts` 的 `updateProject`、`setProjectIgnored`、`deleteProject`、`includeEmail`、`excludeEmail` | 扩展 `organize_project_table` 或新增项目工具，白名单只允许 `description / keywordFilters / linkedRuleIds / isIgnored / includedEmailIds / excludedEmailIds`；删除项目必须二次确认 | **0.5~1 人天** | **P1 推荐补齐** | 可补完项目生命周期闭环；`captureProjects` 已能整体快照和回滚；但删除项目影响面大，需单独确认文案与默认不选删除。 |
-| 3 | **`read_pipeline_prompts` 补齐回显**：`src/ui/copilot/copilotToolRunner.ts` 的 `buildPipelinePromptsReport` 当前 global preferences 只回显 `output_language / timezone / tier2_threshold / user_context / positive_feedback / negative_feedback / blocked_senders` | 在 global preferences 行补上 `ui_locale`、`max_tags_per_email`、`auto_vision_for_image_only`；可顺带回显 `included_folder_types` 与 `event_chain_mode` | **0.1 人天** | **P1 推荐补齐** | 消除“写可达但读未回显”的小缺口，避免模型误以为这些字段不可用；零存储与零权限变更。 |
-| 4 | **`propose_local_cleanup` 清理前本地快照/短期回收区**：`src/ui/services/localCleanupEngine.ts` 的 `executeLocalCleanup`；`src/ui/services/chatDeltaService.ts` 的 `recordChatTurnDelta / applyDelta` | 在清理前把待删邮件的元数据、正文、提取项与覆盖项写入专用快照区；确认卡增加“可恢复”标识与保留期；或只允许 `tombstone_clear` 进入助手工具 | **1~1.5 人天** | **P1 推荐补齐** | 当前全系统唯一无回滚的写工具盲区；`hard_clear` 删除后 `applyEmailSnapshot` 只能在邮件仍存在时恢复元数据，无法重建已删正文；接入后需明确快照保留期与磁盘占用。 |
-| 5 | **已屏蔽重导留痕查询与移除、配置存档恢复/锁定、简报历史按条件清理**：`src/core/store.ts` 的 `listTombstones / deleteTombstones / clearAllTombstones`；`src/ui/services/checkpointService.ts` 的 `restoreGlobalCheckpoint / setGlobalCheckpointPinned / deleteGlobalCheckpoint`；`src/ui/components/BriefingHistorySection.tsx` | 新增低频维护工具；所有动作走 `propose-then-confirm`；恢复存档前必须展示差异预览；清理简报前展示条数与时间范围 | **0.5~1 人天** | **P2 按需评估** | 使用频次较低，且涉及状态回退与历史数据删除，误操作代价高；若接入必须复用现有差异预览与确认卡，不建议默认开放。 |
-| 6 | **规则补丁历史重跑范围预选、提示词更新后跟进动作、数据修复 `filtered` 范围**：`src/ui/copilot/RulePatchScopeSection.tsx`；`ToolConfirmCard.tsx`；`src/ui/components/DataRepairSection.tsx` 的 `RepairRangeChoice = DataRepairRange / "filtered"`；`src/ui/services/dataRepairEngine.ts` 的 `isFilteredSelection` | 规则补丁工具增加 `suggestedRerunScope` 字段；提示词工具增加 `suggestedFollowUp` 已存在但仅作建议；数据修复工具增加 `filtered` 入参，由服务端计算当前收件箱筛选集 | **0.5 人天** | **P2 维持半自动人机协同** | AI 可以给默认建议值，但必须保留确认卡人工单选。历史重跑与全量数据修复会快速消耗额度，不能把“建议”直接变成“执行”。 |
-| 7 | **单封邮件手动修正锁定抽屉**：`src/ui/components/ManualOverrideDrawer.tsx`；`src/ui/state/manualOverrideStore.ts` 的 `EmailManualOverride.user_locked` | 不建议直接写入。若未来开放，必须拆分 `ai_pinned` 与 `user_locked` 两个权限位，AI 只能写 `ai_pinned`，不得覆盖或解除 `user_locked` | **0.5~1 人天**（仅在未来拆分权限位时） | **谨慎/建议保持人工专属** | `user_locked` 的核心语义就是保护人类手工校准不被 AI 覆盖；如果允许 AI 写同一字段，会破坏用户对“锁定”的信任。 |
-| 8 | **立即同步、每日软上限 `dailySoftCap` 与限流档位 `apiRateProfile`、文件下载导出/JSON 导入、正文零流量补全、主题色/分栏伸缩/置顶滚动/单封阅读态即时翻译切换**：`TopSyncControls.tsx`、`SyncScopeModal.tsx`、`src/ui/state/tokenStore.ts`、`src/ui/services/llmRateGovernor.ts`、`src/ui/services/workspaceBackup.ts`、`DataCenterBackfillSection.tsx`、`HomePage.tsx`、`uiStore.ts`、`EmailDetailHeader.tsx`、`EmailDetailSplitPane.tsx` | 保持纯 UI，不新增助手工具 | **不建议接入（保持纯 UI）** | **不建议接入（保持纯 UI）** | 立即同步与额度是钱包闸门；文件下载受浏览器用户激活安全限制；正文补全是零流量本地重读，主题/分栏/置顶/即时翻译是纯本地视觉瞬态。用自然语言绕一圈调用模型反而浪费额度、增加延迟并扩大攻击面。 |
+| # | 工具 | 权限 | 参数白名单与单次硬上限 | 回滚通道 |
+| --- | --- | --- | --- | --- |
+| 1 | `read_manual` | 只读 | 按 `source`（manual / ai_spec）与 `query` 检索，截断到安全阅读预算 | 无需回滚 |
+| 2 | `read_memory` | 只读 | 最多返回 6 条匹配笔记 | 无需回滚 |
+| 3 | `search_local_emails` | 只读 | `limit` 默认 8，夹取 1..20；本地邮箱过滤 | 无需回滚 |
+| 4 | `read_pipeline_prompts` | 只读 | 三阶段指令、规则、全局偏好、外观、项目、存档、断点与留痕回显；永不回显密钥 | 无需回滚 |
+| 5 | `read_event_chains` | 只读 | 链数夹取 1..50，含节点时间线与 14 天无动态标记 | 无需回滚 |
+| 6 | `read_workspace_maintenance` | 只读 | `limit` 默认 20，夹取 1..50；留痕以非授信围栏包裹；可带存档差异预览 | 无需回滚 |
+| 7 | `propose_rule_patch` | 先预览后确认 | `operations ≤ 50`；`ConfigPatchSchema` 五个判别分支 | 快照回滚 + 对话增量回滚 |
+| 8 | `write_memory` | 先预览后确认 | 标题 ≤120 字、正文 ≤2000 字；作用域白名单 | `restoreNoteSnapshot` + `captureMemories` |
+| 9 | `organize_project_table` | 先预览后确认 | `columns ≤ 30`、`rows ≤ 300`；单元格写前净化；**忽略模型传入的人工编辑标记** | 恢复旧项目或删除新建项目 + `captureProjects` |
+| 10 | `generate_custom_report` | 先预览后确认 | `customInstruction ≤ 4000`；不推进日常简报时间点 | 删除已生成简报 + `createdReportId` |
+| 11 | `propose_local_cleanup` | 先预览后确认 | **单次 ≤ 2000 封**；`emailIds ≤ 5000`；`tags ≤ 300` | Dexie v10 短期回收快照 100% 恢复 + 对话增量回滚 |
+| 12 | `propose_prompt_update` | 先预览后确认 | `updates ≤ 10`；单阶段指令 ≤ 24000 字；剥离伪造围栏 | 恢复旧指令与首次整理引导 + `capturePrompts` / `captureBootstrap` |
+| 13 | `propose_event_chain_update` | 先预览后确认 | `operations ≤ 40`；单链 **100** 节点上限；写侧围栏净化 + 单事务原子提交 | 链、节点、项目、模式整体恢复 + 对话增量回滚 |
+| 14 | `propose_locked_edits` | 先预览后确认 | `items ≤ 200`；逐项冻结修改前后审阅行；解锁保留当前值 | 卡片级撤销 + `captureProjects` / 邮件快照对话回滚 |
+| 15 | `propose_data_repair` | 先预览后确认 | 模式与范围白名单；`selected` 无选中直接拒绝 | CoW 流式增量快照 + `affectedEmailIds` 分块快照回滚 |
+| 16 | `propose_email_governance` | 先预览后确认 | `messages/items ≤ 500`；批量超限拒绝 | `affectedEmailIds` + `captureRadarDismissed` |
+| 17 | `propose_project_manage` | 先预览后确认 | `operations ≤ 20`；`bindings ≤ 500`；删除项目高风险确认并解绑事件链 | `captureProjects`（删除时含 `captureEventChains`） |
+| 18 | `propose_workspace_preferences` | 先预览后确认 | 主题/强调色/启动简报/忽略展示白名单；**物理拒绝 `autoApproveLockedEdits`** | `captureUiPrefs` |
+| 19 | `propose_workspace_maintenance` | 先预览后确认 | 移除 ≤500、全清 ≤2000；恢复前展示差异预览 | `captureTombstones` / `captureSyncRewinds` / `captureCheckpointPin` / 恢复前全量快照 |
 
-## 2. 现有全部写工具安全自检与隐患清单
+## 2. 状态变更回滚矩阵（13 个写工具全部双通道闭环）
 
-### 2.1 总表：8 个 `propose-then-confirm` 工具逐项审查
+> 结论：**13 个写工具 100% 同时具备「确认卡级一键撤销」与「`chat_deltas` 对话级回滚」**，不存在无回滚的写路径。
 
-| # | 工具 | 参数白名单与校验 | 单次影响上限 | 不可信邮件围栏 | 确认卡/一键撤销 | 对话级回滚 | 结论/隐患 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `propose_rule_patch` | `src/types/config.ts` 的 `ConfigPatchSchema`；`PatchOperationSchema` 5 种 `op`：`add_rule`、`update_rule`、`delete_rule`、`toggle_rule`、`update_global`；`update_global` 使用 `GlobalConfigSchema.partial()`；`update_rule` 使用 `RuleSchema.omit({ id: true }).partial()` | `operations` 数组**未设硬条数上限**；单条规则字段由规则结构约束 | 规则名与匹配提示在读取侧 `neutralizeFenceMarkers`；写入侧由 `RulesConfigSchema` 类型校验 | ✅ 确认卡逐项勾选；✅ `store.rollbackToSnapshot` | ✅ `captureRulesConfig` | 受控良好；建议给 `operations` 增加硬上限（如 50）并在确认卡显示总数。 |
-| 2 | `write_memory` | `executeToolCall` 中 `title.slice(0, 120)`、`content.slice(0, 2000)`；`sanitizeMemoryScope` 仅允许 `global`、`chat_only`、`project:*`、`rule:*` | 标题 120 字、正文 2000 字 | 作用域与文本经过控制字符清理；内容不是邮件原文，不套邮件围栏 | ✅ `memoryActions.restoreNoteSnapshot` | ✅ `captureMemories` | 低风险；作用域解析有默认回退，需确保 `project:`/`rule:` 目标存在。 |
-| 3 | `organize_project_table` | `sanitizeOrganizeProjectTableArgs`：列键 80 字、列名 200 字、项目名 120 字、分组名 120 字；单元格经过 `neutralizeFenceMarkers`；行 ID 与邮件 ID 有长度/空值过滤 | `columns` 与 `rows` **未设硬条数上限** | 单元格文本写库前已净化；但人工编辑标记接受模型入参，见 2.3 | ✅ 恢复旧项目或删除新建项目 | ✅ `captureProjects` | 主要隐患是模型可传入 `manuallyEditedCells`，见 2.3 第 2 条。 |
-| 4 | `generate_custom_report` | `timeScope` 只接受既有结构；`filters` 透传；`customInstruction` 仅做字符串读取 | 条目数与额度只做估算；**未设自定义指令长度硬上限** | 简报生成沿用既有本地数据与忽略门禁；不把原邮件当指令 | ✅ 删除已生成简报 | ✅ `createdReportId` | 需补 `customInstruction` 长度上限；简报不会被标为可推进日常时间点。 |
-| 5 | `propose_local_cleanup` | `ProposeLocalCleanupArgsSchema.strip()`：`stages` 最多 4 种、`tags` 最多 300 个、`priorities` 最多 3 种、`emailIds` 最多 5000 个、字符串字段有长度上限；`legacyCleanupArgs` 兼容旧字段 | `emailIds` 最多 5000，但筛选条件可匹配**全部本地邮件**；单次删除**无硬条数上限** | 只删除插件本地记录；原邮箱不动；不读取密钥 | ⚠️ 清理类确认卡**整体隐藏撤销按钮** | ⚠️ 只捕获 `captureRulesConfig`，不捕获待删邮件正文 | **全系统唯一不可逆写工具**；`hard_clear` 无法一键恢复，`tombstone_clear` 只能移除留痕后重新同步。 |
-| 6 | `propose_prompt_update` | `parsePromptUpdates` 只允许 `PROMPT_STAGE_IDS` 3 个阶段（排除 Vision）；模式仅 `replace_section`、`replace_all`、`append`、`reset_default`；`sanitizeEditableDirective` 截断 24000 字并剥离围栏标记 | `updates` 数组**未设硬条数上限**；每次最终指令 24000 字 | ✅ 写入前 `sanitizeEditableDirective`；`replace_section` 必须精确命中原文，否则拒绝 | ✅ 恢复旧指令与首次整理引导 | ✅ `capturePrompts` / `captureBootstrap` | 受控良好；建议给 `updates` 增加条数上限（如 10）。 |
-| 7 | `propose_event_chain_update` | `VALID_EVENT_CHAIN_ACTIONS` 15 种；`operations` 过滤非法动作；`buildEventChainProposal` 超 40 条截断；`exceedsNodeLimit` 预检 4 类会增节点的动作 | 单次 **≤ 40 条动作**；单链 **`MAX_EVENT_CHAIN_NODES = 100`**；`putEventNode` 写入侧再兜底；`MAX_TOOL_CALLS_PER_TURN = 5` | ⚠️ 写库侧未对 `title/note` 调用 `neutralizeFenceMarkers`，依赖回读侧净化，见 2.3 | ✅ 恢复链、节点、项目与规则配置 | ✅ `captureConfig` / `captureProjects` / `captureEventChains` | 受控良好；批量循环不是单一事务，超限时违规节点不落库但先前动作可能已生效，需对话级回滚整体撤销。 |
-| 8 | `propose_data_repair` | 模式仅 `smart_layered_audit`、`full_reclean`、`clean_tags_only`、`config_checkpoint_only`、`resume_paused`；范围仅 `7d`、`30d`、`90d`、`all`、`selected`；账户 ID、日期与布尔开关有解析 | `range: "all"` 下候选邮件数**未设硬条数上限**；由本地库规模决定 | 修复候选来自本地库；忽略门禁、人工锁定与断点逻辑在引擎侧 | ✅ 通过对话增量或界面修复快照恢复 | ✅ `affectedEmailIds` 分块快照；✅ `captureEventChains` | 风险在额度与时长，不在数据外发；需保留人工单选范围与软上限开关。 |
+| 写工具 | 卡片级撤销 | 对话级回滚捕获 |
+| --- | --- | --- |
+| `propose_rule_patch` | `store.rollbackToSnapshot` | `captureRulesConfig` |
+| `write_memory` | `restoreNoteSnapshot` | `captureMemories` |
+| `organize_project_table` | 恢复旧项目 / 删除新建项目 | `captureProjects` |
+| `generate_custom_report` | 删除已生成简报 | `createdReportId` |
+| `propose_local_cleanup` | 从 `cleanup_recycle_snapshots` 全量恢复正文、提取项、锁定修改、事件链、简报与同步留痕 | `captureRulesConfig` + 回收快照 `deltaId` 关联恢复 |
+| `propose_prompt_update` | 恢复旧指令 / 首次整理引导 | `capturePrompts` + `captureBootstrap` |
+| `propose_event_chain_update` | 恢复链、节点、项目与生成模式 | `captureConfig` / `captureProjects` / `captureEventChains` |
+| `propose_locked_edits` | 撤销锁定或解锁，恢复原显示值 | `captureProjects` + 邮件快照 `affectedEmailIds` |
+| `propose_data_repair` | `undoLastUiDataRepair` 走 CoW 快照恢复 | `affectedEmailIds` 分块快照 + `captureEventChains` |
+| `propose_email_governance` | 反向恢复忽略与雷达消警 | `affectedEmailIds` + `captureRadarDismissed` |
+| `propose_project_manage` | 恢复项目元数据、表格、绑定与事件链归属 | `captureProjects` / `captureEventChains` |
+| `propose_workspace_preferences` | 恢复主题、强调色、启动简报与忽略展示 | `captureUiPrefs` |
+| `propose_workspace_maintenance` | 恢复留痕、同步留痕、存档锁定，或恢复恢复动作本身前的整库快照 | `captureTombstones` / `captureSyncRewinds` / `captureCheckpointPin` + 全量工作区快照 |
 
-### 2.2 参数白名单与校验核查
+## 3. 四大安全与回滚发现项闭环状态
 
-- **规则补丁**：`ConfigPatchSchema` 只有一个 `patch_version`、一个 `summary` 与 `operations`；`PatchOperationSchema` 是 5 分支判别联合，非法字段会被 `zod` 拒绝。`update_global` 只接受 `GlobalConfigSchema.partial()`，不能借机写入未知全局键。
-- **项目表格**：`sanitizeOrganizeProjectTableArgs` 对列键、列名、项目名、分组名做长度限制与去重；单元格只接受字符串、数字、布尔值，其他类型丢弃；行 ID 缺省时生成稳定占位 ID。
-- **本地清理**：`ProposeLocalCleanupArgsSchema` 使用 `.strip()`，未知字段不会进入执行器；`stages` 限制为 4 种已知阶段，`priorities` 限制为 3 种，`mode` 仅 `hard_clear` 与 `tombstone_clear`。
-- **提示词更新**：`PROMPT_STAGE_IDS` 固定为 `stage1_screening`、`stage2_extraction`、`stage3_briefing`，Vision 不在其中；`parsePromptUpdates` 对阶段与模式做白名单校验；`sanitizeEditableDirective` 限制 24000 字并剥离伪造围栏。
-- **事件链更新**：`VALID_EVENT_CHAIN_ACTIONS` 为 15 个动作的白名单；非法动作在提案阶段直接拒绝；`operations` 超过 40 条会截断，避免单卡无限膨胀。
-- **数据修复**：模式、范围、账户、覆盖人工锁定、配置存档备注与账户最早日期均有显式解析；非法模式直接拒绝，不会落入默认执行。
+| # | 历史发现项 | 根因 | 闭环措施 | 状态 |
+| --- | --- | --- | --- | --- |
+| 1 | `propose_local_cleanup` 清理后无法恢复本地正文 | 清理前只记录计数，未捕获正文、提取项、锁定修改与正文库 | 引入 **Dexie v10 `cleanup_recycle_snapshots` / `cleanup_recycle_chunks`**，清理前流式增量写入短期回收快照；`restoreCleanupRecycleSnapshot` 与 `restoreCleanupRecycleSnapshotsByDelta` 支持一键撤销与对话回滚，并删除本轮写入的留痕；同时移除历史别名 `propose_purge` | ✅ 已清零 |
+| 2 | `organize_project_table` 可能采信模型伪造的 `manuallyEditedCells` | 表格参数净化函数把模型入参直接写入行对象 | 服务端改为**只从既有项目存储读取人工编辑标记**，忽略模型入参；并建立 `propose_locked_edits` 受控锁定体系，模型不能自行“制造”受保护单元格 | ✅ 已清零 |
+| 3 | `eventChainService` 写侧未净化标题/备注，批量应用非单事务 | 依赖回读侧兜底，且分步写入可能中途超限 | 在 `eventChainService` 写入边界统一调用 `neutralizeFenceMarkers` 净化伪造围栏；超限预检 + **单事务原子提交**，任一后续步骤超限则整体回滚先前动作 | ✅ 已清零 |
+| 4 | 各写工具缺少硬条数/长度上限 | 大请求会放大确认卡渲染、额度消耗与执行时长 | 全写工具补齐硬上限：规则补丁 `operations ≤ 50`、项目表格 `columns ≤ 30 / rows ≤ 300`、清理 `≤ 2000`、提示词更新 `≤ 10`、事件链 `≤ 40`、邮件治理 `≤ 500`、项目管理 `≤ 20`、工作区维护 `≤ 500 / ≤ 2000`、锁定修改 `≤ 200`、自定义简报指令 `≤ 4000` 字 | ✅ 已清零 |
 
-### 2.3 单次影响上限核查
+## 4. 真机性能与稳定性根治总结
 
-**已设置的硬上限：**
+- **7,002 次 IndexedDB 阻塞根治。** 在真机大规模数据下曾出现约七千次主线程阻塞与“0/3501 卡死”。根因是逐封读写、逐条快照与全量 `toArray` 造成的密集事务。修复方案：排队前忽略门禁与重跑预载改为批量读取（3,501 封邮件下预载操作 **< 30 次批量调用**）、写入按 **500 条分块批处理**、关键循环注入心跳回调，使主线程始终可响应。
+- **CoW 流式增量修复快照。** 用写时复制（Copy-on-Write）的 `beginCoWRepairSnapshotSession` / `captureBeforeOverwrite` 取代整库重量级快照：初始化 **< 100ms**，仅在邮件即将被覆盖时增量捕获其旧提取项与元数据，撤销时精确还原旧摘要与状态，避免一次性冻结 UI。
+- **首包与在途进度秒级跳出。** 点击「开始数据修复」后按钮立即进入禁用/准备态（首帧同步 UI 响应 **< 50ms**），运行态与在途计数在 **< 1.5s** 内跳出；「暂停」与「放弃进度」瞬时响应，不再出现约 60s 僵死。
+- **BBR 升降窗修复。** `BbrConcurrencyPool` 在限流放宽时一次性唤醒多个排队任务填满新窗口；在收到 429/503/529 缩小窗口后，只要当前在途数仍 ≥ 收缩后上限就不再继续唤醒，直到在途数回落到新上限以下，避免限流期反向加压。
 
-- `write_memory`：标题 120 字、正文 2000 字。
-- `propose_event_chain_update`：单次最多 40 条动作；单链最多 100 个进展节点；`MAX_TOOL_CALLS_PER_TURN = 5`。
-- `propose_local_cleanup`：阶段最多 4 种、标签最多 300 个、优先级最多 3 种、指定邮件 ID 最多 5000 个。
-- `search_local_emails`：返回条数默认 8，夹取 1..20。
-- `read_event_chains`：返回链数夹取 1..50。
+## 5. v0.1.14 源码与测试清点
 
-**当前尚未设置硬条数上限的位置（如实列出）：**
+### 5.1 新增文件
 
-- `propose_rule_patch` 的 `operations` 数组长度无上限；一次提案可包含很多规则变更。
-- `organize_project_table` 的 `columns` 与 `rows` 长度无上限；大表会同时放大确认卡渲染与写入成本。
-- `propose_data_repair` 在 `range: "all"` 下的候选邮件数无上限；由本地库规模决定。
-- `propose_local_cleanup` 的单次删除上限无硬限制；`emailIds` 虽限 5000，但筛选条件仍可匹配全部本地邮件。
-- 额外发现：`propose_prompt_update` 的 `updates` 数组无条数上限；`generate_custom_report` 的 `customInstruction` 无长度上限。两者风险低于清理与数据修复，但建议下一轮一并补上。
+| 文件 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| `src/ui/copilot/LockedEditsReviewModal.tsx`（新增） | 《锁定修改确认窗口》：逐行对比目标/字段/修改前后值，支持全屏展开、独立标签页打开与确认/取消。 | `phase512Milestone2LockedEditsAndSecurity.test.tsx` |
+| `src/ui/copilot/LockedEditsStandalonePage.tsx`（新增） | `dashboard.html?view=locked-edits-review&sessionId=...&turnId=...&proposalId=...` 独立宽屏审核页，确认后广播解决事件。 | `phase512Milestone2LockedEditsAndSecurity.test.tsx` |
+| `src/ui/copilot/lockedEditsReviewBus.ts`（新增） | `BroadcastChannel("ci.locked_edits_review")` + `localStorage` 事件兜底；构造独立标签页 URL 并在扩展内优先用 `messenger.tabs.create` 打开。 | `phase512Milestone2LockedEditsAndSecurity.test.tsx` |
+| `src/ui/services/cleanupRecycleService.ts`（新增） | Dexie v10 短期回收快照：清理前流式增量捕获邮件副本、提取项、锁定修改、正文、事件链、简报与同步留痕；提供按快照与按对话增量的全量恢复。 | `phase512Milestone2LockedEditsAndSecurity.test.tsx` |
+| `src/ui/state/radarStore.ts`（新增） | 首页高优雷达「已知晓」持久化状态，支持增删、替换、清空与订阅，供邮件治理工具与首页雷达实时联动。 | `phase512Milestone3AiReachability.test.tsx` |
 
-### 2.4 不可信邮件防注入围栏核查
+### 5.2 新增测试
 
-**现有围栏：**
+| 测试 | 覆盖范围 |
+| --- | --- |
+| `tests/phase512Milestone1PerfAndEncoding.test.ts`（新增） | BBR 升降窗与 429 回退、single-pass 脱水缓存、CoW 快照初始化与恢复、3,501 封批量预载 < 30 次、心跳回调。 |
+| `tests/phase512Milestone2LockedEditsAndSecurity.test.tsx`（新增） | 锁定修改语义（解锁保留当前值）、200 项上限、依赖时序分类、弹窗/独立标签页/广播、清理回收快照 100% 恢复、`propose_purge` 别名归一、事件链写侧围栏与单事务回滚、全写工具硬上限。 |
+| `tests/phase512Milestone3AiReachability.test.tsx`（新增） | 邮件忽略/恢复与雷达消警及回滚、项目生命周期（元数据/绑定/忽略/高风险删除）、`read_pipeline_prompts` 全字段回显、工作区偏好应用与安全闸门拒绝、留痕检索与存档差异预览恢复。 |
 
-- `src/core/prompts.ts` 的 `wrapUntrustedEmail` 使用 `globalThis.crypto.getRandomValues` 生成 3 字节随机数，形成 `<<<UNTRUSTED_EMAIL_xxxxxx>>> ... <<<END_UNTRUSTED_EMAIL_xxxxxx>>>` 隔离块。
-- `neutralizeFenceMarkers` 对 `<<<UNTRUSTED_EMAIL_` 与 `<<<END_UNTRUSTED_EMAIL_` 做最多 64 轮循环替换，持续破坏嵌套伪造标记，避免邮件内容提前闭合隔离块。
-- `sanitizeEditableDirective` 剥离两类围栏标记，并截断到 24000 字；提示词写入与首次整理引导都经过该函数。
-- `read_event_chains` 的链标题、节点标题、备注、项目名与状态标签在回读时统一经过 `neutralizeFenceMarkers`，并由 `wrapUntrustedEmail` 包裹详情。
-- `read_pipeline_prompts` 的规则名、匹配提示、个人背景、正负向偏好、屏蔽发件人、项目名、存档备注等回显字段均经过 `neutralizeFenceMarkers`。
+### 5.3 关键修改文件
 
-**两处低风险细节，建议下一轮加固：**
-
-1. **`propose_event_chain_update` 写库侧未净化标题/备注。** `copilotApply.ts` 的 `applyEventChainUpdate` 把模型传入的 `title`、`note`、`statusLabel` 等直接交给 `eventChainService`；`eventChainService` 只做状态标签与颜色等业务校验，未调用 `neutralizeFenceMarkers`。当前依赖回读侧 `buildEventChainsReadReport` 净化兜底，因此风险低；但写库侧净化更稳妥，可避免未来新增读取路径时漏掉。
-2. **`sanitizeOrganizeProjectTableArgs` 接受模型传入的 `manuallyEditedCells`。** 当前函数会将模型给的 `manuallyEditedCells` 数组写入行对象；`projectActions.applyAiTable` 对已有行优先使用既有标记，但对新行或既有行没有标记时会保留模型传入值。建议下一轮改为服务端只从既有 `projectStore` 读取人工编辑标记，忽略模型入参，避免模型自行“制造”受保护单元格。
-
-### 2.5 确认卡与双通道回滚完整性核查
-
-**结论：前 7 个写工具具备「确认卡预览 + 卡片级一键撤销 + 对话级回滚」双通道闭环；第 8 个 `propose_local_cleanup` 是唯一例外。**
-
-- `src/ui/copilot/ToolConfirmCard.tsx`：待确认状态显示确认、忽略按钮；已应用状态显示撤销按钮，但渲染条件是 `proposal.status === "applied" && !isCleanup`。`isCleanup` 同时覆盖 `propose_local_cleanup` 与历史别名 `propose_purge`，因此清理类应用后**不显示撤销按钮**。
-- `src/ui/copilot/copilotApply.ts` 的 `undoToolProposal`：对 `propose_rule_patch`、`write_memory`、`organize_project_table`、`generate_custom_report`、`propose_prompt_update`、`propose_event_chain_update`、`propose_data_repair` 均有恢复分支；**没有 `propose_local_cleanup` 分支**。
-- `src/ui/services/chatDeltaService.ts` 的 `recordChatTurnDelta / applyDelta`：支持提示词、首次整理引导、规则配置、记忆、项目、事件链、账户最早日期、创建的报告、创建的存档与邮件快照的恢复；`applyEmailSnapshot` 会更新仍存在的邮件，并恢复其提取项与人工覆盖。
-- **清理工具的具体缺口**：`applyProposal` 对 `propose_local_cleanup` 只调用 `recordProposalDelta({ captureRulesConfig: true })`，没有传 `affectedEmailIds`，因此对话增量中没有待删邮件的正文或元数据快照；`applyCleanup` 的 `undoData` 只有删除计数。`hard_clear` 删除后本地副本无法一键恢复；`tombstone_clear` 只是留下屏蔽重导留痕，用户需在界面移除留痕后才能重新同步拉回。
-- **历史别名**：`src/ui/state/chatStore.ts` 的 `ToolName` 与 `PROPOSAL_TOOLS` 仍保留 `propose_purge`。当前运行时注册表 `COPILOT_TOOL_SPECS` 已使用 `propose_local_cleanup`，`propose_purge` 仅作为历史兼容分支存在，建议下一轮清理，避免确认卡标题与撤销判断长期保留双分支。
-
-### 2.6 重点隐患与修复优先级
-
-| 优先级 | 隐患 | 影响 | 建议 |
-| --- | --- | --- | --- |
-| **P1** | `propose_local_cleanup` 无回滚快照 | 清理后无法恢复本地正文；`hard_clear` 尤其不可逆 | 清理前写入专用快照区或短期回收区；确认卡显示“可恢复/不可恢复”；否则在助手侧只开放 `tombstone_clear`。 |
-| **P1** | 项目表格接受模型传入的人工编辑标记 | 模型可把普通单元格标成“人工已改”，后续刷新不再覆盖 | 服务端只从既有项目数据读取人工编辑标记，忽略模型入参。 |
-| **P1** | 事件链写库侧不净化标题/备注 | 当前回读侧已兜底，风险低；新增读取路径可能遗漏 | 在 `eventChainService` 的标题/备注写入边界统一调用 `neutralizeFenceMarkers`。 |
-| **P2** | 规则补丁、项目表格、数据修复、本地清理缺少硬条数上限 | 大请求会放大确认卡渲染、额度消耗与执行时长 | 分别增加 `operations ≤ 50`、`columns/rows ≤ 200`、`range all` 候选上限、单次清理上限。 |
-| **P2** | 事件链批量应用不是单一事务 | 预检后状态变化导致中途超限时，先前动作可能已生效 | 保持预检 + 写入侧兜底；确认卡明确提示可用对话级回滚整体撤销。 |
-| **P3** | `propose_purge` 历史别名 | 维护成本与判断分支冗余 | 迁移完成后删除别名与兼容分支。 |
-| **P3** | `read_pipeline_prompts` 三个字段未回显 | 模型可能误判可写字段不可用 | 补 `ui_locale / max_tags_per_email / auto_vision_for_image_only`。 |
+- 系统提示词：`src/ui/copilot/copilotContext.ts` 补充「锁定修改」工作流与 5 大新能力路由准则，并澄清 `manuallyLocked` 语义。
+- 工具链路：`copilotTools.ts`、`copilotToolRunner.ts`、`copilotApply.ts`、`ToolConfirmCard.tsx`、`chatStore.ts`。
+- 服务与状态：`chatDeltaService.ts`、`dataRepairEngine.ts`、`eventChainService.ts`、`ignoreGate.ts`、`aiPipelineBridge.ts`、`runtime.ts`、`projectStore.ts`、`manualOverrideStore.ts`、`uiStore.ts`。
+- 存储：`src/core/store.ts`（Dexie v10、`cleanup_recycle_*` 表）、`src/types/*`、`src/index.ts`。
+- 性能：`src/core/bbrConcurrencyPool.ts`、`emailDehydrator.ts`、`engine.ts`、`llmClient.ts`、`runner.ts`、`runnerState.ts`、`writeBehindFlusher.ts`。
+- 界面与双语：`App.tsx`、`bootstrap.tsx`、`DataRepairSection.tsx`、`HighPriorityRadar.tsx`、`ManualOverrideDrawer.tsx`、`ProjectComparisonTable.tsx`、`DataCenterPage.tsx`、`SettingsPage.tsx`、`GeneralPrefsSection.tsx`、`src/i18n/uiCopilot*.ts` / `uiSettings*.ts` / `uiWorkspace*.ts`。
 
 ---
 
-# 附录：v0.1.12（Phase 5.10.1）源码变更清点简表
+# 附录：v0.1.14（Phase 5.12）版本与打包
 
-> 本附录保留 v0.1.12 新增/修改文件与测试映射，满足 `AGENTS.md` 文档索引约定；详细审计结论见第一、第二部分。
-
-| 文件 | 职责 | 覆盖测试 |
-| --- | --- | --- |
-| `src/ui/services/htmlDomTranslation.ts`（新增） | 网页排版原位翻译：跳过样式、代码、纯金额与纯网址，序列化链接占位符，安全重建译文页面，保留图片、表格、样式与链接目标。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/services/emailTranslationService.ts` | 翻译槽位回退到 `tier2`，分片处理，单块异常回退，部分失败不写永久缓存，按视图模式区分缓存键。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/components/EmailDetailSplitPane.tsx` | 常驻三态翻译顶栏状态、目标语言、缓存复用、重新翻译、右侧摘要栏收起、只读事件链标签页。 | `tests/phase5101HomeAndTranslation.test.tsx`、`tests/phase54VisualLayoutAndDocs.test.tsx` |
-| `src/ui/components/EmailDetailHeader.tsx` | 原文/译文/双语对照、语言选择、缓存徽标、取消与重新翻译按钮。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/components/EmailOriginalIframe.tsx` | 网页排版与纯文本视图共用翻译记录；网页排版应用原位翻译，纯文本提供译文与双语展示。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/components/EmailCleanedBodyView.tsx` | 精简视图接收上层受控翻译状态，避免重复工具栏与重复请求。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/pages/HomePage.tsx` | 整屏高度、置顶阅读、底部拖拽持久化、贴边自动伸长、恢复屏幕高度。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/core/eventChains.ts` | `MAX_EVENT_CHAIN_NODES = 100` 与实时注册表节点上限。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/core/store.ts` | `EventChainNodeLimitError` 与 `putEventNode` 硬上限。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/services/eventChainService.ts` | 对账、手动节点、绑定、合并、建链的 100 节点上限与零脏写。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/copilot/copilotToolRunner.ts` | `propose_event_chain_update` 预检超限拦截与双语提示。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/copilot/copilotToolSpecs.ts` | 工具说明补充每条事件链最多 100 个进展节点。 | `tests/phase54VisualLayoutAndDocs.test.tsx` |
-| `src/ui/components/EventChainManageModal.tsx` | 节点计数与上限提示、错误回显。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/ui/components/CreateChainFromEmailModal.tsx` | 建链时最多选择 99 封关联邮件并回显上限提示。 | `tests/phase5101HomeAndTranslation.test.tsx` |
-| `src/i18n/uiWorkspaceEn.ts` / `src/i18n/uiWorkspaceZh.ts` | 首页高度、摘要栏、事件链标签页与重新翻译文案，中英对齐。 | `tests/uiPhase4a.test.tsx` |
-| `src/i18n/uiCopilotEn.ts` / `src/i18n/uiCopilotZh.ts` | 事件链节点上限与计数文案，中英对齐。 | `tests/uiPhase4a.test.tsx` |
-| `tests/phase5101HomeAndTranslation.test.tsx`（新增） | Phase 5.10.1 全量新增能力测试。 | 本文件 |
-| `docs/AI_REACHABILITY_REPORT.zh-CN.md`（重写） | 本报告：客户能力与安全边界清单 + 内部安全审查附表 + v0.1.12 源码索引。 | 文档审阅 |
-
-# 附录：v0.1.13（Phase 5.11）源码变更清点简表
-
-> 本附录记录 Phase 5.11 / v0.1.13 新增与修改文件及测试映射；详细审计结论见上文第一、第二部分。
-
-| 文件 | 职责 | 覆盖测试 |
-| --- | --- | --- |
-| `src/core/factAnchorVerifier.ts`（新增） | 亚毫秒事实锚点校验：拦截原文中不存在的金额数字与未翻译英文，并检测高复杂邮件以分流。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/core/emailDehydrator.ts`（新增） | RFC 5322 预构图、正文零损脱水、广播副本去重与「洗一克多」克隆。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/core/bbrConcurrencyPool.ts`（新增） | 仿 BBR 自适应并发池：按吞吐与延迟升降并发，限流与延迟骤升时回退到安全下限。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/core/writeBehindFlusher.ts`（新增） | 约 400ms 合并刷盘，在运行世代栅栏内原子落库，避免晚到写入。 | `tests/phase511HardInterruptPause.test.ts` |
-| `src/ui/services/batchAcceleratorPool.ts`（新增） | 至多两个可选批处理加速端点，密钥单向本地保存，列表仅回显掩码。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/ui/components/BatchAcceleratorPoolSection.tsx`（新增） | 设置页加速服务池界面：新增、编辑、启停、删除与掩码状态。 | `tests/phase511ThroughputAndFunnel.test.ts`、`tests/uiPhase4a.test.tsx` |
-| `src/core/llmClient.ts` | Zero-CoT 参数注入、HTTP 400/422 能力自适应剥离、单字符键流式 NDJSON 逐行解析。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/core/runner.ts` | 字节恒定前缀缓存、单飞金丝雀预热、单封隔离重跑、洗一克多、写后合并刷盘接入。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/core/microBatchPrompts.ts` | 动态批次上下文后置、批次标记中和与流式输出契约。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/core/eventChains.ts` | 无锁 Map-Reduce 建链归并与 100 节点上限保护。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/core/runEpoch.ts` | `TaskAbortRegistry` 任务级硬中断注册与运行世代栅栏。 | `tests/phase511HardInterruptPause.test.ts` |
-| `src/core/repairSignature.ts` | Mode B 双签名 `stage1_sig` / `stage2_sig`。 | `tests/phase511ThroughputAndFunnel.test.ts` |
-| `src/ui/services/dataRepairEngine.ts` | 三级查验漏斗、在途进度显示、瞬时暂停与断点接力。 | `tests/phase511ThroughputAndFunnel.test.ts`、`tests/phase511HardInterruptPause.test.ts` |
-| `src/ui/pages/RulesPage.tsx` | 标签筛选池与匹配邮件随滚动增量加载。 | `tests/phase511DynamicLoading.test.tsx` |
-| `src/ui/pages/ProjectsPage.tsx` | 事件链列表随滚动增量加载。 | `tests/phase511DynamicLoading.test.tsx` |
-| `tests/phase511ThroughputAndFunnel.test.ts`（新增） | Phase 5.11 吞吐、双签名漏斗、建链归并与加速池测试。 | 本文件 |
-| `tests/phase511HardInterruptPause.test.ts`（新增） | Phase 5.11 毫秒级硬中断暂停与断点续跑测试。 | 本文件 |
-| `tests/phase511DynamicLoading.test.tsx`（新增） | Phase 5.11 规则页与专项追踪页增量加载测试。 | 本文件 |
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `0.1.14`。
+- 打包产物：`clever-inbox-v0.1.14.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+- 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
+- 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 
 ## 附：最终门禁
 

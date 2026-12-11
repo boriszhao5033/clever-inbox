@@ -5,6 +5,23 @@ import tailwindcss from "@tailwindcss/vite";
 import type { Plugin } from "vite";
 import { cleverInboxHarnessPlugin } from "./scripts/viteHarnessPlugin";
 
+function asciiEscapeReplacementPlugin(): Plugin {
+  return {
+    name: "clever-inbox-ascii-escape-replacement",
+    generateBundle(_options, bundle) {
+      for (const file of Object.values(bundle)) {
+        if (file.type === "chunk") {
+          if (file.code.includes("\uFFFD")) file.code = file.code.split("\uFFFD").join("\\uFFFD");
+          continue;
+        }
+        if (typeof file.source === "string" && (file.fileName.endsWith(".js") || file.fileName.endsWith(".css"))) {
+          file.source = file.source.split("\uFFFD").join("\\uFFFD");
+        }
+      }
+    },
+  };
+}
+
 function dashboardRootPlugin(): Plugin {
   return {
     name: "clever-inbox-dashboard-root",
@@ -24,7 +41,7 @@ function dashboardRootPlugin(): Plugin {
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), tailwindcss(), dashboardRootPlugin(), cleverInboxHarnessPlugin()],
+  plugins: [react(), tailwindcss(), dashboardRootPlugin(), cleverInboxHarnessPlugin(), asciiEscapeReplacementPlugin()],
   build: {
     outDir: "dist",
     emptyOutDir: true,

@@ -99,7 +99,7 @@ import {
   unlockEmailOverride,
   type ManualOverrideMap,
 } from "../state/manualOverrideStore";
-import { captureUiDataRepairSnapshot } from "./chatDeltaService";
+import { beginCoWRepairSnapshotSession, type CoWRepairSnapshotSession } from "./chatDeltaService";
 
 export {
   canUndoLastUiDataRepair,
@@ -164,6 +164,8 @@ export interface DataRepairRunOptions {
   concurrency?: number;
   onProgress?: (progress: DataRepairProgress) => void;
   resumeFrom?: DataRepairCheckpointRecord;
+  /** Reuses the already-computed plan so clicking start never re-scans the store. */
+  precomputedPlan?: DataRepairPlan;
 }
 
 export const AUDIT_BATCH_SIZE = 10;
@@ -410,6 +412,10 @@ interface RepairContext {
   registry: LiveEventChainRegistry;
   dualSignatures: DualRepairSignatures;
   committedEmailIds: Set<string>;
+  pendingEmailIdSet: Set<string>;
+  completedEmailIdSet: Set<string>;
+  failedEmailIdSet: Set<string>;
+  snapshot?: CoWRepairSnapshotSession;
 }
 
 type RepairOutcome = "done" | "failed" | "skipped" | "aborted" | "fatal";
@@ -545,13 +551,11 @@ function countersPatch(counters: RepairCounters): Partial<DataRepairProgress> {
 
 function finishEmail(ctx: RepairContext, emailId: string, failed: boolean): void {
   if (ctx.signal.aborted || getRunEpoch() !== ctx.expectedEpoch) return;
-  const checkpoint = ctx.checkpoint;
-  if (checkpoint === null) return;
+  if (ctx.checkpoint === null) return;
   ctx.committedEmailIds.delete(emailId);
-  if (!checkpoint.pendingEmailIds.includes(emailId)) return;
-  checkpoint.pendingEmailIds = checkpoint.pendingEmailIds.filter((id) => id !== emailId);
-  const bucket = failed ? checkpoint.failedEmailIds : checkpoint.completedEmailIds;
-  if (!bucket.includes(emailId)) bucket.push(emailId);
+  if (!ctx.pendingEmailIdSet.delete(emailId)) return;
+  const bucket = failed ? ctx.failedEmailIdSet : ctx.completedEmailIdSet;
+  bucket.add(emailId);
 }
 function buildCheckpointRecord(
   ctx: RepairContext,
@@ -561,20 +565,20 @@ function buildCheckpointRecord(
 ): DataRepairCheckpointRecord | null {
   const checkpoint = ctx.checkpoint;
   if (checkpoint === null) return null;
-  const committed = committedEmailIds === undefined ? [] : [...committedEmailIds].filter((id) => checkpoint.pendingEmailIds.includes(id));
-  const pendingEmailIds = committed.length === 0
-    ? [...checkpoint.pendingEmailIds]
-    : checkpoint.pendingEmailIds.filter((id) => !committedEmailIds?.has(id));
-  const completedEmailIds = [...checkpoint.completedEmailIds];
+  const committed = committedEmailIds === undefined
+    ? []
+    : [...committedEmailIds].filter((id) => ctx.pendingEmailIdSet.has(id));
+  const pendingEmailIds = [...ctx.pendingEmailIdSet].filter((id) => committedEmailIds?.has(id) !== true);
+  const completedEmailIds = [...ctx.completedEmailIdSet];
   for (const id of committed) {
-    if (!completedEmailIds.includes(id)) completedEmailIds.push(id);
+    if (!ctx.completedEmailIdSet.has(id)) completedEmailIds.push(id);
   }
   return {
     ...checkpoint,
     scope: { ...checkpoint.scope, explicitEmailIds: checkpoint.scope.explicitEmailIds === undefined ? undefined : [...checkpoint.scope.explicitEmailIds] },
     pendingEmailIds,
     completedEmailIds,
-    failedEmailIds: [...checkpoint.failedEmailIds],
+    failedEmailIds: [...ctx.failedEmailIdSet],
     auditedCount: counters.auditedCount,
     repairedCount: counters.repairedCount,
     repairedStage1Count: counters.repairedStage1Count,
@@ -709,6 +713,7 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
   const wasLocked = ctx.overwriteManualLocks && (
     itemsManuallyLocked(backupItems) || getEmailOverride(email.id)?.user_locked === true
   );
+  if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite([email.id]);
   refreshActiveJobWatchdog();
   try {
     await ctx.engine.rerunAI([email.id], {
@@ -1021,6 +1026,7 @@ async function repairEmailStage2Only(ctx: RepairContext, email: StoredEmail): Pr
   }
   if (ctx.signal.aborted) return "aborted";
   if (await shouldAbortOrSkipWrite(ctx, email.id)) return "skipped";
+  if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite([email.id]);
   await ctx.store.saveEmailItems(email.id, updated);
   const latest = await ctx.store.emails.get(email.id);
   if (latest !== undefined) {
@@ -1036,6 +1042,7 @@ async function stampEmailItems(ctx: RepairContext, emailId: string): Promise<voi
   if (items.length === 0) return;
   if (items.every((item) => item.ext["repair_sig"] === ctx.promptSignature)) return;
   if (await shouldAbortOrSkipWrite(ctx, emailId)) return;
+  if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite([emailId]);
   await ctx.store.putEmailItems(stampedItems(items, ctx.promptSignature));
 }
 
@@ -1410,6 +1417,7 @@ async function runStage2RepairGroup(
       emitCounters(ctx, counters, flags);
       continue;
     }
+    if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite([entry.email.id]);
     await ctx.store.saveEmailItems(entry.email.id, updated);
     const latest = await ctx.store.emails.get(entry.email.id);
     if (latest !== undefined) {
@@ -1517,6 +1525,8 @@ async function runFullRepairEmailsReal(
     if (ctx.signal.aborted || flags.fatalError) break;
     const attemptIds = pending.map((email) => email.id);
     let progressed = 0;
+    // Fire the in-flight heartbeat before the engine pre-loads so the UI leaves 0 quickly.
+    publishLive(ctx, { inFlightRecleanCount: Math.min(36, Math.max(1, pending.length)) });
     try {
       const result = await ctx.engine.rerunAI(attemptIds, {
         onProgress: (event) => {
@@ -1534,6 +1544,8 @@ async function runFullRepairEmailsReal(
         skipReconcile: true,
         expectedEpoch: ctx.expectedEpoch,
         signal: ctx.signal,
+        onHeartbeat: () => refreshActiveJobWatchdog(),
+        beforeFlushCommit: async (ids) => { await ctx.snapshot?.captureBeforeOverwrite(ids); },
         onCommittedEmailIds: (ids) => {
           for (const id of ids) {
             ctx.committedEmailIds.add(id);
@@ -1720,6 +1732,7 @@ async function stampEmailItemsDual(ctx: RepairContext, emailId: string): Promise
     && item.ext["stage1_sig"] === dual.stage1Sig
     && item.ext["stage2_sig"] === dual.stage2Sig)) return;
   if (await shouldAbortOrSkipWrite(ctx, emailId)) return;
+  if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite([emailId]);
   const stamped = items.map((item) => ({
     ...item,
     ext: {
@@ -2223,6 +2236,7 @@ async function runStage2NdjsonRepairBatch(
       emitCounters(ctx, counters, flags);
       continue;
     }
+    if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite([entry.email.id]);
     await ctx.store.saveEmailItems(entry.email.id, updated);
     const latest = await ctx.store.emails.get(entry.email.id);
     if (latest !== undefined) {
@@ -2331,7 +2345,13 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
         explicitEmailIds: resumeFrom.scope.isFilteredSelection ? resumeFrom.scope.explicitEmailIds : undefined,
         overwriteManualLocks: resumeFrom.scope.overwriteManualLocks,
       };
-    const rawPlan = await planDataRepairCandidates(planScope, targetStore);
+    const snapshotSession = await beginCoWRepairSnapshotSession({
+      store: targetStore,
+      append: resumeFrom !== undefined,
+    });
+    const rawPlan = opts.precomputedPlan !== undefined && resumeFrom === undefined
+      ? opts.precomputedPlan
+      : await planDataRepairCandidates(planScope, targetStore);
     if (getRunEpoch() !== expectedEpoch) return repairProgress;
     let candidates = rawPlan.candidates;
     if (resumeQueueIds !== null) {
@@ -2405,6 +2425,10 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       registry: await LiveEventChainRegistry.load(targetStore),
       dualSignatures,
       committedEmailIds: new Set<string>(),
+      pendingEmailIdSet: pendingSet,
+      completedEmailIdSet: new Set(resumeFrom?.completedEmailIds ?? []),
+      failedEmailIdSet: new Set(checkpoint.failedEmailIds),
+      snapshot: snapshotSession,
     };
     if (getRunEpoch() !== expectedEpoch) return repairProgress;
     ctxRef = ctx;
@@ -2439,6 +2463,9 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       && !flags.cancelled
       && !flags.fatalError;
     if (!zeroChangeSmartAudit && !isCleanupRunning() && getRunEpoch() === expectedEpoch) {
+      if (ctx.snapshot !== undefined) {
+        await ctx.snapshot.captureBeforeOverwrite(plan.candidates.map((email) => email.id));
+      }
       const audit = await inspectAndCleanStoreTags(targetStore, {
         overridesMap: usingDefaultStore ? getOverridesSnapshot() : undefined,
       });
@@ -2471,7 +2498,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
   }
 
   const ctx: RepairContext | null = ctxRef;
-  const pendingCount = ctx?.checkpoint?.pendingEmailIds.length ?? 0;
+  const pendingCount = ctx?.pendingEmailIdSet.size ?? 0;
   const hasPending = pendingCount > 0;
   let pauseReason: DataRepairPauseReason | null = null;
   if (flags.fatalError) {
@@ -2585,7 +2612,6 @@ export async function resumeDataRepairJob(
     await hydrateDataRepairCheckpoint(targetStore);
     return repairProgress;
   }
-  await captureUiDataRepairSnapshot([...new Set([...checkpoint.pendingEmailIds, ...checkpoint.failedEmailIds])], targetStore, { append: true });
   const scope: DataRepairScope = {
     range: checkpoint.scope.range,
     accountId: checkpoint.scope.accountId,
@@ -2652,7 +2678,7 @@ export function stopDataRepairJob(): void {
   }
   if (ctx !== null) synchronouslyPausedContexts.add(ctx);
   if (activeRepairExpectedEpoch !== null) synchronouslyPausedEpochs.add(activeRepairExpectedEpoch);
-  if (ctx !== null && ctx.checkpoint !== null && ctx.checkpoint.pendingEmailIds.length > 0) {
+  if (ctx !== null && ctx.checkpoint !== null && ctx.pendingEmailIdSet.size > 0) {
     const snapshot = buildCheckpointRecord(ctx, counters ?? resumeCountersFrom(ctx.checkpoint), "user_paused", ctx.committedEmailIds);
     if (snapshot !== null) {
       ctx.checkpoint = snapshot;

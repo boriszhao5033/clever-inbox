@@ -233,6 +233,18 @@ function excludeEmail(projectId: string, emailId: string): void {
     includedEmailIds: project.includedEmailIds.filter((id) => id !== emailId),
   }));
 }
+function removeIncludedEmail(projectId: string, emailId: string): void {
+  mutateProject(projectId, (project) => ({
+    ...project,
+    includedEmailIds: project.includedEmailIds.filter((id) => id !== emailId),
+  }));
+}
+function removeExcludedEmail(projectId: string, emailId: string): void {
+  mutateProject(projectId, (project) => ({
+    ...project,
+    excludedEmailIds: project.excludedEmailIds.filter((id) => id !== emailId),
+  }));
+}
 function updateCell(projectId: string, rowId: string, colKey: string, value: string): void {
   mutateProject(projectId, (project) => ({
     ...project,
@@ -243,6 +255,60 @@ function updateCell(projectId: string, rowId: string, colKey: string, value: str
     }),
   }));
 }
+export interface ProjectCellLockTarget {
+  rowId: string;
+  colKey: string;
+  value?: string;
+}
+
+function setCellsLocked(projectId: string, targets: readonly ProjectCellLockTarget[], locked: boolean): void {
+  if (targets.length === 0) return;
+  mutateProject(projectId, (project) => {
+    const byRow = new Map<string, ProjectCellLockTarget[]>();
+    for (const target of targets) {
+      if (target.rowId.trim().length === 0 || target.colKey.trim().length === 0) continue;
+      const bucket = byRow.get(target.rowId);
+      if (bucket === undefined) byRow.set(target.rowId, [target]);
+      else bucket.push(target);
+    }
+    if (byRow.size === 0) return project;
+    return {
+      ...project,
+      rows: project.rows.map((row) => {
+        const changes = byRow.get(row.id);
+        if (changes === undefined) return row;
+        const cells = { ...row.cells };
+        const lockedKeys = new Set(row.manuallyEditedCells ?? []);
+        for (const change of changes) {
+          if (locked) {
+            lockedKeys.add(change.colKey);
+            if (change.value !== undefined) cells[change.colKey] = change.value;
+          } else {
+            lockedKeys.delete(change.colKey);
+          }
+        }
+        return { ...row, cells, manuallyEditedCells: [...lockedKeys] };
+      }),
+    };
+  });
+}
+
+function lockCell(projectId: string, rowId: string, colKey: string, value?: string): void {
+  setCellsLocked(projectId, [{ rowId, colKey, ...(value !== undefined ? { value } : {}) }], true);
+}
+
+function unlockCell(projectId: string, rowId: string, colKey: string): void {
+  setCellsLocked(projectId, [{ rowId, colKey }], false);
+}
+
+function lockCells(projectId: string, targets: readonly ProjectCellLockTarget[]): void {
+  setCellsLocked(projectId, targets, true);
+}
+
+function unlockCells(projectId: string, targets: readonly ProjectCellLockTarget[]): void {
+  setCellsLocked(projectId, targets, false);
+}
+
 function addColumn(projectId: string, label: string): void {
   mutateProject(projectId, (project) => {
     const resolved = label.trim() || `Column ${project.columns.length + 1}`;
@@ -294,11 +360,13 @@ function applyAiTable(projectId: string, payload: { columns: ProjectColumn[]; ro
   }
   const rows = payload.rows.map((row) => {
     const existing = (row.emailId === undefined ? undefined : existingRows.get(row.emailId)) ?? existingRows.get(row.id);
-    if (existing === undefined) return row;
+    if (existing === undefined) {
+      return { ...row, cells: { ...row.cells }, manuallyEditedCells: [] };
+    }
     const manual = existing.manuallyEditedCells ?? [];
     const cells = { ...row.cells };
     for (const key of manual) { const kept = existing.cells[key]; if (kept !== undefined) cells[key] = kept; }
-    return { ...row, cells, manuallyEditedCells: manual.length > 0 ? manual : row.manuallyEditedCells };
+    return { ...row, cells, manuallyEditedCells: manual };
   });
   commit(projects.map((project) => project.id === projectId
     ? { ...project, columns: payload.columns, rows, updatedAt: Date.now() } : project));
@@ -307,7 +375,7 @@ function applyAiTable(projectId: string, payload: { columns: ProjectColumn[]; ro
 export function getProjectsSnapshot(): readonly TrackedProject[] { return projects; }
 export const projectActions = Object.freeze({
   createProject, updateProject, deleteProject, restoreProjectSnapshot, replaceAllProjects,
-  includeEmail, excludeEmail, updateCell, addColumn, toggleColumnHidden,
+  includeEmail, excludeEmail, removeIncludedEmail, removeExcludedEmail, updateCell, lockCell, unlockCell, lockCells, unlockCells, addColumn, toggleColumnHidden,
   moveColumn, addRow, setSort, applyAiTable, setProjectSet, setProjectIgnored, setProjectStatus, setProjectManualRank,
 });
 export function useProjectState(): readonly TrackedProject[] {
@@ -315,4 +383,8 @@ export function useProjectState(): readonly TrackedProject[] {
 }
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener(IMPORT_EVENT, () => { projects = readProjects(STORAGE_KEY); emit(); });
+}
+export function reloadProjectsFromStorage(): void {
+  projects = readProjects(STORAGE_KEY);
+  emit();
 }

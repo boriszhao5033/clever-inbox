@@ -150,10 +150,10 @@ async function collectResumableIds(store: CleverInboxStore, blockedIds: Readonly
 export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
   return {
     async syncNew(opts) {
-      await applyPreQueueIgnoreGate(deps.store);
+      const ignoreCtx = await buildIgnoreContext(deps.store);
+      await applyPreQueueIgnoreGate(deps.store, undefined, false, { ignoreCtx });
       const config = await deps.store.getConfig(deps.locale);
       const blockedIds = await deps.store.getTombstoneIdSet();
-      const ignoreCtx = await buildIgnoreContext(deps.store);
       const dualSignatures = await computeRepairSignatures(deps);
       const repairSignature = dualSignatures.combined;
       const startingCursors = await deps.store.listAccountCursors();
@@ -240,7 +240,13 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
     async rerunAI(emailIds, opts) {
       const expectedEpoch = opts?.expectedEpoch ?? getRunEpoch();
       const allowSingleManual = emailIds.length > 0 && emailIds.every((id) => hasManualReprocessContext(id));
-      const gate = await applyPreQueueIgnoreGate(deps.store, emailIds, allowSingleManual);
+      const ignoreCtx = await buildIgnoreContext(deps.store);
+      const gate = await applyPreQueueIgnoreGate(deps.store, emailIds, allowSingleManual, {
+        ignoreCtx,
+        signal: opts?.signal,
+        expectedEpoch,
+        onHeartbeat: opts?.onHeartbeat,
+      });
       const dualSignatures = await computeRepairSignatures(deps);
       const repairSignature = dualSignatures.combined;
       const rerunOpts = {
@@ -255,11 +261,12 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       if (opts?.skipReconcile !== true) {
         try { await inspectAndCleanStoreTags(deps.store); } catch { /* tag sweep must never break a rerun */ }
       }
-      await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds, undefined, {
+      await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds, opts?.signal, {
         skipReconcile: opts?.skipReconcile === true,
         expectedEpoch,
         repairSignature,
         dualSignatures,
+        onHeartbeat: opts?.onHeartbeat,
       });
       return result;
     },

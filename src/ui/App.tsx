@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { t, uiT, type LocaleCode, type UiKey } from "../index";
 import { CopilotSidebar } from "./copilot/CopilotSidebar";
+import { LockedEditsReviewModal } from "./copilot/LockedEditsReviewModal";
+import { LockedEditsStandalonePage } from "./copilot/LockedEditsStandalonePage";
 import { ManualModal } from "./components/ManualModal";
 import { MemoryToast } from "./components/MemoryToast";
 import { ResizablePane } from "./components/ResizablePane";
@@ -46,6 +48,15 @@ const NAV_ITEMS: readonly NavItem[] = [
 const iconButtonClass = "ci-btn ci-btn-icon";
 const COPILOT_PANE_KEY = "ci.pane.copilot";
 
+function isStandaloneLockedEditsView(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("view") === "locked-edits-review";
+  } catch {
+    return false;
+  }
+}
+
 function readCopilotCollapsed(): boolean {
   try {
     if (typeof localStorage === "undefined") return false;
@@ -70,6 +81,7 @@ export default function App() {
   const [optimisticPage, setOptimisticPage] = useState<ActivePage | null>(null);
   const locale: LocaleCode = config?.global.ui_locale ?? DETECTED_BROWSER_LOCALE;
   const displayedPage = optimisticPage ?? uiState.activePage;
+  const [standaloneLockedEdits] = useState<boolean>(isStandaloneLockedEditsView);
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent): void {
@@ -124,6 +136,10 @@ export default function App() {
     startTransition(() => {
       uiActions.setActivePage(page);
     });
+  }
+
+  if (standaloneLockedEdits) {
+    return <LockedEditsStandalonePage locale={locale} />;
   }
 
   function renderPage(): JSX.Element {
@@ -262,6 +278,7 @@ export default function App() {
       <MemoryToast locale={locale} />
       <ManualModal open={uiState.manualOpen} locale={locale} onClose={() => uiActions.setManualOpen(false)} />
       <SyncScopeModal open={syncModalOpen} locale={locale} onClose={() => setSyncModalOpen(false)} />
+      <LockedEditsReviewModal locale={locale} />
     </div>
   );
 }

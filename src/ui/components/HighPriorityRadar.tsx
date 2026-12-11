@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, Copy } from "lucide-react";
 import { normalizeTopicKey, uiT, type EventChainRecord, type EventNodeRecord, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
+import { acknowledgeRadarEntries, useDismissedRadarIds } from "../state/radarStore";
+
+export { clearDismissedRadarItems } from "../state/radarStore";
 
 export interface HighPriorityRadarProps {
   emails: readonly StoredEmail[];
@@ -19,7 +22,6 @@ const DUE_KEYS = ["due_date", "deadline"] as const;
 const BUTTON_CLASS = "ci-btn ci-btn-xs";
 const COLLAPSED_KEY = "ci.radar.collapsed";
 const HEIGHT_KEY = "ci.radar.height";
-const DISMISSED_KEY = "ci.radar.dismissed";
 const DEFAULT_HEIGHT = 148;
 const MIN_HEIGHT = 76;
 const MAX_HEIGHT = 460;
@@ -55,41 +57,10 @@ function readHeight(): number {
   }
 }
 
-function readDismissed(): string[] {
-  try {
-    if (typeof localStorage === "undefined") return [];
-    const raw = localStorage.getItem(DISMISSED_KEY);
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is string => typeof entry === "string");
-  } catch {
-    return [];
-  }
-}
-
 function writeStorage(key: string, value: string): void {
   try {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(key, value);
-  } catch {
-    return;
-  }
-}
-
-function writeDismissed(keys: readonly string[]): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify(keys));
-  } catch {
-    return;
-  }
-}
-
-export function clearDismissedRadarItems(): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.removeItem(DISMISSED_KEY);
   } catch {
     return;
   }
@@ -275,7 +246,7 @@ export function HighPriorityRadar({
   const [clock, setClock] = useState<number>(() => nowMs ?? Date.now());
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [height, setHeight] = useState<number>(readHeight);
-  const [dismissed, setDismissed] = useState<string[]>(readDismissed);
+  const dismissed = useDismissedRadarIds();
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
 
@@ -342,11 +313,7 @@ export function HighPriorityRadar({
   }
 
   function dismiss(entry: RadarEntry): void {
-    setDismissed((current) => {
-      const next = [...new Set([...current, entry.email.id, entry.item.id])];
-      writeDismissed(next);
-      return next;
-    });
+    acknowledgeRadarEntries([entry.email.id, entry.item.id]);
   }
 
   const effectiveNow = nowMs ?? clock;

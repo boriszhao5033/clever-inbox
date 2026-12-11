@@ -1,18 +1,20 @@
 import { z } from "zod";
 import { CANONICAL_EVENT_STAGES, MAX_EVENT_CHAIN_NODES, computeProjectEffectiveStatus, defaultStageLabel, getFactoryStageDirective, isChainInactive14Days, isCanonicalEventStage, neutralizeFenceMarkers, normalizeTopicKey, PROMPT_STAGE_IDS, SlotNameSchema, sortPartitionedChains, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT, wrapUntrustedEmail } from "../../index";
-import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, LocaleCode, MailAccountInfo, PromptStageId, RulesConfig, SlotName } from "../../index";
+import type { CanonicalEventStage, CleanupTombstoneRecord, EventChainRecord, EventNodeRecord, LocaleCode, MailAccountInfo, PromptStageId, RulesConfig, SlotName } from "../../index";
 import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
 import { adapter, queries, store } from "../services/runtime";
 import { collectAvailableAccounts, getAccountAiMinDates } from "../services/runtimeSupport";
-import { listGlobalCheckpoints } from "../services/checkpointService";
+import { listGlobalCheckpoints, previewCheckpointDiff } from "../services/checkpointService";
+import type { CheckpointDiffPreview } from "../services/checkpointService";
+import { ACCENT_PRESETS, DEFAULT_ACCENT_HEX } from "../theme/accentPalette";
 import { planDataRepairCandidates } from "../services/dataRepairEngine";
 import { computeDirectiveDiff, getEffectiveBootstrapGuidance, hasDirectiveChangedFromDefault, listPromptPolicies } from "../services/promptPolicyStore";
 import { planLocalCleanup } from "../services/localCleanupEngine";
 import type {
   CleanupMode, CleanupStageCounts, LocalCleanupFilter, LocalCleanupSampleSubject,
 } from "../services/localCleanupEngine";
-import { getOverridesSnapshot } from "../state/manualOverrideStore";
+import { getEmailOverride, getOverridesSnapshot, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
 import type { DataRepairProposalMode, PromptStageUpdatePreview, ReadToolTrace, ToolProposal } from "../state/chatStore";
 import { nextId } from "../state/chatStore";
 import { getMemorySnapshot } from "../state/memoryStore";
@@ -45,7 +47,7 @@ export const ProposeLocalCleanupArgsSchema = z.object({
   olderThanDays: z.number().finite().positive().max(36500).optional(),
   onlyIgnored: z.boolean().optional(),
   keyword: z.string().trim().min(1).max(200).optional(),
-  emailIds: z.array(z.string().trim().min(1).max(200)).max(5000).optional(),
+  emailIds: z.array(z.string().trim().min(1).max(200)).max(2000).optional(),
   mode: z.enum(CLEANUP_MODES).optional(),
   criteriaSummary: z.string().trim().min(1).max(800).optional(),
 }).strip();
@@ -116,10 +118,6 @@ export function sanitizeOrganizeProjectTableArgs(raw: Record<string, unknown>): 
     if (emailId.length > 0) row.emailId = emailId;
     const highlight = entry["highlight"];
     if (highlight === "emerald" || highlight === "amber" || highlight === "none") row.highlight = highlight;
-    if (Array.isArray(entry["manuallyEditedCells"])) {
-      const manual = entry["manuallyEditedCells"].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
-      if (manual.length > 0) row.manuallyEditedCells = manual;
-    }
     rows.push(row);
   });
   const projectId = asString(raw["projectId"]).trim();
@@ -240,6 +238,9 @@ async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promi
     queries.getConfig(),
   ]);
   const plan = planLocalCleanup({ emails, items, config, overrides: getOverridesSnapshot(), filter });
+  if (plan.matchedEmails.length > 2000) {
+    return { content: `Cleanup rejected: ${plan.matchedEmails.length} matched messages exceeds the limit of 2000. Please narrow the filters or run batches of 2000 or fewer.` };
+  }
   const mode: CleanupMode = args.mode === "tombstone_clear" ? "tombstone_clear" : "hard_clear";
   const stageCounts: CleanupStageCounts = plan.stageCounts;
   const sampleSubjects: LocalCleanupSampleSubject[] = plan.sampleSubjects;
@@ -370,17 +371,24 @@ async function buildPipelinePromptsReport(args: Record<string, unknown>, locale:
     lines.push("");
     lines.push("Global preferences:");
     lines.push(`- output_language=${config.global.output_language} timezone=${config.global.timezone} tier2_threshold=${config.global.tier2_threshold}`);
+    lines.push(`- ui_locale=${config.global.ui_locale} max_tags_per_email=${config.global.max_tags_per_email} auto_vision_for_image_only=${config.global.auto_vision_for_image_only} included_folder_types=${neutralizeFenceMarkers(JSON.stringify(config.global.included_folder_types))} event_chain_mode=${config.global.event_chain_mode}`);
     lines.push(`- user_context=${config.global.user_context ? neutralizeFenceMarkers(config.global.user_context) : "(empty)"}`);
     lines.push(`- positive_feedback=${neutralizeFenceMarkers(JSON.stringify(config.global.positive_feedback))}`);
     lines.push(`- negative_feedback=${neutralizeFenceMarkers(JSON.stringify(config.global.negative_feedback))}`);
     lines.push(`- blocked_senders=${neutralizeFenceMarkers(JSON.stringify(config.global.blocked_senders))}`);
+    const ui = getUiSnapshot();
+    lines.push("");
+    lines.push("Appearance and reading preferences:");
+    lines.push(`- theme=${ui.theme} accent_color=${ui.accentColor} auto_report_on_startup=${ui.autoReportOnStartup} ignored_display_mode=${ui.ignoredDisplayMode}`);
+    lines.push("Assistant safety permissions (read-only):");
+    lines.push(`- auto_approve_locked_edits=${ui.autoApproveLockedEdits} (read-only; can only be toggled manually by the user in Settings)`);
     lines.push("");
     lines.push(`Global tag overview (active total ${tagAudit.activeTags.length}, dirty items ${tagAudit.modifiedItems}, orphan overrides ${tagAudit.orphanOverrideEmailIds.length}):`);
     lines.push(tagAudit.activeTags.slice(0, 80).map((tag) => neutralizeFenceMarkers(tag)).join(", ") || "(none)");
     lines.push("");
     lines.push(`Projects (${projects.length}):`);
     for (const project of projects) {
-      lines.push(`- id=${project.id} name=${neutralizeFenceMarkers(project.name)} color=${project.color ?? "(none)"} setName=${project.setName ?? ""} isIgnored=${project.isIgnored === true} linkedRuleIds=${JSON.stringify(project.linkedRuleIds)} keywordFilters=${JSON.stringify(project.keywordFilters)}`);
+      lines.push(`- id=${project.id} name=${neutralizeFenceMarkers(project.name)} description=${neutralizeFenceMarkers((project.description ?? "").slice(0, 200))} color=${project.color ?? "(none)"} setName=${project.setName ?? ""} isIgnored=${project.isIgnored === true} includedEmailCount=${project.includedEmailIds.length} excludedEmailCount=${project.excludedEmailIds.length} linkedRuleIds=${JSON.stringify(project.linkedRuleIds)} keywordFilters=${JSON.stringify(project.keywordFilters)}`);
     }
     lines.push("");
     lines.push("Account earliest AI dates:");
@@ -414,8 +422,11 @@ async function buildPipelinePromptsReport(args: Record<string, unknown>, locale:
     lines.push(`Recent checkpoints (${Math.min(checkpoints.length, 10)} of ${checkpoints.length}):`);
     if (checkpoints.length === 0) lines.push("(none)");
     for (const checkpoint of checkpoints.slice(0, 10)) {
-      lines.push(`- id=${checkpoint.id} note=${neutralizeFenceMarkers(checkpoint.note)} createdAt=${isoOf(checkpoint.createdAt)}`);
+      lines.push(`- id=${checkpoint.id} note=${neutralizeFenceMarkers(checkpoint.note)} createdAt=${isoOf(checkpoint.createdAt)} pinned=${checkpoint.pinned === true}`);
     }
+    lines.push("");
+    const blockedReimportCount = await store.tombstones.count();
+    lines.push(`Blocked re-import records: ${blockedReimportCount} (blocked_reimport_records_count=${blockedReimportCount})`);
     lines.push("");
     lines.push("Paused data repair checkpoint:");
     if (repairCheckpoint === undefined) {
@@ -490,7 +501,13 @@ function replaceSectionText(before: string, target: string, replacement: string)
 async function buildPromptUpdateProposal(args: Record<string, unknown>): Promise<ToolRunResult> {
   const rationale = asString(args["rationale"]).trim();
   const rawUpdates = args["updates"];
+  if (Array.isArray(rawUpdates) && rawUpdates.length > 10) {
+    return { content: `Prompt update rejected: ${rawUpdates.length} updates exceeds the limit of 10. Please split into batches of 10 or fewer.` };
+  }
   const parsed = rawUpdates === undefined ? { updates: [] as ParsedPromptUpdate[], error: null as string | null } : parsePromptUpdates(rawUpdates);
+  if (parsed.updates.length > 10) {
+    return { content: `Prompt update rejected: ${parsed.updates.length} updates exceeds the limit of 10. Please split into batches of 10 or fewer.` };
+  }
   const emptyUpdates = Array.isArray(rawUpdates) && rawUpdates.length === 0;
   if (parsed.error !== null && !emptyUpdates) return { content: `Prompt update rejected: ${parsed.error}` };
   const updates = parsed.error === null ? parsed.updates : [];
@@ -919,6 +936,721 @@ async function buildEventChainProposal(args: Record<string, unknown>, locale: Lo
   return { content: "Prepared a pending event chain update for confirmation. Nothing has been written yet.", proposal };
 }
 
+
+export type LockedEditMode = "lock" | "unlock";
+export type LockedEditTargetType = "email" | "project_cell";
+
+export interface LockedEmailEditItem {
+  targetType: "email";
+  emailId: string;
+  mode: LockedEditMode;
+  ruleId?: string | null;
+  extraTags?: string[];
+  priority?: "high" | "medium" | "low";
+  title?: string;
+  summary?: string;
+  fields?: Record<string, string>;
+}
+export interface LockedProjectCellEditItem {
+  targetType: "project_cell";
+  projectId: string;
+  rowId: string;
+  colKey: string;
+  mode: LockedEditMode;
+  value?: string;
+}
+export type LockedEditOperationItem = LockedEmailEditItem | LockedProjectCellEditItem;
+
+export interface LockedEditReviewRow {
+  id: string;
+  targetType: LockedEditTargetType;
+  mode: LockedEditMode;
+  targetTitle: string;
+  fieldLabel: string;
+  beforeValue: string;
+  afterValue: string;
+  preserveCurrent: boolean;
+}
+
+export const LOCKED_EDIT_MAX_ITEMS = 200;
+const LOCKED_EDIT_PRIORITIES = new Set<string>(["high", "medium", "low"]);
+export type LockedEditSanitizeError = "too_many" | "empty" | null;
+
+export interface SanitizedLockedEdits {
+  rationale: string;
+  hasDownstreamDependency: boolean;
+  items: LockedEditOperationItem[];
+  matchedItemCount: number;
+  error: LockedEditSanitizeError;
+}
+
+export function sanitizeProposeLockedEditsArgs(raw: Record<string, unknown>): SanitizedLockedEdits {
+  const rationale = cleanToolText(raw["rationale"], 2000);
+  const hasDownstreamDependency = raw["hasDownstreamDependency"] === true;
+  const rawItems = asArray(raw["items"]);
+  const matchedItemCount = rawItems.length;
+  if (rawItems.length > LOCKED_EDIT_MAX_ITEMS) {
+    return { rationale, hasDownstreamDependency, items: [], matchedItemCount, error: "too_many" };
+  }
+  const items: LockedEditOperationItem[] = [];
+  for (const entry of rawItems) {
+    if (!isRecord(entry)) continue;
+    const rawMode = entry["mode"];
+    const mode: LockedEditMode | null = rawMode === "lock" ? "lock" : rawMode === "unlock" ? "unlock" : null;
+    if (mode === null) continue;
+    const targetType = entry["targetType"];
+    if (targetType === "email") {
+      const emailId = asString(entry["emailId"]).trim();
+      if (emailId.length === 0) continue;
+      const item: LockedEmailEditItem = { targetType: "email", emailId, mode };
+      if (entry["ruleId"] === null) item.ruleId = null;
+      else if (typeof entry["ruleId"] === "string") item.ruleId = cleanToolText(entry["ruleId"], 200);
+      if (Array.isArray(entry["extraTags"])) {
+        const tags = entry["extraTags"]
+          .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+          .map((value) => cleanToolText(value, 80))
+          .filter((value) => value.length > 0)
+          .slice(0, 300);
+        if (tags.length > 0) item.extraTags = tags;
+      }
+      const priority = entry["priority"];
+      if (typeof priority === "string" && LOCKED_EDIT_PRIORITIES.has(priority)) {
+        item.priority = priority as "high" | "medium" | "low";
+      }
+      if (typeof entry["title"] === "string") item.title = cleanToolText(entry["title"], 300);
+      if (typeof entry["summary"] === "string") item.summary = cleanToolText(entry["summary"], 4000);
+      if (isRecord(entry["fields"])) {
+        const fields: Record<string, string> = {};
+        for (const [key, value] of Object.entries(entry["fields"])) {
+          if (typeof value !== "string") continue;
+          const safeKey = cleanToolText(key, 80);
+          if (safeKey.length === 0) continue;
+          fields[safeKey] = cleanToolText(value, 2000);
+        }
+        if (Object.keys(fields).length > 0) item.fields = fields;
+      }
+      items.push(item);
+      continue;
+    }
+    if (targetType === "project_cell") {
+      const projectId = asString(entry["projectId"]).trim();
+      const rowId = asString(entry["rowId"]).trim();
+      const colKey = asString(entry["colKey"]).trim();
+      if (projectId.length === 0 || rowId.length === 0 || colKey.length === 0) continue;
+      const item: LockedProjectCellEditItem = { targetType: "project_cell", projectId, rowId, colKey, mode };
+      if (typeof entry["value"] === "string") item.value = cleanToolText(entry["value"], 4000);
+      items.push(item);
+    }
+  }
+  return {
+    rationale,
+    hasDownstreamDependency,
+    items,
+    matchedItemCount,
+    error: items.length === 0 ? "empty" : null,
+  };
+}
+
+function lockedEditFieldLabel(item: LockedEmailEditItem): string {
+  const parts: string[] = [];
+  if (item.ruleId !== undefined) parts.push("category");
+  if (item.extraTags !== undefined) parts.push("extra tags");
+  if (item.priority !== undefined) parts.push("priority");
+  if (item.title !== undefined) parts.push("title");
+  if (item.summary !== undefined) parts.push("summary");
+  if (item.fields !== undefined) parts.push(...Object.keys(item.fields));
+  return parts.length > 0 ? parts.join(", ") : "locked state";
+}
+
+function lockedEditAfterLabel(item: LockedEmailEditItem): string {
+  const parts: string[] = [];
+  if (item.title !== undefined) parts.push(item.title);
+  if (item.summary !== undefined) parts.push(item.summary);
+  if (item.priority !== undefined) parts.push(`priority: ${item.priority}`);
+  if (item.ruleId !== undefined) parts.push(`category: ${item.ruleId ?? "-"}`);
+  if (item.extraTags !== undefined) parts.push(`tags: ${item.extraTags.join(", ")}`);
+  if (item.fields !== undefined) {
+    for (const [key, value] of Object.entries(item.fields)) parts.push(`${key}: ${value}`);
+  }
+  return parts.filter((part) => part.trim().length > 0).join(" · ");
+}
+
+async function buildLockedEditsProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const sanitized = sanitizeProposeLockedEditsArgs(rawArgs);
+  if (sanitized.error === "too_many") {
+    return { content: `Locked modification rejected: ${sanitized.matchedItemCount} items exceeds the limit of ${LOCKED_EDIT_MAX_ITEMS}. Please split into batches of ${LOCKED_EDIT_MAX_ITEMS} or fewer.` };
+  }
+  if (sanitized.items.length === 0) {
+    return { content: "Locked modification rejected: no valid items were provided." };
+  }
+  const projects = getProjectsSnapshot();
+  const reviewRows: LockedEditReviewRow[] = [];
+  let index = 0;
+  for (const item of sanitized.items) {
+    const rowId = `locked_edit_${index}`;
+    if (item.targetType === "email") {
+      const email = await store.emails.get(item.emailId);
+      const currentItems = await store.items.where("emailId").equals(item.emailId).toArray();
+      const effective = email === undefined ? currentItems : mergeEmailItemsWithOverride(email, currentItems, getEmailOverride(item.emailId));
+      let primary: (typeof effective)[number] | undefined;
+      for (const candidate of effective) {
+        if (primary === undefined || candidate.importanceScore > primary.importanceScore) primary = candidate;
+      }
+      const beforeValue = primary !== undefined
+        ? [primary.title, primary.summary].filter((part) => part.trim().length > 0).join(" · ")
+        : (email?.subject ?? "");
+      const afterValue = item.mode === "lock" ? (lockedEditAfterLabel(item) || beforeValue) : beforeValue;
+      reviewRows.push({
+        id: rowId,
+        targetType: "email",
+        mode: item.mode,
+        targetTitle: email?.subject ?? item.emailId,
+        fieldLabel: lockedEditFieldLabel(item),
+        beforeValue: beforeValue.length > 0 ? beforeValue : "-",
+        afterValue: afterValue.length > 0 ? afterValue : "-",
+        preserveCurrent: item.mode === "unlock",
+      });
+    } else {
+      const project = projects.find((entry) => entry.id === item.projectId);
+      const row = project?.rows.find((entry) => entry.id === item.rowId);
+      const column = project?.columns.find((entry) => entry.key === item.colKey);
+      const beforeValue = row?.cells[item.colKey] ?? "";
+      const afterValue = item.mode === "lock" && item.value !== undefined ? item.value : beforeValue;
+      const rowLabel = row?.emailId ?? row?.id ?? item.rowId;
+      reviewRows.push({
+        id: rowId,
+        targetType: "project_cell",
+        mode: item.mode,
+        targetTitle: `${project?.name ?? item.projectId} · ${rowLabel}`,
+        fieldLabel: column?.label ?? item.colKey,
+        beforeValue: beforeValue.length > 0 ? beforeValue : "-",
+        afterValue: afterValue.length > 0 ? afterValue : "-",
+        preserveCurrent: item.mode === "unlock",
+      });
+    }
+    index += 1;
+  }
+  const proposal: ToolProposal = {
+    id: nextId("proposal"),
+    tool: "propose_locked_edits",
+    status: "pending",
+    summary: sanitized.rationale.slice(0, 200) || "Locked modification",
+    payload: { operations: sanitized.items, reviewRows },
+    kind: "locked_edits",
+    rationale: sanitized.rationale,
+    ...(sanitized.hasDownstreamDependency ? { hasDownstreamDependency: true } : {}),
+  };
+  return { content: `Prepared a pending locked modification proposal for ${sanitized.items.length} item(s). Nothing has been written yet.`, proposal };
+}
+const EMAIL_GOVERNANCE_MAX = 500;
+const PROJECT_MANAGE_MAX_OPERATIONS = 20;
+const PROJECT_MANAGE_MAX_EMAILS = 500;
+const MAINTENANCE_REMOVE_MAX = 500;
+const MAINTENANCE_CLEAR_MAX = 2000;
+
+function dedupeTrimmed(values: readonly unknown[], maxLen = 200): string[] {
+  const seen = new Set<string>();
+  const output: string[] = [];
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    if (output.length >= maxLen) break;
+    seen.add(trimmed);
+    output.push(trimmed);
+  }
+  return output;
+}
+
+function stringValues(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+async function loadEmailSamples(emailIds: readonly string[], limit = 5): Promise<Array<{ id: string; subject: string }>> {
+  const ids = dedupeTrimmed(emailIds, limit);
+  if (ids.length === 0) return [];
+  const rows = await store.emails.bulkGet(ids);
+  const output: Array<{ id: string; subject: string }> = [];
+  for (let index = 0; index < ids.length; index += 1) {
+    const id = ids[index];
+    if (id === undefined) continue;
+    const row = rows[index];
+    output.push({ id, subject: neutralizeFenceMarkers(row?.subject ?? id) });
+  }
+  return output;
+}
+
+async function collectAccountIds(emailIds: readonly string[]): Promise<string[]> {
+  const ids = dedupeTrimmed(emailIds, 2000);
+  if (ids.length === 0) return [];
+  const rows = await store.emails.bulkGet(ids);
+  const accounts = new Set<string>();
+  for (const row of rows) if (row !== undefined) accounts.add(row.accountId);
+  return [...accounts];
+}
+
+interface GovernanceOperation {
+  action: "set_ignored" | "acknowledge_radar";
+  emailIds: string[];
+  itemIds: string[];
+  ignored: boolean;
+  acknowledged: boolean;
+}
+
+function readGovernanceOperations(raw: Record<string, unknown>): Record<string, unknown>[] {
+  if (Array.isArray(raw["operations"])) {
+    return raw["operations"].filter((entry): entry is Record<string, unknown> => isRecord(entry)).map((entry) => ({ ...entry }));
+  }
+  if (typeof raw["action"] === "string") return [{ ...raw }];
+  return [];
+}
+
+async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const rawOperations = readGovernanceOperations(rawArgs);
+  if (rawOperations.length === 0) {
+    return { content: "Mail governance rejected: provide action set_ignored or acknowledge_radar (a flat object or an operations list)." };
+  }
+  const operations: GovernanceOperation[] = [];
+  const allEmailIds = new Set<string>();
+  const allItemIds = new Set<string>();
+  let ignoreCount = 0;
+  let restoreCount = 0;
+  let radarAck = false;
+  let radarRestore = false;
+  for (const rawOperation of rawOperations) {
+    const action = asString(rawOperation["action"]);
+    if (action !== "set_ignored" && action !== "acknowledge_radar") {
+      return { content: `Mail governance rejected: unsupported action ${action.length > 0 ? action : "(missing)"}.` };
+    }
+    const emailIds = dedupeTrimmed(stringValues(rawOperation["emailIds"]), EMAIL_GOVERNANCE_MAX);
+    const itemIds = dedupeTrimmed(stringValues(rawOperation["itemIds"]), EMAIL_GOVERNANCE_MAX);
+    if (action === "set_ignored") {
+      if (emailIds.length === 0) return { content: "Mail governance rejected: set_ignored requires at least one message id." };
+      const ignored = rawOperation["ignored"] !== false;
+      operations.push({ action, emailIds, itemIds, ignored, acknowledged: true });
+      for (const id of emailIds) allEmailIds.add(id);
+      if (ignored) ignoreCount += emailIds.length;
+      else restoreCount += emailIds.length;
+      continue;
+    }
+    if (emailIds.length === 0 && itemIds.length === 0) {
+      return { content: "Mail governance rejected: acknowledge_radar requires message ids or item ids." };
+    }
+    const acknowledged = rawOperation["acknowledged"] !== false;
+    let resolvedItemIds = itemIds;
+    if (itemIds.length === 0 && emailIds.length > 0) {
+      const items = await store.items.where("emailId").anyOf(emailIds).toArray();
+      resolvedItemIds = dedupeTrimmed(items.map((item) => item.id), EMAIL_GOVERNANCE_MAX);
+    }
+    operations.push({ action, emailIds, itemIds: resolvedItemIds, ignored: true, acknowledged });
+    for (const id of emailIds) allEmailIds.add(id);
+    for (const id of resolvedItemIds) allItemIds.add(id);
+    if (acknowledged) radarAck = true;
+    else radarRestore = true;
+  }
+  const affectedCount = allEmailIds.size + allItemIds.size;
+  if (affectedCount > EMAIL_GOVERNANCE_MAX) {
+    return { content: `Mail governance rejected: ${affectedCount} affected messages or items exceeds the limit of ${EMAIL_GOVERNANCE_MAX}. Please split into batches of ${EMAIL_GOVERNANCE_MAX} or fewer.` };
+  }
+  const sampleSubjects = await loadEmailSamples([...allEmailIds], 5);
+  const accounts = await collectAccountIds([...allEmailIds]);
+  const proposal: ToolProposal = {
+    id: nextId("proposal"),
+    tool: "propose_email_governance",
+    status: "pending",
+    summary: uiT(locale, "tool.emailGovernanceSummary", { emails: allEmailIds.size, items: allItemIds.size }),
+    payload: {
+      operations,
+      emailCount: allEmailIds.size,
+      itemCount: allItemIds.size,
+      accountCount: accounts.length,
+      accounts,
+      sampleSubjects,
+      ignoredToIgnore: ignoreCount,
+      ignoredToRestore: restoreCount,
+      radarAcknowledge: radarAck,
+      radarRestore,
+    },
+    kind: "email_governance",
+  };
+  return { content: "Prepared a pending mail governance proposal for confirmation. Nothing has been written yet.", proposal };
+}
+
+const PROJECT_MANAGE_ACTIONS = new Set<string>([
+  "create_project", "update_project", "bind_or_exclude_emails", "include_emails", "exclude_emails",
+  "set_project_ignored", "delete_project",
+]);
+
+function readManageOperations(raw: Record<string, unknown>): Record<string, unknown>[] {
+  if (Array.isArray(raw["operations"])) {
+    return raw["operations"].filter((entry): entry is Record<string, unknown> => isRecord(entry)).map((entry) => ({ ...entry }));
+  }
+  if (typeof raw["action"] === "string") return [{ ...raw }];
+  return [];
+}
+
+function sanitizeKeywordFilters(value: unknown): string[] {
+  return dedupeTrimmed((Array.isArray(value) ? value : []).map((entry) => cleanToolText(entry, 80)), 50);
+}
+
+function sanitizeProjectColor(value: unknown): string | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return "";
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase();
+  return null;
+}
+
+function sanitizeManualStage(value: unknown): CanonicalEventStage | "auto" | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (value === "auto") return "auto";
+  if (typeof value === "string" && (CANONICAL_EVENT_STAGES as readonly string[]).includes(value)) return value as CanonicalEventStage;
+  return undefined;
+}
+
+async function buildProjectManageProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const rawOperations = readManageOperations(rawArgs);
+  if (rawOperations.length === 0) {
+    return { content: "Project management rejected: provide an action (create_project, update_project, bind_or_exclude_emails, set_project_ignored, or delete_project)." };
+  }
+  if (rawOperations.length > PROJECT_MANAGE_MAX_OPERATIONS) {
+    return { content: `Project management rejected: ${rawOperations.length} operations exceeds the limit of ${PROJECT_MANAGE_MAX_OPERATIONS}. Please split into batches.` };
+  }
+  const projects = getProjectsSnapshot();
+  const existingIds = new Set(projects.map((project) => project.id));
+  const operations: Record<string, unknown>[] = [];
+  const deleteProjectIds = new Set<string>();
+  let affectedEmailCount = 0;
+  for (const rawOperation of rawOperations) {
+    const action = asString(rawOperation["action"]);
+    if (!PROJECT_MANAGE_ACTIONS.has(action)) {
+      return { content: `Project management rejected: unsupported action ${action.length > 0 ? action : "(missing)"}.` };
+    }
+    if (action === "create_project") {
+      const name = cleanToolText(rawOperation["name"], 120) || cleanToolText(rawOperation["setName"], 120);
+      if (name.length === 0) return { content: "Project management rejected: create_project requires a non-empty name." };
+      const color = sanitizeProjectColor(rawOperation["color"]);
+      if (color === null) return { content: "Project management rejected: color must be #RRGGBB or an empty string to clear it." };
+      const operation: Record<string, unknown> = { action, name };
+      const setName = cleanToolText(rawOperation["setName"], 120);
+      if (setName.length > 0) operation["setName"] = setName;
+      const description = cleanToolText(rawOperation["description"], 1000);
+      if (description.length > 0) operation["description"] = description;
+      const keywordFilters = sanitizeKeywordFilters(rawOperation["keywordFilters"]);
+      if (keywordFilters.length > 0) operation["keywordFilters"] = keywordFilters;
+      const linkedRuleIds = dedupeTrimmed(stringValues(rawOperation["linkedRuleIds"]).map((id) => cleanToolText(id, 200)), 50);
+      if (linkedRuleIds.length > 0) operation["linkedRuleIds"] = linkedRuleIds;
+      if (color !== undefined) operation["color"] = color;
+      const manualStage = sanitizeManualStage(rawOperation["manualStage"]);
+      if (manualStage !== undefined) operation["manualStage"] = manualStage;
+      const manualStatusLabel = cleanToolText(rawOperation["manualStatusLabel"], 40);
+      if (manualStatusLabel.length > 0) operation["manualStatusLabel"] = manualStatusLabel;
+      operations.push(operation);
+      continue;
+    }
+    const projectId = asString(rawOperation["projectId"]).trim();
+    if (projectId.length === 0) return { content: `Project management rejected: ${action} requires a projectId.` };
+    if (!existingIds.has(projectId)) return { content: `Project management rejected: project ${projectId} was not found.` };
+    if (action === "update_project") {
+      const operation: Record<string, unknown> = { action, projectId };
+      const name = cleanToolText(rawOperation["name"], 120);
+      if (name.length > 0) operation["name"] = name;
+      const setName = cleanToolText(rawOperation["setName"], 120);
+      if (setName.length > 0) operation["setName"] = setName;
+      if (rawOperation["description"] !== undefined) operation["description"] = cleanToolText(rawOperation["description"], 1000);
+      if (rawOperation["keywordFilters"] !== undefined) operation["keywordFilters"] = sanitizeKeywordFilters(rawOperation["keywordFilters"]);
+      if (rawOperation["linkedRuleIds"] !== undefined) operation["linkedRuleIds"] = dedupeTrimmed(stringValues(rawOperation["linkedRuleIds"]).map((id) => cleanToolText(id, 200)), 50);
+      const color = sanitizeProjectColor(rawOperation["color"]);
+      if (color === null) return { content: "Project management rejected: color must be #RRGGBB or an empty string to clear it." };
+      if (color !== undefined) operation["color"] = color;
+      const manualStage = sanitizeManualStage(rawOperation["manualStage"]);
+      if (manualStage !== undefined) operation["manualStage"] = manualStage;
+      if (rawOperation["manualStatusLabel"] !== undefined) operation["manualStatusLabel"] = cleanToolText(rawOperation["manualStatusLabel"], 40);
+      operations.push(operation);
+      continue;
+    }
+    if (action === "set_project_ignored") {
+      operations.push({ action, projectId, ignored: rawOperation["ignored"] !== false });
+      continue;
+    }
+    if (action === "delete_project") {
+      operations.push({ action, projectId });
+      deleteProjectIds.add(projectId);
+      continue;
+    }
+    const includeEmailIdsRaw = action === "include_emails" ? stringValues(rawOperation["emailIds"]) : stringValues(rawOperation["includeEmailIds"]);
+    const excludeEmailIdsRaw = action === "exclude_emails" ? stringValues(rawOperation["emailIds"]) : stringValues(rawOperation["excludeEmailIds"]);
+    const includeEmailIds = dedupeTrimmed(includeEmailIdsRaw, PROJECT_MANAGE_MAX_EMAILS);
+    const removeIncludedEmailIds = dedupeTrimmed(stringValues(rawOperation["removeIncludedEmailIds"]), PROJECT_MANAGE_MAX_EMAILS);
+    const excludeEmailIds = dedupeTrimmed(excludeEmailIdsRaw, PROJECT_MANAGE_MAX_EMAILS);
+    const removeExcludedEmailIds = dedupeTrimmed(stringValues(rawOperation["removeExcludedEmailIds"]), PROJECT_MANAGE_MAX_EMAILS);
+    const total = includeEmailIds.length + removeIncludedEmailIds.length + excludeEmailIds.length + removeExcludedEmailIds.length;
+    if (total === 0) return { content: "Project management rejected: bind_or_exclude_emails requires at least one message id." };
+    affectedEmailCount += total;
+    operations.push({ action: "bind_or_exclude_emails", projectId, includeEmailIds, removeIncludedEmailIds, excludeEmailIds, removeExcludedEmailIds });
+  }
+  if (affectedEmailCount > PROJECT_MANAGE_MAX_EMAILS) {
+    return { content: `Project management rejected: ${affectedEmailCount} message bindings exceeds the limit of ${PROJECT_MANAGE_MAX_EMAILS}. Please split into batches.` };
+  }
+  const deleteChains = deleteProjectIds.size === 0
+    ? []
+    : (await store.event_chains.toArray()).filter((chain) => chain.projectId !== null && deleteProjectIds.has(chain.projectId));
+  const proposal: ToolProposal = {
+    id: nextId("proposal"),
+    tool: "propose_project_manage",
+    status: "pending",
+    summary: uiT(locale, "tool.projectManageSummary", { count: operations.length }),
+    payload: {
+      operations,
+      operationCount: operations.length,
+      highRisk: deleteProjectIds.size > 0,
+      deleteProjectIds: [...deleteProjectIds],
+      detachedChainCount: deleteChains.length,
+      affectedEmailCount,
+    },
+    kind: "project_manage",
+  };
+  return { content: "Prepared a pending project management proposal for confirmation. Nothing has been written yet.", proposal };
+}
+
+interface PreferenceChange {
+  key: "theme" | "accentColor" | "autoReportOnStartup" | "ignoredDisplayMode";
+  before: string;
+  after: string;
+}
+
+async function buildWorkspacePreferencesProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  if (Object.prototype.hasOwnProperty.call(rawArgs, "autoApproveLockedEdits") || Object.prototype.hasOwnProperty.call(rawArgs, "auto_approve_locked_edits")) {
+    return { content: uiT(locale, "tool.preferenceSafetyRejected") };
+  }
+  const ui = getUiSnapshot();
+  const changes: PreferenceChange[] = [];
+  const rawTheme = rawArgs["theme"];
+  if (rawTheme !== undefined) {
+    if (rawTheme !== "light" && rawTheme !== "dark" && rawTheme !== "system") {
+      return { content: "Preferences rejected: theme must be light, dark, or system." };
+    }
+    if (rawTheme !== ui.theme) changes.push({ key: "theme", before: ui.theme, after: rawTheme });
+  }
+  let accentTarget: string | null = null;
+  if (rawArgs["resetAccentColor"] === true) {
+    accentTarget = DEFAULT_ACCENT_HEX;
+  } else if (rawArgs["accentColor"] !== undefined) {
+    const raw = rawArgs["accentColor"];
+    if (typeof raw !== "string") return { content: "Preferences rejected: accentColor must be a preset name or #RRGGBB." };
+    const trimmed = raw.trim();
+    const preset = ACCENT_PRESETS.find((entry) => entry.id.toLowerCase() === trimmed.toLowerCase());
+    if (preset !== undefined) accentTarget = preset.hex;
+    else if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) accentTarget = trimmed.toUpperCase();
+    else return { content: uiT(locale, "tool.preferenceAccentInvalid") };
+  }
+  if (accentTarget !== null && accentTarget !== ui.accentColor) {
+    changes.push({ key: "accentColor", before: ui.accentColor, after: accentTarget });
+  }
+  const rawAuto = rawArgs["autoReportOnStartup"];
+  if (rawAuto !== undefined) {
+    if (typeof rawAuto !== "boolean") return { content: "Preferences rejected: autoReportOnStartup must be true or false." };
+    if (rawAuto !== ui.autoReportOnStartup) changes.push({ key: "autoReportOnStartup", before: String(ui.autoReportOnStartup), after: String(rawAuto) });
+  }
+  const rawMode = rawArgs["ignoredDisplayMode"];
+  if (rawMode !== undefined) {
+    if (rawMode !== "collapsed" && rawMode !== "hidden") return { content: "Preferences rejected: ignoredDisplayMode must be collapsed or hidden." };
+    if (rawMode !== ui.ignoredDisplayMode) changes.push({ key: "ignoredDisplayMode", before: ui.ignoredDisplayMode, after: rawMode });
+  }
+  if (changes.length === 0) return { content: uiT(locale, "tool.preferenceNoChange") };
+  const rationale = cleanToolText(rawArgs["rationale"], 800);
+  const proposal: ToolProposal = {
+    id: nextId("proposal"),
+    tool: "propose_workspace_preferences",
+    status: "pending",
+    summary: rationale.length > 0 ? rationale : uiT(locale, "tool.workspacePreferencesTitle"),
+    payload: { changes, rationale },
+    kind: "workspace_preferences",
+    ...(rationale.length > 0 ? { rationale } : {}),
+  };
+  return { content: "Prepared a pending preferences proposal for confirmation. Nothing has been written yet.", proposal };
+}
+
+function tombstoneLine(record: CleanupTombstoneRecord): string {
+  return `- emailId=${record.emailId} accountId=${record.accountId} subject=${neutralizeFenceMarkers(record.subject)} sender=${neutralizeFenceMarkers(record.sender)} clearedAt=${new Date(record.clearedAt).toISOString()} source=${record.source}`;
+}
+
+function formatCheckpointDiff(diff: CheckpointDiffPreview): string {
+  const lines: string[] = [];
+  lines.push(`Checkpoint difference preview: id=${diff.checkpointId} note=${neutralizeFenceMarkers(diff.checkpointNote)} createdAt=${new Date(diff.createdAt).toISOString()} hasAnyChange=${diff.hasAnyChange}`);
+  for (const stage of PROMPT_STAGE_IDS) {
+    const summary = diff.prompts[stage];
+    lines.push(`- instruction ${stage}: changed=${summary.changed} addedLines=${summary.addedLines} removedLines=${summary.removedLines} currentVersion=${summary.currentVersion} checkpointVersion=${summary.checkpointVersion}`);
+  }
+  lines.push(`- initialGuidanceChanged=${diff.bootstrapPromptChanged}`);
+  lines.push(`- rulesAdded=${neutralizeFenceMarkers(diff.rulesAdded.join(", ")) || "(none)"} rulesRemoved=${neutralizeFenceMarkers(diff.rulesRemoved.join(", ")) || "(none)"} rulesModified=${neutralizeFenceMarkers(diff.rulesModified.join(", ")) || "(none)"}`);
+  lines.push(`- globalPreferencesChanged=${diff.globalPrefsChangedKeys.join(", ") || "(none)"}`);
+  lines.push(`- memories ${diff.memoriesCountBefore} -> ${diff.memoriesCountTarget} changed=${diff.memoriesChanged}`);
+  lines.push(`- projects ${diff.projectsCountBefore} -> ${diff.projectsCountTarget} changed=${diff.projectsChanged}`);
+  lines.push(`- accountDatesChanged=${diff.accountDatesChanged}`);
+  return lines.join("\n");
+}
+
+async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const rawSection = asString(args["section"], "all");
+  const section = rawSection === "blocked_reimport" || rawSection === "checkpoints" ? rawSection : "all";
+  const accountFilter = asString(args["accountId"]).trim();
+  const keyword = asString(args["keyword"]).trim().toLowerCase();
+  const rawLimit = args["limit"];
+  const limit = Math.max(1, Math.min(50, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 20));
+  const [tombstones, checkpoints] = await Promise.all([store.listTombstones(), listGlobalCheckpoints()]);
+  const matched = tombstones.filter((record) => {
+    if (accountFilter.length > 0 && record.accountId !== accountFilter) return false;
+    if (keyword.length === 0) return true;
+    return record.subject.toLowerCase().includes(keyword) || record.sender.toLowerCase().includes(keyword);
+  });
+  const lines: string[] = ["Workspace maintenance (read-only)."];
+  lines.push(`Blocked re-import records: total ${tombstones.length}, matched ${matched.length}.`);
+  if (section !== "checkpoints") {
+    if (matched.length === 0) {
+      lines.push("(no matching blocked re-import records)");
+    } else {
+      lines.push(wrapUntrustedEmail(matched.slice(0, limit).map(tombstoneLine).join("\n")));
+    }
+  }
+  lines.push(`Saved checkpoints: total ${checkpoints.length}.`);
+  if (section !== "blocked_reimport") {
+    if (checkpoints.length === 0) {
+      lines.push("(no saved checkpoints)");
+    } else {
+      for (const checkpoint of checkpoints.slice(0, limit)) {
+        lines.push(`- id=${checkpoint.id} note=${neutralizeFenceMarkers(checkpoint.note)} createdAt=${new Date(checkpoint.createdAt).toISOString()} pinned=${checkpoint.pinned === true}`);
+      }
+    }
+  }
+  const diffId = asString(args["diffCheckpointId"]).trim();
+  if (diffId.length > 0) {
+    try {
+      const diff = await previewCheckpointDiff(diffId);
+      lines.push("");
+      lines.push(formatCheckpointDiff(diff));
+    } catch {
+      lines.push("");
+      lines.push(`Checkpoint ${diffId} was not found.`);
+    }
+  }
+  return {
+    content: lines.join("\n"),
+    trace: {
+      tool: "read_workspace_maintenance",
+      detail: uiT(locale, "tool.readMaintenanceTrace", { records: matched.length, checkpoints: checkpoints.length }),
+    },
+  };
+}
+
+async function buildWorkspaceMaintenanceProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const rawAction = asString(rawArgs["action"]);
+  const action = rawAction === "remove_tombstones"
+    ? "remove_blocked_reimport"
+    : rawAction === "clear_all_tombstones"
+      ? "clear_all_blocked_reimport"
+      : rawAction;
+  if (action === "remove_blocked_reimport") {
+    const rawIds = stringValues(rawArgs["emailIds"]);
+    if (rawIds.length > MAINTENANCE_REMOVE_MAX) {
+      return { content: `Maintenance rejected: ${rawIds.length} records exceeds the limit of ${MAINTENANCE_REMOVE_MAX}.` };
+    }
+    const emailIds = dedupeTrimmed(rawIds, MAINTENANCE_REMOVE_MAX);
+    if (emailIds.length === 0) return { content: "Maintenance rejected: remove_blocked_reimport requires at least one message id." };
+    const tombstones = await store.listTombstones();
+    const wanted = new Set(emailIds);
+    const matched = tombstones.filter((record) => wanted.has(record.emailId));
+    if (matched.length === 0) return { content: "Maintenance rejected: none of the requested blocked re-import records were found." };
+    const proposal: ToolProposal = {
+      id: nextId("proposal"),
+      tool: "propose_workspace_maintenance",
+      status: "pending",
+      summary: uiT(locale, "tool.maintenanceRemoveSummary", { count: matched.length }),
+      payload: {
+        action,
+        emailIds,
+        tombstoneCount: matched.length,
+        sampleSubjects: matched.slice(0, 5).map((record) => ({ id: record.emailId, subject: neutralizeFenceMarkers(record.subject) })),
+      },
+      kind: "workspace_maintenance",
+    };
+    return { content: "Prepared a pending maintenance proposal for confirmation. Nothing has been written yet.", proposal };
+  }
+  if (action === "clear_all_blocked_reimport") {
+    const tombstones = await store.listTombstones();
+    if (tombstones.length === 0) return { content: "Maintenance rejected: there are no blocked re-import records to clear." };
+    if (tombstones.length > MAINTENANCE_CLEAR_MAX) {
+      return { content: `Maintenance rejected: ${tombstones.length} records exceeds the single-call limit of ${MAINTENANCE_CLEAR_MAX}.` };
+    }
+    const proposal: ToolProposal = {
+      id: nextId("proposal"),
+      tool: "propose_workspace_maintenance",
+      status: "pending",
+      summary: uiT(locale, "tool.maintenanceClearSummary", { count: tombstones.length }),
+      payload: {
+        action,
+        tombstoneCount: tombstones.length,
+        sampleSubjects: tombstones.slice(0, 5).map((record) => ({ id: record.emailId, subject: neutralizeFenceMarkers(record.subject) })),
+      },
+      kind: "workspace_maintenance",
+    };
+    return { content: "Prepared a pending maintenance proposal for confirmation. Nothing has been written yet.", proposal };
+  }
+  if (action === "set_checkpoint_pinned") {
+    const checkpointId = asString(rawArgs["checkpointId"]).trim();
+    if (checkpointId.length === 0) return { content: "Maintenance rejected: set_checkpoint_pinned requires a checkpointId." };
+    const pinned = rawArgs["pinned"] === true;
+    const checkpoints = await listGlobalCheckpoints();
+    const checkpoint = checkpoints.find((entry) => entry.id === checkpointId);
+    if (checkpoint === undefined) return { content: `Maintenance rejected: checkpoint ${checkpointId} was not found.` };
+    const proposal: ToolProposal = {
+      id: nextId("proposal"),
+      tool: "propose_workspace_maintenance",
+      status: "pending",
+      summary: uiT(locale, "tool.maintenancePinSummary", { note: neutralizeFenceMarkers(checkpoint.note) }),
+      payload: {
+        action,
+        checkpointId,
+        checkpointNote: neutralizeFenceMarkers(checkpoint.note),
+        checkpointCreatedAt: checkpoint.createdAt,
+        pinned,
+        previousPinned: checkpoint.pinned === true,
+      },
+      kind: "workspace_maintenance",
+    };
+    return { content: "Prepared a pending maintenance proposal for confirmation. Nothing has been written yet.", proposal };
+  }
+  if (action === "restore_checkpoint") {
+    const checkpointId = asString(rawArgs["checkpointId"]).trim();
+    if (checkpointId.length === 0) return { content: "Maintenance rejected: restore_checkpoint requires a checkpointId." };
+    let diffPreview: CheckpointDiffPreview;
+    try {
+      diffPreview = await previewCheckpointDiff(checkpointId);
+    } catch {
+      return { content: `Maintenance rejected: checkpoint ${checkpointId} was not found.` };
+    }
+    const checkpoints = await listGlobalCheckpoints();
+    const checkpoint = checkpoints.find((entry) => entry.id === checkpointId);
+    const proposal: ToolProposal = {
+      id: nextId("proposal"),
+      tool: "propose_workspace_maintenance",
+      status: "pending",
+      summary: uiT(locale, "tool.maintenanceRestoreSummary", { note: neutralizeFenceMarkers(checkpoint?.note ?? checkpointId) }),
+      payload: {
+        action,
+        checkpointId,
+        checkpointNote: neutralizeFenceMarkers(checkpoint?.note ?? checkpointId),
+        diffPreview,
+      },
+      kind: "workspace_maintenance",
+    };
+    return { content: "Prepared a pending maintenance proposal for confirmation. Nothing has been written yet.", proposal };
+  }
+  return { content: `Maintenance rejected: unsupported action ${action.length > 0 ? action : "(missing)"}.` };
+}
+
 export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode): Promise<ToolRunResult> {
   if (call.tool === "search_local_emails") {
     const result = await runLocalEmailSearchTool(call.args, locale);
@@ -948,6 +1680,10 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
   }
   if (call.tool === "propose_rule_patch") {
     const patch = call.args["patch"];
+    const operationCount = isRecord(patch) ? asArray(patch["operations"]).length : 0;
+    if (operationCount > 50) {
+      return { content: `Rule patch rejected: ${operationCount} operations exceeds the limit of 50. Please split the change into batches of 50 or fewer.` };
+    }
     const plan = await queries.previewPatch(patch);
     const diffs = plan.diffs.map((diff) => ({ index: diff.index, label: t(locale, diff.labelKey, diff.labelParams) }));
     const summary = isRecord(patch) && asString(patch["summary"]).length > 0
@@ -958,6 +1694,10 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     return { content: "Prepared a pending rule change for confirmation.", proposal };
   }
   if (call.tool === "generate_custom_report") {
+    const customInstructionText = asString(call.args["customInstruction"]);
+    if (customInstructionText.length > 4000) {
+      return { content: `Briefing rejected: customInstruction is ${customInstructionText.length} characters, over the limit of 4000. Please shorten it.` };
+    }
     const rawTimeScope = call.args["timeScope"];
     const rawFromTs = call.args["fromTs"];
     const rawToTs = call.args["toTs"];
@@ -987,6 +1727,12 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     if (table.columns.length === 0) {
       return { content: "Project table rejected: columns must contain at least one valid { key, label } column." };
     }
+    if (table.columns.length > 30) {
+      return { content: `Project table rejected: ${table.columns.length} columns exceeds the limit of 30. Please narrow the columns.` };
+    }
+    if (table.rows.length > 300) {
+      return { content: `Project table rejected: ${table.rows.length} rows exceeds the limit of 300. Please split the table into batches of 300 or fewer.` };
+    }
     const payload: Record<string, unknown> = {
       projectId: table.projectId,
       projectName: table.projectName,
@@ -1008,10 +1754,24 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     const proposal = newProposal("write_memory", payload.title, payload);
     return { content: "Prepared a pending memory note for confirmation.", proposal };
   }
+  if (call.tool === "propose_locked_edits") return buildLockedEditsProposal(call.args, locale);
+  if (call.tool === "propose_local_cleanup") {
+    const rawEmailIds = call.args["emailIds"];
+    const explicitCount = Array.isArray(rawEmailIds) ? rawEmailIds.length : 0;
+    if (explicitCount > 2000) {
+      return { content: `Cleanup rejected: ${explicitCount} explicit email ids exceeds the limit of 2000. Please narrow the selection or run batches of 2000 or fewer.` };
+    }
+    return buildCleanupProposal(call.args, locale);
+  }
   if (call.tool === "read_pipeline_prompts") return buildPipelinePromptsReport(call.args, locale);
   if (call.tool === "read_event_chains") return buildEventChainsReadReport(call.args, locale);
   if (call.tool === "propose_prompt_update") return buildPromptUpdateProposal(call.args);
   if (call.tool === "propose_event_chain_update") return buildEventChainProposal(call.args, locale);
   if (call.tool === "propose_data_repair") return buildDataRepairProposal(call.args);
+  if (call.tool === "propose_email_governance") return buildEmailGovernanceProposal(call.args, locale);
+  if (call.tool === "propose_project_manage") return buildProjectManageProposal(call.args, locale);
+  if (call.tool === "propose_workspace_preferences") return buildWorkspacePreferencesProposal(call.args, locale);
+  if (call.tool === "read_workspace_maintenance") return buildWorkspaceMaintenanceReadReport(call.args, locale);
+  if (call.tool === "propose_workspace_maintenance") return buildWorkspaceMaintenanceProposal(call.args, locale);
   return buildCleanupProposal(call.args, locale);
 }

@@ -2,7 +2,7 @@ export { createCoreEngine, createCoreQueries } from "./core/engine";
 export type { CoreEngineDeps, CoreReadQueries } from "./core/engine";
 
 export { CleverInboxStore, MAX_CONFIG_SNAPSHOTS, EventChainNodeLimitError, isEventChainNodeLimitError } from "./core/store";
-export type { CleanupTombstoneRecord, CleanupTombstoneSource, MaskedSlotSummary, PurgeFilter, PurgeResult, SyncRewindRecord } from "./core/store";
+export type { CleanupRecycleChunkRecord, CleanupRecycleMode, CleanupRecycleSnapshotRecord, CleanupTombstoneRecord, CleanupTombstoneSource, MaskedSlotSummary, PurgeFilter, PurgeResult, SyncRewindRecord } from "./core/store";
 
 export { cleanEmail, computeEmailId, isSenderBlocked } from "./core/cleaner";
 export {
@@ -215,8 +215,12 @@ export type { FactAnchorResult, FactAnchorFailureReason } from "./core/factAncho
 export {
   dehydrateEmailMarkdown,
   dehydrateEmailsInWorker,
+  getCachedDehydratedEmail,
+  clearDehydratedEmailCache,
   groupIdenticalBroadcastEmails,
+  groupIdenticalBroadcastEmailsAsync,
   clusterAndPackStage1Batches,
+  clusterAndPackStage1BatchesAsync,
   packStage2DynamicBatches,
   fnv1aHash,
 } from "./core/emailDehydrator";
@@ -225,6 +229,7 @@ export type {
   DehydrateOptions,
   DehydratedEmailResult,
   BroadcastCloneGroup,
+  AsyncDedupeOptions,
 } from "./core/emailDehydrator";
 
 export {

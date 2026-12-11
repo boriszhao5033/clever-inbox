@@ -55,6 +55,11 @@ export async function mountApp(container: HTMLElement): Promise<Root> {
         /* checkpoint hydration must never block startup */
       }
     }
+    try {
+      await store.pruneExpiredCleanupRecycleSnapshots();
+    } catch {
+      /* expired recycle snapshot pruning must never block startup */
+    }
   } catch (error) {
     const root = createRoot(container);
     root.render(<StartupError locale={locale} message={startupMessage(error)} />);

@@ -1,19 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   uiT,
   type ExportKind,
   type ExportResult,
+  type ExtractedItem,
   type LocaleCode,
   type ReportFilters,
   type ReportTimeScope,
+  type StoredEmail,
 } from "../../index";
 import { ArchiveAndBackupSection } from "../components/ArchiveAndBackupSection";
 import { BriefingHistorySection } from "../components/BriefingHistorySection";
 import { DataCenterBackfillSection } from "../components/DataCenterBackfillSection";
 import { DataRepairSection } from "../components/DataRepairSection";
-import { engine, formatCoreError, queries } from "../services/runtime";
+import { engine, formatCoreError, queries, useJobState } from "../services/runtime";
 import { estimateBodyStoreBytes } from "../services/emailBodyStore";
+import { useDataRepairState } from "../services/dataRepairEngine";
 import { downloadTextFile } from "../services/workspaceBackup";
 
 export interface DataCenterPageProps {
@@ -39,8 +42,25 @@ function formatSize(bytes: number): string {
 }
 
 export function DataCenterPage({ locale }: DataCenterPageProps) {
-  const emailRows = useLiveQuery(() => queries.listEmails({ filters: { excludeIgnored: false } }), []);
-  const itemRows = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
+  const jobState = useJobState();
+  const repairState = useDataRepairState();
+  const activeTaskRunning = jobState.running || repairState.running;
+  const emailsRef = useRef<StoredEmail[]>([]);
+  const itemsRef = useRef<ExtractedItem[]>([]);
+  const emailRows = useLiveQuery(
+    () => activeTaskRunning ? Promise.resolve(emailsRef.current) : queries.listEmails({ filters: { excludeIgnored: false } }),
+    [activeTaskRunning],
+  );
+  const itemRows = useLiveQuery(
+    () => activeTaskRunning ? Promise.resolve(itemsRef.current) : queries.listItems({ filters: { excludeIgnored: false } }),
+    [activeTaskRunning],
+  );
+  useEffect(() => {
+    if (!activeTaskRunning && emailRows !== undefined) emailsRef.current = [...emailRows];
+  }, [activeTaskRunning, emailRows]);
+  useEffect(() => {
+    if (!activeTaskRunning && itemRows !== undefined) itemsRef.current = [...itemRows];
+  }, [activeTaskRunning, itemRows]);
   const reportRows = useLiveQuery(() => queries.listReports(), []);
   const config = useLiveQuery(() => queries.getConfig(), []);
   const emails = emailRows ?? [];
@@ -80,12 +100,13 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
     return chars;
   }, [emails, items, reports]);
   useEffect(() => {
+    if (activeTaskRunning) return;
     let cancelled = false;
     void estimateBodyStoreBytes()
       .then((value) => { if (!cancelled) setBodyStoreBytes(value); })
       .catch(() => { if (!cancelled) setBodyStoreBytes(null); });
     return () => { cancelled = true; };
-  }, [emails.length]);
+  }, [emails.length, activeTaskRunning]);
   const totalBytes = metaChars + (bodyStoreBytes?.approxBytes ?? 0);
   const stats = [
     { key: "home.statsEmails" as const, count: emails.length },

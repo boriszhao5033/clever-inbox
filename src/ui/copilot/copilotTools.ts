@@ -65,7 +65,7 @@ function argsOf(value: unknown): Record<string, unknown> {
   try { return recordOf(extractDirtyJson(value)); } catch { return {}; }
 }
 function buildValidatedCall(tool: ToolName, rawArgs: unknown): PlannedToolCall | null {
-  if (tool === "propose_local_cleanup" || tool === "propose_purge") {
+  if (tool === "propose_local_cleanup") {
     const sanitized = sanitizeCleanupToolArgs(rawArgs);
     if (sanitized === null) return null;
     const args: Record<string, unknown> = { ...sanitized };
@@ -129,7 +129,94 @@ function appendStoppedTurn(sessionId: string, locale: LocaleCode, reply: string)
   if (last !== undefined && last.role === "assistant" && last.content === content) return;
   chatActions.appendTurn(sessionId, createTurn("assistant", content, { createdAt: Date.now() }));
 }
-export async function runCopilotTurn(params: {
+
+export type LockedEditSchedule = "prerequisite_blocking" | "post_summary";
+
+const LOCKED_EDIT_DOWNSTREAM_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
+  "propose_data_repair",
+  "propose_rule_patch",
+  "organize_project_table",
+  "generate_custom_report",
+  "propose_event_chain_update",
+  "propose_email_governance",
+  "propose_project_manage",
+]);
+
+function isLockedEditProposal(proposal: ToolProposal): boolean {
+  return proposal.tool === "propose_locked_edits";
+}
+
+export function classifyLockedEditTurnSchedule(proposals: readonly ToolProposal[]): LockedEditSchedule | null {
+  const locked = proposals.filter(isLockedEditProposal);
+  if (locked.length === 0) return null;
+  if (locked.some((proposal) => proposal.hasDownstreamDependency === true)) return "prerequisite_blocking";
+  const hasDownstream = proposals.some((proposal) => !isLockedEditProposal(proposal) && LOCKED_EDIT_DOWNSTREAM_TOOLS.has(proposal.tool));
+  return hasDownstream ? "prerequisite_blocking" : "post_summary";
+}
+
+function payloadArray(proposal: ToolProposal, key: string): unknown[] {
+  const value = proposal.payload[key];
+  return Array.isArray(value) ? value : [];
+}
+
+export function mergeLockedEditProposals(proposals: readonly ToolProposal[]): ToolProposal[] {
+  const locked = proposals.filter(isLockedEditProposal);
+  if (locked.length <= 1) return [...proposals];
+  const primary = locked[0];
+  if (primary === undefined) return [...proposals];
+  const operations = locked.flatMap((proposal) => payloadArray(proposal, "operations"));
+  const reviewRows = locked.flatMap((proposal) => payloadArray(proposal, "reviewRows"));
+  const merged: ToolProposal = {
+    ...primary,
+    payload: { ...primary.payload, operations, reviewRows },
+    rationale: primary.rationale ?? locked.find((proposal) => proposal.rationale !== undefined)?.rationale,
+    ...(locked.some((proposal) => proposal.hasDownstreamDependency === true) ? { hasDownstreamDependency: true } : {}),
+  };
+  const mergedSet = new Set(locked);
+  return proposals
+    .filter((proposal) => !mergedSet.has(proposal) || proposal === primary)
+    .map((proposal) => proposal === primary ? merged : proposal);
+}
+
+export interface ScheduledLockedEdits {
+  proposals: ToolProposal[];
+  schedule: LockedEditSchedule | null;
+  lockedProposalId: string | null;
+}
+
+export function scheduleLockedEditProposals(proposals: readonly ToolProposal[]): ScheduledLockedEdits {
+  const merged = mergeLockedEditProposals(proposals);
+  const locked = merged.filter(isLockedEditProposal);
+  if (locked.length === 0) return { proposals: merged, schedule: null, lockedProposalId: null };
+  const schedule = classifyLockedEditTurnSchedule(merged) ?? "post_summary";
+  const primary = locked[0];
+  if (primary === undefined) return { proposals: merged, schedule: null, lockedProposalId: null };
+  const taggedLocked: ToolProposal = { ...primary, lockedEditSchedule: schedule };
+  if (schedule === "prerequisite_blocking") {
+    const rest = merged
+      .filter((proposal) => proposal !== primary)
+      .map((proposal) => LOCKED_EDIT_DOWNSTREAM_TOOLS.has(proposal.tool)
+        ? { ...proposal, dependsOnProposalId: primary.id, autoContinueOnPrerequisiteConfirm: true }
+        : proposal);
+    return { proposals: [taggedLocked, ...rest], schedule, lockedProposalId: primary.id };
+  }
+  const rest = merged.filter((proposal) => proposal !== primary);
+  return { proposals: [...rest, taggedLocked], schedule, lockedProposalId: primary.id };
+}
+
+export async function autoApplyLockedEditProposals(
+  proposals: readonly ToolProposal[],
+  sessionId: string,
+  turnId: string,
+  locale: LocaleCode,
+): Promise<void> {
+  const pending = proposals.filter((proposal) => isLockedEditProposal(proposal) && proposal.status === "pending");
+  if (pending.length === 0) return;
+  const { applyProposal } = await import("./copilotApply");
+  for (const proposal of pending) {
+    await applyProposal(proposal, locale, { sessionId, turnId });
+  }
+}export async function runCopilotTurn(params: {
   sessionId: string;
   userPrompt: string;
   locale: LocaleCode;
@@ -237,7 +324,14 @@ export async function runCopilotTurn(params: {
     if (reply.trim().length === 0 && proposals.length === 0 && traces.length === 0) {
       throw new Error(uiT(locale, "copilot.emptyReplyError"));
     }
-    chatActions.appendTurn(sessionId, assembleTurn(reply, traces, proposals, Date.now()));
+    const scheduled = scheduleLockedEditProposals(proposals);
+    proposals.length = 0;
+    proposals.push(...scheduled.proposals);
+    const assistantTurn = assembleTurn(reply, traces, proposals, Date.now());
+    chatActions.appendTurn(sessionId, assistantTurn);
+    if (getUiSnapshot().autoApproveLockedEdits) {
+      await autoApplyLockedEditProposals(scheduled.proposals, sessionId, assistantTurn.id, locale);
+    }
     if (breaker) chatActions.appendTurn(sessionId, createTurn("assistant", uiT(locale, "copilot.circuitBreakerNotice"), { createdAt: Date.now() }));
   } catch (err) {
     if (signal.aborted && isUserStop?.() === true) {

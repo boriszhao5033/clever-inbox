@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Lock } from "lucide-react";
 import { uiT, type LocaleCode } from "../../index";
 import { projectActions, type ProjectTableRow, type TrackedProject } from "../state/projectStore";
 
@@ -59,7 +60,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "projects.cellEditHint")}</p>
+      <p className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "projects.cellEditHint")} · {uiT(locale, "projects.cellLockedHint")}</p>
       <div className="overflow-x-auto border border-[var(--ci-border-default)]">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
@@ -85,6 +86,7 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
               <tr key={row.id} className={`border-l ${rowTone(row.highlight)}`}>
                 {visibleColumns.map((column) => {
                   const isEditing = editing?.rowId === row.id && editing.colKey === column.key;
+                  const locked = (row.manuallyEditedCells ?? []).includes(column.key);
                   return (
                     <td key={column.key} onClick={isEditing ? undefined : () => beginEdit(row, column.key)}
                       className="cursor-text border border-[var(--ci-border-default)] p-1 align-top dark:border-[var(--ci-border-default)]">
@@ -98,7 +100,23 @@ export function ProjectComparisonTable({ project, locale }: ProjectComparisonTab
                           }}
                           className="w-full border border-[var(--ci-border-focus)] bg-[var(--ci-bg-canvas)] px-1 py-0.5 text-xs outline-none dark:border-[var(--ci-border-focus)] dark:bg-[var(--ci-bg-elevated)]" />
                       ) : (
-                        <span className="block min-h-[16px] truncate">{cellText(row, column.key)}</span>
+                        <span className="flex min-h-[16px] items-center gap-1">
+                          <span className="block min-w-0 flex-1 truncate">{cellText(row, column.key)}</span>
+                          {locked ? (
+                            <button
+                              type="button"
+                              title={uiT(locale, "projects.unlockCell")}
+                              aria-label={uiT(locale, "projects.unlockCell")}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                projectActions.unlockCell(project.id, row.id, column.key);
+                              }}
+                              className="ci-badge-warn shrink-0 px-1 py-0 text-[10px]"
+                            >
+                              <Lock size={10} />
+                            </button>
+                          ) : null}
+                        </span>
                       )}
                     </td>
                   );

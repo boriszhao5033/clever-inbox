@@ -263,6 +263,22 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
           </label>
         </div>
         <div className="border-t border-[var(--ci-border-default)] pt-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "pref.assistantPermissions")}</h3>
+          <label className="mt-2 flex items-start gap-2 text-xs ci-text-secondary">
+            <input
+              type="checkbox"
+              data-testid="settings-auto-approve-locked-edits"
+              checked={uiState.autoApproveLockedEdits}
+              onChange={(event) => uiActions.setAutoApproveLockedEdits(event.target.checked)}
+              className="mt-0.5 h-4 w-4"
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">{uiT(locale, "pref.autoApproveLockedEdits")}</span>
+              <span className="text-[11px] ci-text-muted">{uiT(locale, "pref.autoApproveLockedEditsHint")}</span>
+            </span>
+          </label>
+        </div>
+        <div className="border-t border-[var(--ci-border-default)] pt-3">
           <h3 className="text-xs font-semibold uppercase tracking-wide">{uiT(locale, "settings.section.blocked")}</h3>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <input

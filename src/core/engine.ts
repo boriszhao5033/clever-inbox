@@ -29,6 +29,7 @@ export interface CoreEngineDeps {
   initialLocale?: LocaleCode;
   getBootstrapPrompt?: () => string | undefined;
   getAcceleratorSlots?: () => Promise<readonly ModelSlotConfig[]>;
+  onHeartbeat?: () => void;
 }
 
 export function createCoreEngine(deps: CoreEngineDeps): CoreEngineAPI {

@@ -440,8 +440,8 @@ describe("Phase 5.4.1 plain-language copy and compact button unification", () =>
   it("serves the user-facing related and override labels without developer phrasing", () => {
     expect(uiT("zh-CN", "detail.relatedByRule")).toBe("同类邮件");
     expect(uiT("en-US", "detail.relatedByRule")).toBe("Same Category");
-    expect(uiT("zh-CN", "override.title")).toBe("手动修正结果");
-    expect(uiT("en-US", "override.title")).toBe("Manual Adjustment");
+    expect(uiT("zh-CN", "override.title")).toBe("锁定修改");
+    expect(uiT("en-US", "override.title")).toBe("Locked Modification");
   });
 
   it("removes the stale jargon phrases from every UI dictionary", () => {

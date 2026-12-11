@@ -214,6 +214,8 @@ export interface CoreEngineAPI {
     resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
     expectedEpoch?: number;
     scopedEmailIds?: readonly string[];
+    beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
+    onHeartbeat?: () => void;
   }): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean }>;
 
   rerunAI(
@@ -228,6 +230,8 @@ export interface CoreEngineAPI {
       expectedEpoch?: number;
       signal?: AbortSignal;
       onCommittedEmailIds?: (emailIds: readonly string[]) => void;
+      beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
+      onHeartbeat?: () => void;
     }
   ): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean; committedEmailIds?: readonly string[] }>;
 

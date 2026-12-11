@@ -8,6 +8,8 @@ import {
   applyProposal, dismissToolProposal, rerunSelectedEmailAfterPromptUpdate, undoToolProposal,
 } from "./copilotApply";
 import { RulePatchScopeSection } from "./RulePatchScopeSection";
+import { readLockedEditReviewRows } from "./LockedEditsReviewModal";
+import { openLockedEditsInNewTab, openLockedEditsReview } from "./lockedEditsReviewBus";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
 
 export interface ToolConfirmCardProps {
@@ -24,11 +26,15 @@ const TITLE_KEYS: Record<StateChangingTool, UiKey> = {
   generate_custom_report: "tool.customReportTitle",
   organize_project_table: "tool.projectTableTitle",
   write_memory: "tool.writeMemoryTitle",
-  propose_purge: "tool.purgeTitle",
   propose_local_cleanup: "tool.purgeTitle",
+  propose_locked_edits: "tool.lockedEditsTitle",
   propose_prompt_update: "tool.promptUpdateTitle",
   propose_data_repair: "tool.dataRepairTitle",
   propose_event_chain_update: "tool.eventChainTitle",
+  propose_email_governance: "tool.emailGovernanceTitle",
+  propose_project_manage: "tool.projectManageTitle",
+  propose_workspace_preferences: "tool.workspacePreferencesTitle",
+  propose_workspace_maintenance: "tool.workspaceMaintenanceTitle",
 };
 const EVENT_CHAIN_ACTION_KEYS: Record<string, UiKey> = {
   add_standalone_event: "tool.eventChainAction.add_standalone_event",
@@ -155,10 +161,15 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   const [rerunStatus, setRerunStatus] = useState<"idle" | "running" | "done" | "error" | "missing">("idle");
   const jobState = useJobState();
   const pending = proposal.status === "pending";
-  const isCleanup = proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge";
+  const isCleanup = proposal.tool === "propose_local_cleanup";
+  const isLockedEdits = proposal.tool === "propose_locked_edits";
   const isPromptUpdate = proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update";
   const isDataRepair = proposal.kind === "data_repair" || proposal.tool === "propose_data_repair";
   const isEventChainUpdate = proposal.kind === "event_chain_update" || proposal.tool === "propose_event_chain_update";
+  const isEmailGovernance = proposal.kind === "email_governance" || proposal.tool === "propose_email_governance";
+  const isProjectManage = proposal.kind === "project_manage" || proposal.tool === "propose_project_manage";
+  const isPreferences = proposal.kind === "workspace_preferences" || proposal.tool === "propose_workspace_preferences";
+  const isMaintenance = proposal.kind === "workspace_maintenance" || proposal.tool === "propose_workspace_maintenance";
   const payload = proposal.payload;
   const emailCount = numberOf(payload["emailCount"]);
   const stageCounts = recordOf(payload["stageCounts"]);
@@ -333,6 +344,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         ) : null}
         {emailCount === 0 ? <span className="text-[var(--ci-danger-text)] ">{uiT(locale, "tool.cleanupZeroMatches")}</span> : null}
         <span className="text-[var(--ci-danger-text)] ">{uiT(locale, "tool.cleanupSafety")}</span>
+        <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.cleanupUndoHint")}</span>
         <span className="text-[var(--ci-danger-text)] ">{uiT(locale, "tool.purgePermanentNote")}</span>
       </div>
     );
@@ -364,7 +376,231 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       </div>
     );
   }
+  function renderLockedEditsBody(): JSX.Element {
+    const rows = readLockedEditReviewRows(proposal);
+    const hasLock = rows.some((row) => row.mode === "lock");
+    const hasUnlock = rows.some((row) => row.mode === "unlock");
+    function openWindow(): void {
+      if (sessionId === undefined || turnId === undefined) return;
+      openLockedEditsReview({ sessionId, turnId, proposalId: proposal.id });
+    }
+    function openTab(): void {
+      openLockedEditsInNewTab({ sessionId: sessionId ?? "", turnId: turnId ?? "", proposalId: proposal.id });
+    }
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
+          <p className="text-[var(--ci-text-secondary)]">{proposal.rationale}</p>
+        ) : null}
+        {hasLock ? <span className="text-[var(--ci-warn-text)]">{uiT(locale, "tool.lockedEditsReason")}</span> : null}
+        {hasUnlock ? <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.lockedEditsUnlockReason")}</span> : null}
+        <ul className="list-disc pl-4">
+          {rows.slice(0, 6).map((row) => (
+            <li key={row.id} className="truncate">
+              {row.targetTitle} · {row.fieldLabel}
+              {row.mode === "unlock" ? ` · ${uiT(locale, "tool.lockedEditsActionUnlock")}` : ` · ${uiT(locale, "tool.lockedEditsAction")}`}
+            </li>
+          ))}
+        </ul>
+        {rows.length > 6 ? <span className="ci-text-muted">+{rows.length - 6}</span> : null}
+        {pending ? (
+          <div className="flex flex-wrap items-center gap-1">
+            <button type="button" className={BUTTON} onClick={openWindow}>{uiT(locale, "tool.lockedEditsOpenWindow")}</button>
+            <button type="button" className={BUTTON} onClick={openTab}>{uiT(locale, "tool.lockedEditsOpenTab")}</button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+  function renderEmailGovernanceBody(): JSX.Element {
+    const operations = listOf(payload["operations"]).map(recordOf);
+    const samples = listOf(payload["sampleSubjects"]).map(recordOf);
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        <span>{uiT(locale, "tool.emailGovernanceCounts", {
+          emails: numberOf(payload["emailCount"]),
+          items: numberOf(payload["itemCount"]),
+          accounts: numberOf(payload["accountCount"]),
+        })}</span>
+        <ul className="list-disc pl-4">
+          {operations.map((operation, index) => {
+            const action = textOf(operation["action"]);
+            const labelKey: UiKey = action === "set_ignored" ? "tool.governanceAction.set_ignored" : "tool.governanceAction.acknowledge_radar";
+            const direct = action === "set_ignored"
+              ? uiT(locale, operation["ignored"] === false ? "tool.governanceRestore" : "tool.governanceIgnore", { count: listOf(operation["emailIds"]).length })
+              : uiT(locale, operation["acknowledged"] === false ? "tool.governanceRestoreRadar" : "tool.governanceAcknowledgeRadar", { count: listOf(operation["emailIds"]).length + listOf(operation["itemIds"]).length });
+            return (
+              <li key={`gov_${index}`} className="truncate">
+                <span className="font-medium">{uiT(locale, labelKey)}</span> · {direct}
+              </li>
+            );
+          })}
+        </ul>
+        {samples.length > 0 ? (
+          <div>
+            <span className="font-medium">{uiT(locale, "tool.cleanupSamples")}</span>
+            <ul className="mt-1 list-disc pl-4">
+              {samples.slice(0, 5).map((sample, index) => (
+                <li key={`gov_sample_${index}`} className="truncate">{textOf(sample["subject"], uiT(locale, "inbox.unmatched"))}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.emailGovernanceUndoHint")}</span>
+      </div>
+    );
+  }
+  function renderProjectManageBody(): JSX.Element {
+    const operations = listOf(payload["operations"]).map(recordOf);
+    const highRisk = payload["highRisk"] === true;
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        <span className="font-medium">{uiT(locale, "tool.projectManageOps", { count: operations.length })}</span>
+        <ul className="list-disc pl-4">
+          {operations.map((operation, index) => {
+            const action = textOf(operation["action"]);
+            const labelKey: UiKey = action === "create_project" ? "tool.projectAction.create_project"
+              : action === "update_project" ? "tool.projectAction.update_project"
+                : action === "set_project_ignored" ? "tool.projectAction.set_project_ignored"
+                  : action === "delete_project" ? "tool.projectAction.delete_project"
+                    : "tool.projectAction.bind_or_exclude_emails";
+            const target = textOf(operation["name"]) || textOf(operation["projectId"]);
+            const detail = action === "bind_or_exclude_emails"
+              ? uiT(locale, "tool.projectBindCounts", {
+                include: listOf(operation["includeEmailIds"]).length,
+                removeInclude: listOf(operation["removeIncludedEmailIds"]).length,
+                exclude: listOf(operation["excludeEmailIds"]).length,
+                removeExclude: listOf(operation["removeExcludedEmailIds"]).length,
+              })
+              : action === "set_project_ignored"
+                ? uiT(locale, operation["ignored"] === false ? "tool.projectRestore" : "tool.projectIgnore")
+                : "";
+            return (
+              <li key={`pm_${index}`} className={action === "delete_project" ? "truncate text-[var(--ci-danger-text)]" : "truncate"}>
+                <span className="font-medium">{uiT(locale, labelKey)}</span>
+                {target.length > 0 ? ` · ${target}` : ""}
+                {detail.length > 0 ? ` · ${detail}` : ""}
+              </li>
+            );
+          })}
+        </ul>
+        {highRisk ? (
+          <div className="rounded border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-1.5 py-1 text-[var(--ci-danger-text)]">
+            {uiT(locale, "tool.projectManageDeleteWarning", { chains: numberOf(payload["detachedChainCount"]) })}
+          </div>
+        ) : null}
+        <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.projectManageUndoHint")}</span>
+      </div>
+    );
+  }
+  function renderPreferencesBody(): JSX.Element {
+    const changes = listOf(payload["changes"]).map(recordOf);
+    function labelOf(key: string): string {
+      if (key === "theme") return uiT(locale, "tool.prefLabel.theme");
+      if (key === "accentColor") return uiT(locale, "tool.prefLabel.accentColor");
+      if (key === "autoReportOnStartup") return uiT(locale, "tool.prefLabel.autoReportOnStartup");
+      if (key === "ignoredDisplayMode") return uiT(locale, "tool.prefLabel.ignoredDisplayMode");
+      return key;
+    }
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
+          <p className="text-[var(--ci-text-secondary)]">{proposal.rationale}</p>
+        ) : null}
+        <ul className="list-disc pl-4">
+          {changes.map((change, index) => (
+            <li key={`pref_${index}`} className="truncate">
+              <span className="font-medium">{labelOf(textOf(change["key"]))}</span>
+              {` · ${textOf(change["before"])} → ${textOf(change["after"])}`}
+            </li>
+          ))}
+        </ul>
+        <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.preferenceUndoHint")}</span>
+      </div>
+    );
+  }
+  function ruleNamesSuffix(diff: Record<string, unknown>): string {
+    const parts: string[] = [];
+    for (const [key, label] of [["rulesAdded", "+"], ["rulesRemoved", "-"], ["rulesModified", "~"]] as Array<[string, string]>) {
+      const names = listOf(diff[key]).filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+      if (names.length > 0) parts.push(label + names.join(", "));
+    }
+    return parts.length > 0 ? " · " + parts.join(" · ") : "";
+  }
+  function globalKeysSuffix(diff: Record<string, unknown>): string {
+    const keys = listOf(diff["globalPrefsChangedKeys"]).filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+    return keys.length > 0 ? " · " + keys.join(", ") : "";
+  }
+  function renderMaintenanceBody(): JSX.Element {
+    const action = textOf(payload["action"]);
+    const samples = listOf(payload["sampleSubjects"]).map(recordOf);
+    const actionLabel: UiKey = action === "remove_blocked_reimport" ? "tool.maintenanceAction.remove_blocked_reimport"
+      : action === "clear_all_blocked_reimport" ? "tool.maintenanceAction.clear_all_blocked_reimport"
+        : action === "set_checkpoint_pinned" ? "tool.maintenanceAction.set_checkpoint_pinned"
+          : "tool.maintenanceAction.restore_checkpoint";
+    const diff = recordOf(payload["diffPreview"]);
+    const prompts = recordOf(diff["prompts"]);
+    return (
+      <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+        <span className="font-medium">{uiT(locale, actionLabel)}</span>
+        {action === "remove_blocked_reimport" || action === "clear_all_blocked_reimport" ? (
+          <>
+            <span className="text-[var(--ci-danger-text)]">{uiT(locale, "tool.maintenanceBlockedCount", { count: numberOf(payload["tombstoneCount"]) })}</span>
+            {samples.length > 0 ? (
+              <ul className="list-disc pl-4">
+                {samples.slice(0, 5).map((sample, index) => (
+                  <li key={`mtn_sample_${index}`} className="truncate">{textOf(sample["subject"], uiT(locale, "inbox.unmatched"))}</li>
+                ))}
+              </ul>
+            ) : null}
+            <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.maintenanceBlockedHint")}</span>
+          </>
+        ) : null}
+        {action === "set_checkpoint_pinned" ? (
+          <>
+            <span>{uiT(locale, "tool.maintenanceCheckpointNote", { note: textOf(payload["checkpointNote"]) })}</span>
+            <span className="text-[var(--ci-text-muted)]">{new Date(numberOf(payload["checkpointCreatedAt"])).toLocaleString()}</span>
+            <span>{uiT(locale, payload["pinned"] === true ? "tool.maintenancePinOn" : "tool.maintenancePinOff")}</span>
+          </>
+        ) : null}
+        {action === "restore_checkpoint" ? (
+          <div className="flex flex-col gap-1">
+            <span>{uiT(locale, "tool.maintenanceCheckpointNote", { note: textOf(payload["checkpointNote"]) })}</span>
+            <div className="rounded border border-[var(--ci-border-default)] p-1.5">
+              <span className="font-medium">{uiT(locale, "tool.maintenanceDiffTitle")}</span>
+              <ul className="mt-1 list-disc pl-4">
+                {(["stage1_screening", "stage2_extraction", "stage3_briefing"] as PromptStageId[]).map((stage) => {
+                  const summary = recordOf(prompts[stage]);
+                  return (
+                    <li key={`mtn_stage_${stage}`} className="truncate">
+                      {uiT(locale, STAGE_LABEL_KEYS[stage])} · {uiT(locale, "tool.promptDiffSummary", { added: numberOf(summary["addedLines"]), removed: numberOf(summary["removedLines"]) })}
+                    </li>
+                  );
+                })}
+                <li>{uiT(locale, "tool.maintenanceDiffBootstrap", { changed: diff["bootstrapPromptChanged"] === true ? "✓" : "—" })}</li>
+                <li>{uiT(locale, "tool.maintenanceDiffRules", {
+                  added: listOf(diff["rulesAdded"]).length,
+                  removed: listOf(diff["rulesRemoved"]).length,
+                  modified: listOf(diff["rulesModified"]).length,
+                })}{ruleNamesSuffix(diff)}</li>
+                <li>{uiT(locale, "tool.maintenanceDiffGlobal", { count: listOf(diff["globalPrefsChangedKeys"]).length })}{globalKeysSuffix(diff)}</li>
+                <li>{uiT(locale, "tool.maintenanceDiffMemories", { before: numberOf(diff["memoriesCountBefore"]), after: numberOf(diff["memoriesCountTarget"]) })}</li>
+                <li>{uiT(locale, "tool.maintenanceDiffProjects", { before: numberOf(diff["projectsCountBefore"]), after: numberOf(diff["projectsCountTarget"]) })}</li>
+                <li>{uiT(locale, "tool.maintenanceDiffDates", { changed: diff["accountDatesChanged"] === true ? "✓" : "—" })}</li>
+              </ul>
+            </div>
+            <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.maintenanceRestoreHint")}</span>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   function renderBody(): JSX.Element {
+    if (isEmailGovernance) return renderEmailGovernanceBody();
+    if (isProjectManage) return renderProjectManageBody();
+    if (isPreferences) return renderPreferencesBody();
+    if (isMaintenance) return renderMaintenanceBody();
+    if (isLockedEdits) return renderLockedEditsBody();
     if (isEventChainUpdate) return renderEventChainBody();
     if (isPromptUpdate) return renderPromptBody();
     if (isDataRepair) return renderDataRepairBody();
@@ -435,7 +671,13 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   const statusText = rerunStatusText();
   const selectedEmailId = getUiSnapshot().viewportContext.selected_email_id;
   const noSelectedEmail = selectedEmailId === null || selectedEmailId.length === 0;
+  const isHighRisk = (isProjectManage && payload["highRisk"] === true)
+    || (isMaintenance && textOf(payload["action"]) === "clear_all_blocked_reimport");
   const confirmDisabled = isApplying
+    || (isEmailGovernance && listOf(payload["operations"]).length === 0)
+    || (isProjectManage && listOf(payload["operations"]).length === 0)
+    || (isPreferences && listOf(payload["changes"]).length === 0)
+    || (isMaintenance && textOf(payload["action"]).length === 0)
     || (proposal.tool === "propose_rule_patch" && selected.length === 0)
     || (isCleanup && emailCount === 0)
     || (isPromptUpdate && updates.length === 0 && proposal.bootstrapUpdate === undefined)
@@ -452,11 +694,14 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         {proposal.resultNote !== undefined && proposal.resultNote.length > 0 ? (
           <p className="mt-1 text-[10px] text-[var(--ci-text-muted)]">{proposal.resultNote}</p>
         ) : null}
+        {proposal.dependsOnProposalId !== undefined && pending ? (
+          <p className="mt-1 text-[10px] text-[var(--ci-warn-text)]">{uiT(locale, "tool.lockedEditsBlockedHint")}</p>
+        ) : null}
         {statusText !== null ? <p className="mt-1 text-[10px] text-[var(--ci-text-secondary)]">{statusText}</p> : null}
       </div>
       {pending ? (
         <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
-          <button type="button" className={isCleanup ? DANGER : PRIMARY}
+          <button type="button" className={isCleanup || isHighRisk ? DANGER : PRIMARY}
             disabled={confirmDisabled}
             onClick={() => void confirm()}>
             {isCleanup && isApplying ? uiT(locale, "tool.cleanupInFlight") : isCleanup ? uiT(locale, "tool.cleanupConfirm") : uiT(locale, "tool.confirmApply")}
@@ -466,7 +711,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
           </button>
         </div>
       ) : null}
-      {proposal.status === "applied" && !isCleanup ? (
+      {proposal.status === "applied" ? (
         <div className="flex flex-wrap items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
           {jobState.running ? (
             <button type="button" className={DANGER} onClick={stopActiveJob}>

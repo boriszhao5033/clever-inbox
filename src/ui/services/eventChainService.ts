@@ -3,6 +3,7 @@ import {
   buildDeterministicBlufSummary,
   defaultStageLabel,
   isCanonicalEventStage,
+  neutralizeFenceMarkers,
   normalizeTopicKey,
   sanitizeStatusLabel,
   stripMetaNarrativeShell,
@@ -27,6 +28,10 @@ const FIFTEEN_MINUTES_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
 const SIXTY_DAYS_MS = 60 * DAY_MS;
 const FORTY_FIVE_DAYS_MS = 45 * DAY_MS;
+
+function nf(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : neutralizeFenceMarkers(value);
+}
 
 export interface ReconcileEventChainsOptions {
   projects?: readonly TrackedProject[];
@@ -423,11 +428,11 @@ function freshChain(params: FreshChainParams): EventChainRecord {
   const chain: EventChainRecord = {
     id: `chain_${now}_${randomSuffix()}`,
     topicKey: params.topicKey,
-    title: params.title,
+    title: neutralizeFenceMarkers(params.title),
     projectId: params.projectId,
     canonicalStage: params.stage,
-    statusLabel: params.statusLabel,
-    residualNote: params.residualNote,
+    statusLabel: neutralizeFenceMarkers(params.statusLabel),
+    residualNote: params.residualNote === undefined ? undefined : neutralizeFenceMarkers(params.residualNote),
     manualRank: params.manualRank,
     boundEmailIds: [],
     unboundEmailIds: [],
@@ -771,7 +776,7 @@ async function reconcileEventChainsBody(
     const existing = existingNodeById.get(nodeIdForEmail(candidate.email.id, candidate.item.id));
     const existingInChain = existing !== undefined && existing.chainId === chain.id;
     if (!existingInChain && (nodeCountByChain.get(chain.id) ?? 0) >= MAX_EVENT_CHAIN_NODES) continue;
-    const title = existing?.titleManualOverride === true
+    const title = neutralizeFenceMarkers(existing?.titleManualOverride === true
       ? existing.title
       : resolveDistinctNodeTitle({
         candidate,
@@ -779,7 +784,7 @@ async function reconcileEventChainsBody(
         zh: zhOutput,
         usedKeys: nodeTitleUsage(chain),
         existingTitle: existing?.title,
-      });
+      }));
     const occurredAt = existing?.timeManualOverride === true ? existing.occurredAt : candidate.occurredAt;
     const node: EventNodeRecord = {
       id: nodeIdForEmail(candidate.email.id, candidate.item.id),
@@ -788,11 +793,11 @@ async function reconcileEventChainsBody(
       itemId: candidate.item.id,
       source: "email",
       title,
-      note: candidate.item.summary.trim().length > 0 ? candidate.item.summary : undefined,
+      note: candidate.item.summary.trim().length > 0 ? neutralizeFenceMarkers(candidate.item.summary) : undefined,
       occurredAt,
       stageAfter: candidate.explicitStage,
-      statusLabelAfter: candidate.explicitStage !== undefined ? candidate.statusLabel : undefined,
-      residualNoteAfter: candidate.explicitStage !== undefined ? candidate.residualNote : undefined,
+      statusLabelAfter: candidate.explicitStage !== undefined ? neutralizeFenceMarkers(candidate.statusLabel) : undefined,
+      residualNoteAfter: candidate.explicitStage !== undefined ? nf(candidate.residualNote) : undefined,
       createdAt: existing?.createdAt ?? Date.now(),
     };
     if (existing?.timeManualOverride === true) node.timeManualOverride = true;
@@ -867,8 +872,8 @@ export async function addStandaloneEventNode(
 ): Promise<{ chain: EventChainRecord; node: EventNodeRecord }> {
   const outputLanguage = input.outputLanguage ?? "en-US";
   const occurredAt = resolveOccurredAt(input.occurredAt);
-  const title = input.title.trim() || input.chainTitle?.trim() || "Untitled progress";
-  const note = typeof input.note === "string" && input.note.trim().length > 0 ? input.note.trim() : undefined;
+  const title = neutralizeFenceMarkers(input.title.trim() || input.chainTitle?.trim() || "Untitled progress");
+  const note = typeof input.note === "string" && neutralizeFenceMarkers(input.note).trim().length > 0 ? neutralizeFenceMarkers(input.note).trim() : undefined;
   let chain: EventChainRecord | undefined;
   if (input.chainId !== undefined && input.chainId.trim().length > 0) {
     chain = await store.event_chains.get(input.chainId.trim());
@@ -890,7 +895,7 @@ export async function addStandaloneEventNode(
     const all = await store.listEventChains({});
     chain = freshChain({
       topicKey: normalizeTopicKey(input.topicKey ?? "") || topicKeyFromSubject(title),
-      title: input.chainTitle?.trim() || title,
+      title: neutralizeFenceMarkers(input.chainTitle?.trim() || title),
       projectId: input.projectId ?? null,
       stage,
       statusLabel: sanitizeStatusLabel(input.statusLabelAfter, stage, outputLanguage) ?? defaultStageLabel(stage, outputLanguage),
@@ -914,9 +919,9 @@ export async function addStandaloneEventNode(
     occurredAt,
     stageAfter: input.stageAfter,
     statusLabelAfter: input.stageAfter !== undefined
-      ? sanitizeStatusLabel(input.statusLabelAfter, input.stageAfter, outputLanguage) ?? defaultStageLabel(input.stageAfter, outputLanguage)
+      ? sanitizeStatusLabel(nf(input.statusLabelAfter), input.stageAfter, outputLanguage) ?? defaultStageLabel(input.stageAfter, outputLanguage)
       : undefined,
-    residualNoteAfter: input.residualNoteAfter,
+    residualNoteAfter: nf(input.residualNoteAfter),
     createdAt: now,
   };
   await store.putEventNode(node);
@@ -950,8 +955,8 @@ export async function updateChainStatus(
   const language = input.outputLanguage ?? "en-US";
   const now = Date.now();
   chain.canonicalStage = input.stage;
-  chain.statusLabel = sanitizeStatusLabel(input.statusLabel, input.stage, language) ?? defaultStageLabel(input.stage, language);
-  chain.residualNote = input.residualNote !== undefined ? (input.residualNote.trim().length > 0 ? input.residualNote.trim() : undefined) : chain.residualNote;
+  chain.statusLabel = sanitizeStatusLabel(nf(input.statusLabel), input.stage, language) ?? defaultStageLabel(input.stage, language);
+  chain.residualNote = input.residualNote !== undefined ? (neutralizeFenceMarkers(input.residualNote).trim().length > 0 ? neutralizeFenceMarkers(input.residualNote).trim() : undefined) : chain.residualNote;
   chain.statusManualOverride = true;
   chain.statusUpdatedAt = now;
   chain.updatedAt = now;
@@ -989,7 +994,7 @@ export async function updateEventChainMeta(
   const language = input.outputLanguage ?? "en-US";
   const now = Date.now();
   if (input.title !== undefined) {
-    const trimmed = input.title.trim();
+    const trimmed = neutralizeFenceMarkers(input.title).trim();
     if (trimmed.length > 0) chain.title = trimmed;
   }
   if (input.projectId !== undefined) {
@@ -998,16 +1003,16 @@ export async function updateEventChainMeta(
   if (input.color !== undefined) chain.color = normalizeChainColor(input.color);
   if (input.stage !== undefined) {
     chain.canonicalStage = input.stage;
-    chain.statusLabel = sanitizeStatusLabel(input.statusLabel, input.stage, language) ?? defaultStageLabel(input.stage, language);
+    chain.statusLabel = sanitizeStatusLabel(nf(input.statusLabel), input.stage, language) ?? defaultStageLabel(input.stage, language);
     chain.statusManualOverride = true;
     chain.statusUpdatedAt = now;
   } else if (input.statusLabel !== undefined) {
-    chain.statusLabel = sanitizeStatusLabel(input.statusLabel, chain.canonicalStage, language) ?? defaultStageLabel(chain.canonicalStage, language);
+    chain.statusLabel = sanitizeStatusLabel(nf(input.statusLabel), chain.canonicalStage, language) ?? defaultStageLabel(chain.canonicalStage, language);
     chain.statusManualOverride = true;
     chain.statusUpdatedAt = now;
   }
   if (input.residualNote !== undefined) {
-    const trimmed = input.residualNote.trim();
+    const trimmed = neutralizeFenceMarkers(input.residualNote).trim();
     chain.residualNote = trimmed.length > 0 ? trimmed : undefined;
   }
   chain.updatedAt = now;
@@ -1042,14 +1047,14 @@ export async function updateEventNode(
   if (node === undefined) return null;
   const language = input.outputLanguage ?? "en-US";
   if (input.title !== undefined) {
-    const trimmed = input.title.trim();
+    const trimmed = neutralizeFenceMarkers(input.title).trim();
     if (trimmed.length > 0) {
       node.title = trimmed;
       node.titleManualOverride = true;
     }
   }
   if (input.note !== undefined) {
-    const trimmed = input.note.trim();
+    const trimmed = neutralizeFenceMarkers(input.note).trim();
     node.note = trimmed.length > 0 ? trimmed : undefined;
   }
   if (input.occurredAt !== undefined) {
@@ -1064,17 +1069,17 @@ export async function updateEventNode(
     } else {
       node.stageAfter = input.stageAfter;
       if (input.statusLabelAfter !== undefined) {
-        node.statusLabelAfter = sanitizeStatusLabel(input.statusLabelAfter, input.stageAfter, language) ?? defaultStageLabel(input.stageAfter, language);
+        node.statusLabelAfter = sanitizeStatusLabel(nf(input.statusLabelAfter), input.stageAfter, language) ?? defaultStageLabel(input.stageAfter, language);
       }
       if (input.residualNoteAfter !== undefined) {
-        const trimmed = input.residualNoteAfter.trim();
+        const trimmed = neutralizeFenceMarkers(input.residualNoteAfter).trim();
         node.residualNoteAfter = trimmed.length > 0 ? trimmed : undefined;
       }
     }
   } else {
-    if (input.statusLabelAfter !== undefined) node.statusLabelAfter = input.statusLabelAfter.trim() || undefined;
+    if (input.statusLabelAfter !== undefined) node.statusLabelAfter = neutralizeFenceMarkers(input.statusLabelAfter).trim() || undefined;
     if (input.residualNoteAfter !== undefined) {
-      const trimmed = input.residualNoteAfter.trim();
+      const trimmed = neutralizeFenceMarkers(input.residualNoteAfter).trim();
       node.residualNoteAfter = trimmed.length > 0 ? trimmed : undefined;
     }
   }
@@ -1105,7 +1110,7 @@ export async function updateProjectStatus(
     changes.manualStatusLabel = "";
   } else {
     changes.manualStage = stage;
-    changes.manualStatusLabel = (statusLabel ?? "").trim();
+    changes.manualStatusLabel = neutralizeFenceMarkers((statusLabel ?? "").trim());
   }
   if (color !== undefined) changes.color = normalizeProjectColor(color);
   return projectActions.updateProject(projectId, changes);
@@ -1165,7 +1170,7 @@ export async function createEventChain(
 export async function renameEventChain(store: CleverInboxStore, chainId: string, title: string): Promise<EventChainRecord | null> {
   const chain = await store.event_chains.get(chainId);
   if (chain === undefined) return null;
-  const trimmed = title.trim();
+  const trimmed = neutralizeFenceMarkers(title).trim();
   if (trimmed.length === 0) return chain;
   chain.title = trimmed;
   chain.updatedAt = Date.now();
@@ -1202,7 +1207,7 @@ export async function mergeEventChains(
   target.boundEmailIds = [...bound];
   target.unboundEmailIds = [...new Set([...target.unboundEmailIds, ...source.unboundEmailIds])].filter((id) => !bound.has(id));
   target.lastActivityAt = Math.max(target.lastActivityAt, source.lastActivityAt);
-  if (mergedTitle !== undefined && mergedTitle.trim().length > 0) target.title = mergedTitle.trim();
+  if (mergedTitle !== undefined && mergedTitle.trim().length > 0) target.title = neutralizeFenceMarkers(mergedTitle).trim();
   target.updatedAt = Date.now();
   await store.putEventChain(target);
   await store.event_chains.delete(sourceChainId);
@@ -1365,7 +1370,7 @@ export async function splitEventChain(
   if (moving.length === 0) return null;
   const language = input.outputLanguage ?? "en-US";
   const stage = input.canonicalStage ?? source.canonicalStage;
-  const title = input.newTitle.trim() || source.title;
+  const title = neutralizeFenceMarkers(input.newTitle).trim() || source.title;
   const projectId = input.projectId !== undefined ? input.projectId : source.projectId;
   const chain = freshChain({
     topicKey: normalizeTopicKey(input.newTopicKey ?? "") || source.topicKey,
@@ -1427,7 +1432,7 @@ export async function mergeMultipleEventChains(
   const refreshed = await store.event_chains.get(targetChainId);
   if (refreshed === undefined) return null;
   if (mergedTitle !== undefined && mergedTitle.trim().length > 0) {
-    refreshed.title = mergedTitle.trim();
+    refreshed.title = neutralizeFenceMarkers(mergedTitle).trim();
     refreshed.updatedAt = Date.now();
     await store.putEventChain(refreshed);
   }
@@ -1512,7 +1517,7 @@ export async function createChainFromEmail(
   }
   const seedItems = itemsByEmail.get(seed.id) ?? [];
   const seedPrimary = seedItems.reduce<ExtractedItem | undefined>((best, item) => best === undefined || item.importanceScore > best.importanceScore ? item : best, undefined);
-  const title = input.title.trim() || seedPrimary?.title.trim() || seed.subject.trim() || "Untitled chain";
+  const title = neutralizeFenceMarkers(input.title).trim() || (seedPrimary?.title.trim() ?? "") || seed.subject.trim() || "Untitled chain";
   const chain = freshChain({
     topicKey: topicKeyFromSubject(title),
     title,

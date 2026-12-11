@@ -89,14 +89,14 @@ function matchesNegativeFeedback(email: StoredEmail, entries: readonly string[])
   return false;
 }
 
-function collectIgnoredSets(ctx: IgnoreGateContext): Set<string> {
+/**
+ * Pre-computes the ignored project-set names exactly once per run so the per-email
+ * gate never re-walks the whole project list again.
+ */
+export function computeIgnoredProjectSets(projects: readonly TrackedProject[]): Set<string> {
   const sets = new Set<string>();
-  for (const name of ctx.ignoredProjectSets ?? []) {
-    const trimmed = name.trim();
-    if (trimmed.length > 0) sets.add(trimmed);
-  }
   const grouped = new Map<string, TrackedProject[]>();
-  for (const project of ctx.projects) {
+  for (const project of projects) {
     const setName = (project.setName ?? "").trim();
     if (setName.length === 0) continue;
     const list = grouped.get(setName);
@@ -107,6 +107,11 @@ function collectIgnoredSets(ctx: IgnoreGateContext): Set<string> {
     if (list.length > 0 && list.every((project) => project.isIgnored === true)) sets.add(setName);
   }
   return sets;
+}
+
+function collectIgnoredSets(ctx: IgnoreGateContext): ReadonlySet<string> {
+  if (ctx.ignoredProjectSets !== undefined) return ctx.ignoredProjectSets;
+  return computeIgnoredProjectSets(ctx.projects);
 }
 function projectIsIgnored(project: TrackedProject, ignoredSets: ReadonlySet<string>): boolean {
   if (project.isIgnored === true) return true;

@@ -72,6 +72,23 @@ export interface CleanupTombstoneRecord {
   clearedAt: number;
   source: CleanupTombstoneSource;
 }
+export type CleanupRecycleMode = "hard_clear" | "tombstone_clear";
+export interface CleanupRecycleSnapshotRecord {
+  id: string;
+  proposalId: string;
+  deltaId: string;
+  createdAt: number;
+  expiresAt: number;
+  mode: CleanupRecycleMode;
+  emailCount: number;
+  chunkCount: number;
+}
+export interface CleanupRecycleChunkRecord {
+  id: string;
+  snapshotId: string;
+  chunkIndex: number;
+  payload: string;
+}
 export class CleverInboxStore extends Dexie {
   secrets!: Table<ModelSlotConfig, SlotName>;
   emails!: Table<StoredEmail, string>;
@@ -92,6 +109,8 @@ export class CleverInboxStore extends Dexie {
   event_nodes!: Table<EventNodeRecord, string>;
   email_translations!: Table<EmailTranslationRecord, string>;
   repair_checkpoints!: Table<DataRepairCheckpointRecord, "active">;
+  cleanup_recycle_snapshots!: Table<CleanupRecycleSnapshotRecord, string>;
+  cleanup_recycle_chunks!: Table<CleanupRecycleChunkRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -232,8 +251,67 @@ export class CleverInboxStore extends Dexie {
       email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
       repair_checkpoints: "&id, updatedAt",
     });
+    this.version(10).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+      event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
+      event_nodes: "&id, chainId, emailId, source, occurredAt",
+      email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
+      repair_checkpoints: "&id, updatedAt",
+      cleanup_recycle_snapshots: "&id, proposalId, deltaId, expiresAt, createdAt",
+      cleanup_recycle_chunks: "&id, snapshotId, [snapshotId+chunkIndex]",
+    });
   }
-  private async resolveMaxTagsPerEmail(): Promise<number> {
+
+  async putCleanupRecycleSnapshot(record: CleanupRecycleSnapshotRecord): Promise<void> {
+    await this.cleanup_recycle_snapshots.put(record);
+  }
+  async putCleanupRecycleChunks(chunks: readonly CleanupRecycleChunkRecord[]): Promise<void> {
+    if (chunks.length === 0) return;
+    await this.cleanup_recycle_chunks.bulkPut([...chunks]);
+  }
+  async getCleanupRecycleSnapshot(id: string): Promise<CleanupRecycleSnapshotRecord | undefined> {
+    return this.cleanup_recycle_snapshots.get(id);
+  }
+  async findCleanupRecycleSnapshotByProposal(proposalId: string): Promise<CleanupRecycleSnapshotRecord | undefined> {
+    return this.cleanup_recycle_snapshots.where("proposalId").equals(proposalId).first();
+  }
+  async listCleanupRecycleSnapshotIdsByDelta(deltaId: string): Promise<string[]> {
+    const rows = await this.cleanup_recycle_snapshots.where("deltaId").equals(deltaId).toArray();
+    return rows.map((row) => row.id);
+  }
+  async listCleanupRecycleChunks(snapshotId: string): Promise<CleanupRecycleChunkRecord[]> {
+    const rows = await this.cleanup_recycle_chunks.where("snapshotId").equals(snapshotId).toArray();
+    return rows.sort((a, b) => a.chunkIndex - b.chunkIndex);
+  }
+  async deleteCleanupRecycleSnapshot(id: string): Promise<void> {
+    await this.transaction("rw", this.cleanup_recycle_snapshots, this.cleanup_recycle_chunks, async () => {
+      await this.cleanup_recycle_chunks.where("snapshotId").equals(id).delete();
+      await this.cleanup_recycle_snapshots.delete(id);
+    });
+  }
+  async releaseCleanupRecycleSnapshot(id: string): Promise<void> {
+    await this.deleteCleanupRecycleSnapshot(id);
+  }
+  async pruneExpiredCleanupRecycleSnapshots(now = Date.now()): Promise<string[]> {
+    const expired = await this.cleanup_recycle_snapshots.where("expiresAt").belowOrEqual(now).toArray();
+    const ids = expired.map((row) => row.id);
+    for (const id of ids) await this.deleteCleanupRecycleSnapshot(id);
+    return ids;
+  }  private async resolveMaxTagsPerEmail(): Promise<number> {
     const row = await this.config.get("active");
     return row?.config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL;
   }

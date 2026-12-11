@@ -13,7 +13,6 @@ import {
 } from "../../index";
 import {
   canUndoLastUiDataRepair,
-  captureUiDataRepairSnapshot,
   computeRepairPromptSignature,
   discardDataRepairCheckpoint,
   hydrateDataRepairCheckpoint,
@@ -67,6 +66,16 @@ const MODE_OPTIONS: readonly { id: DataRepairMode; labelKey: UiKey; descKey: UiK
 const SECTION_CLASS = "ci-card mt-4 overflow-hidden";
 const LABEL_CLASS = "text-[11px] ci-text-muted";
 
+async function yieldToFirstPaint(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
 export function DataRepairSection({ locale, emails, items, rules }: DataRepairSectionProps) {
   const uiState = useUiState();
   const viewport = uiState.viewportContext;
@@ -93,6 +102,8 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const [tagBusy, setTagBusy] = useState(false);
   const [tagNotice, setTagNotice] = useState<string | null>(null);
   const [started, setStarted] = useState(() => repairState.running || repairState.paused);
+  const [preparingBusy, setPreparingBusy] = useState(false);
+  const [discardBusy, setDiscardBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [checkpoint, setCheckpoint] = useState<DataRepairCheckpointRecord | null>(null);
   const [currentPromptSignature, setCurrentPromptSignature] = useState<string | null>(null);
@@ -145,6 +156,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   }, [emails]);
 
   const running = repairState.running;
+  const busy = running || preparingBusy || discardBusy;
   const otherJobRunning = jobState.running && jobState.jobKind !== "repair";
 
   useEffect(() => {
@@ -316,46 +328,61 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   }
 
   async function handleStart(): Promise<void> {
-    if (running || candidates === 0) return;
+    if (running || preparingBusy || discardBusy || candidates === 0) return;
+    setPreparingBusy(true);
     setStarted(true);
     setRunError(null);
     setUndoNotice(null);
     try {
-      if (plan !== null && plan.candidates.length > 0) {
-        await captureUiDataRepairSnapshot(plan.candidates.map((email) => email.id));
-      }
-      const progress = await runDataRepairJob({ mode, scope: buildScope(), bypassSoftCap, locale });
+      await yieldToFirstPaint();
+      const progress = await runDataRepairJob({
+        mode,
+        scope: buildScope(),
+        bypassSoftCap,
+        locale,
+        precomputedPlan: plan ?? undefined,
+      });
       if (progress.errorMessage !== null) setRunError(progress.errorMessage);
       setHasUndo(await canUndoLastUiDataRepair());
       await refreshCheckpoint();
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPreparingBusy(false);
     }
   }
 
   async function handleResume(): Promise<void> {
-    if (running) return;
+    if (running || preparingBusy || discardBusy) return;
+    setPreparingBusy(true);
     setStarted(true);
     setRunError(null);
     setUndoNotice(null);
     try {
+      await yieldToFirstPaint();
       const progress = await resumeDataRepairJob({ bypassSoftCap, locale });
       if (progress.errorMessage !== null) setRunError(progress.errorMessage);
       setHasUndo(await canUndoLastUiDataRepair());
       await refreshCheckpoint();
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPreparingBusy(false);
     }
   }
 
   async function handleDiscard(): Promise<void> {
-    if (running) return;
+    if (running || discardBusy) return;
+    setDiscardBusy(true);
+    setCheckpoint(null);
     try {
+      await yieldToFirstPaint();
       await discardDataRepairCheckpoint();
       await refreshCheckpoint();
-      setPlan(await planDataRepairCandidates(buildScope()));
     } catch {
       setRunError(null);
+    } finally {
+      setDiscardBusy(false);
     }
   }
 
@@ -580,6 +607,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                 <button
                   type="button"
                   data-testid="data-repair-discard-btn"
+                  disabled={busy}
                   onClick={() => { void handleDiscard(); }}
                   className="ci-btn ci-btn-sm"
                 >
@@ -601,7 +629,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                 <button
                   type="button"
                   data-testid="data-repair-start-btn"
-                  disabled={candidates === 0 || cleanupRunning || otherJobRunning || planBusy}
+                  disabled={candidates === 0 || cleanupRunning || otherJobRunning || planBusy || preparingBusy || discardBusy}
                   onClick={() => { void handleStart(); }}
                   className="ci-btn ci-btn-primary ci-btn-sm"
                 >
@@ -619,6 +647,8 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
                   {uiT(locale, "data.repairUndoLast")}
                 </button>
               ) : null}
+              {preparingBusy ? <span data-testid="data-repair-preparing" className="text-[11px] ci-text-muted">{uiT(locale, "data.repairPreparingSnapshot")}</span> : null}
+              {discardBusy ? <span data-testid="data-repair-discarding" className="text-[11px] ci-text-muted">{uiT(locale, "data.repairDiscardingCheckpoint")}</span> : null}
               {!checkpointActive && displayCandidates === 0 && candidates === 0 && !planBusy && !running ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairNoCandidates")}</span> : null}
               {otherJobRunning ? <span className="text-[11px] ci-text-muted">{uiT(locale, "data.repairBusy")}</span> : null}
             </div>

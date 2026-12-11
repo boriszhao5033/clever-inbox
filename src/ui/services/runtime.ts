@@ -112,12 +112,13 @@ windowedAdapter.setOnRawFetched(async (raw, context) => {
   await persistDualFormatFromRaw(store, scoped, config.global.blocked_senders, existing);
 });
 export const adapter: MailAdapter = windowedAdapter;
-const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, monitoredFetch), timeoutMs: 115_000 };
+const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, monitoredFetch), timeoutMs: 115_000, onHeartbeat: () => refreshActiveJobWatchdog() };
 Object.defineProperty(llmOptions, "signal", { enumerable: true, get: () => activeController?.signal });
 const rawEngine: CoreEngineAPI = createCoreEngine({
   store, adapter: windowedAdapter, llmOptions, initialLocale: DETECTED_BROWSER_LOCALE,
   getBootstrapPrompt: () => getEffectiveBootstrapGuidance(),
   getAcceleratorSlots: () => resolveActiveAcceleratorSlots(store),
+  onHeartbeat: () => refreshActiveJobWatchdog(),
 });
 export const engine: CoreEngineAPI = createPipelineEngine({
   rawEngine, store, adapter: windowedAdapter, locale: DETECTED_BROWSER_LOCALE,

@@ -183,11 +183,17 @@ export interface ChatDeltaRecord {
   prevEventChainsJson?: string;
   prevEventNodesJson?: string;
   prevAccountAiMinDates?: Record<string, string>;
+  prevRadarDismissedJson?: string;
+  prevUiPrefsJson?: string;
+  prevTombstonesJson?: string;
+  prevSyncRewindsJson?: string;
+  prevCheckpointPin?: { id: string; pinned: boolean };
   affectedEmails?: ChatEmailDeltaSnapshot[];
   affectedEmailCount?: number;
   chunkedEmails?: boolean;
   createdReportId?: string;
   createdCheckpointId?: string;
+  cleanupRecycleSnapshotId?: string;
 }
 
 export interface DataRepairCheckpointScope {

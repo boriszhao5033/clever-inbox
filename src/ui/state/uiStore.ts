@@ -30,6 +30,7 @@ export interface UiState {
   onboardingForceOpen: boolean;
   bootstrapPrompt: string;
   autoReportOnStartup: boolean;
+  autoApproveLockedEdits: boolean;
   ignoredDisplayMode: IgnoredDisplayMode;
   viewportContext: ViewportContext;
 }
@@ -38,6 +39,7 @@ type Listener = () => void;
 const THEME_KEY = "ci.theme";
 export const ACCENT_COLOR_KEY = "ci.accentColor";
 const AUTO_REPORT_KEY = "ci.autoReportOnStartup";
+const AUTO_APPROVE_LOCKED_EDITS_KEY = "ci.autoApproveLockedEdits";
 const IGNORED_MODE_KEY = "ci.ignoredDisplayMode";
 const ONBOARDING_KEY = "ci.onboardingCompleted";
 const BOOTSTRAP_KEY = "ci.bootstrapPrompt";
@@ -68,6 +70,9 @@ function readAccentColor(): string {
 }
 function readAutoReport(): boolean {
   return readStorage(AUTO_REPORT_KEY) === "true";
+}
+function readAutoApproveLockedEdits(): boolean {
+  return readStorage(AUTO_APPROVE_LOCKED_EDITS_KEY) === "true";
 }
 function readOnboardingCompleted(): boolean {
   return readStorage(ONBOARDING_KEY) === "true";
@@ -111,6 +116,7 @@ let state: UiState = {
   onboardingForceOpen: false,
   bootstrapPrompt: readBootstrapPrompt(),
   autoReportOnStartup: readAutoReport(),
+  autoApproveLockedEdits: readAutoApproveLockedEdits(),
   ignoredDisplayMode: readIgnoredMode(),
   viewportContext: {
     current_page: "home",
@@ -219,6 +225,11 @@ function setAutoReportOnStartup(autoReportOnStartup: boolean): void {
   if (state.autoReportOnStartup === autoReportOnStartup) return;
   commit({ ...state, autoReportOnStartup });
 }
+function setAutoApproveLockedEdits(autoApproveLockedEdits: boolean): void {
+  writeStorage(AUTO_APPROVE_LOCKED_EDITS_KEY, autoApproveLockedEdits ? "true" : "false");
+  if (state.autoApproveLockedEdits === autoApproveLockedEdits) return;
+  commit({ ...state, autoApproveLockedEdits });
+}
 function setIgnoredDisplayMode(ignoredDisplayMode: IgnoredDisplayMode): void {
   writeStorage(IGNORED_MODE_KEY, ignoredDisplayMode);
   if (state.ignoredDisplayMode === ignoredDisplayMode) return;
@@ -249,6 +260,7 @@ export const uiActions = Object.freeze({
   openSettingsTab,
   setBootstrapPrompt,
   setAutoReportOnStartup,
+  setAutoApproveLockedEdits,
   setIgnoredDisplayMode,
   setViewportContext,
 });

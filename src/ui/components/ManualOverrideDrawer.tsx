@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Lock } from "lucide-react";
 import { sanitizeEmailTags, uiT, type ExtractedItem, type LocaleCode, type Rule, type RulePriority, type StoredEmail } from "../../index";
-import { engine, queries, updateGlobalPreferences } from "../services/runtime";
+import { engine, queries, store, updateGlobalPreferences } from "../services/runtime";
 import { memoryActions } from "../state/memoryStore";
-import { getEmailOverride, saveEmailOverride, unlockEmailOverride, type EmailManualOverride } from "../state/manualOverrideStore";
+import { applyEmailLockedModification, getEmailOverride, releaseEmailLockedModification, type EmailManualOverride } from "../state/manualOverrideStore";
 
 export interface FieldRow {
   key: string;
@@ -95,11 +95,9 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
     appendMemory(`${kind === "positive" ? "Prioritize" : "Less like"}: ${pattern}`);
   }
 
-  function save(): void {
+  async function save(): Promise<void> {
     const score = priority === "high" ? 9 : priority === "medium" ? 6 : 3;
-    saveEmailOverride({
-      emailId: email.id,
-      user_locked: true,
+    await applyEmailLockedModification(store, email.id, {
       ruleId,
       extraTags: sanitizeEmailTags(extraTags, { reservedKeys: ruleId === null ? [] : [ruleId] }),
       priority,
@@ -107,13 +105,12 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
       title: title.trim(),
       summary: summary.trim(),
       fields: rowsToFields(rows),
-      updatedAt: Date.now(),
     });
     setLocked(true);
   }
 
-  function unlock(): void {
-    unlockEmailOverride(email.id);
+  async function unlock(): Promise<void> {
+    await releaseEmailLockedModification(store, email.id);
     setLocked(false);
   }
 
@@ -179,8 +176,8 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
         </div>
         {locked ? <p className="flex items-center gap-1 text-[11px] text-[var(--ci-warn-text)] "><Lock size={11} />{uiT(locale, "override.lockedHint")}</p> : null}
         <div className="flex flex-wrap items-center gap-1">
-          <button type="button" onClick={save} className={PRIMARY_CLASS}>{uiT(locale, "override.saveLock")}</button>
-          <button type="button" onClick={unlock} className={BUTTON_CLASS}>{uiT(locale, "override.unlock")}</button>
+          <button type="button" onClick={() => void save()} className={PRIMARY_CLASS}>{uiT(locale, "override.saveLock")}</button>
+          <button type="button" onClick={() => void unlock()} className={BUTTON_CLASS}>{uiT(locale, "override.unlock")}</button>
         </div>
       </div>
     </section>

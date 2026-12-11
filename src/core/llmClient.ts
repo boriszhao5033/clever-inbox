@@ -25,6 +25,8 @@ export interface LLMClientOptions {
   thinkingMode?: ThinkingMode;
   /** Ask the endpoint for a streaming response (SSE / NDJSON). Defaults to false. */
   stream?: boolean;
+  /** Optional watchdog heartbeat fired as response data arrives. */
+  onHeartbeat?: () => void;
 }
 
 export class LLMHttpError extends Error {
@@ -486,6 +488,7 @@ async function readStreamingNdjson(
   externalSignal: AbortSignal | undefined,
   epoch: number | undefined,
   onObject: StreamingNdjsonOptions["onObject"],
+  onHeartbeat: (() => void) | undefined,
 ): Promise<StreamingNdjsonResult> {
   const objects: unknown[] = [];
   let rawText = "";
@@ -552,6 +555,7 @@ async function readStreamingNdjson(
   const cancelReader = (): void => { void reader.cancel().catch(() => undefined); };
   const registration = epoch === undefined ? undefined : registerStreamReaderCancel(epoch, cancelReader);
   externalSignal?.addEventListener("abort", cancelReader, { once: true });
+  const heartbeat = onHeartbeat;
 
   try {
     for (;;) {
@@ -563,6 +567,9 @@ async function readStreamingNdjson(
       if (chunk.done === true) break;
       const value = chunk.value;
       if (value === undefined) continue;
+      if (heartbeat !== undefined) {
+        try { heartbeat(); } catch { /* heartbeat must never break streaming */ }
+      }
       const text = decoder.decode(value, { stream: true });
       rawText += text;
       lineCarry += text;
@@ -687,7 +694,7 @@ export async function callStreamingNdjsonLLM(
   const canStream = bodyStream !== null && bodyStream !== undefined
     && (contentType.includes("text/event-stream") || contentType.includes("application/x-ndjson"));
   if (canStream) {
-    return readStreamingNdjson(response, contentType, requestSignal, externalSignal, opts?.epoch, opts?.onObject);
+    return readStreamingNdjson(response, contentType, requestSignal, externalSignal, opts?.epoch, opts?.onObject, opts?.onHeartbeat);
   }
 
   const text = await response.text().catch((error: unknown) => {

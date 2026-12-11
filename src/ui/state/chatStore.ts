@@ -24,13 +24,18 @@ export type ToolName =
   | "write_memory"
   | "read_memory"
   | "read_manual"
-  | "propose_purge"
   | "propose_local_cleanup"
+  | "propose_locked_edits"
   | "propose_prompt_update"
   | "propose_data_repair"
   | "read_pipeline_prompts"
   | "read_event_chains"
   | "propose_event_chain_update"
+  | "propose_email_governance"
+  | "propose_project_manage"
+  | "propose_workspace_preferences"
+  | "read_workspace_maintenance"
+  | "propose_workspace_maintenance"
   | "search_local_emails";
 
 export type StateChangingTool =
@@ -38,13 +43,17 @@ export type StateChangingTool =
   | "generate_custom_report"
   | "organize_project_table"
   | "write_memory"
-  | "propose_purge"
   | "propose_local_cleanup"
+  | "propose_locked_edits"
   | "propose_prompt_update"
   | "propose_data_repair"
-  | "propose_event_chain_update";
+  | "propose_event_chain_update"
+  | "propose_email_governance"
+  | "propose_project_manage"
+  | "propose_workspace_preferences"
+  | "propose_workspace_maintenance";
 export interface ReadToolTrace {
-  tool: "read_manual" | "read_memory" | "search_local_emails" | "read_pipeline_prompts" | "read_event_chains";
+  tool: "read_manual" | "read_memory" | "search_local_emails" | "read_pipeline_prompts" | "read_event_chains" | "read_workspace_maintenance";
   detail: string;
 }
 
@@ -56,7 +65,7 @@ export interface ToolProposal {
   payload: Record<string, unknown>;
   undoData?: Record<string, unknown>;
   resultNote?: string;
-  kind?: "prompt_update" | "data_repair" | "event_chain_update";
+  kind?: "prompt_update" | "data_repair" | "event_chain_update" | "locked_edits" | "email_governance" | "project_manage" | "workspace_preferences" | "workspace_maintenance";
   rationale?: string;
   updates?: PromptStageUpdatePreview[];
   bootstrapUpdate?: { beforeText: string; afterText: string };
@@ -73,6 +82,10 @@ export interface ToolProposal {
   overwriteManualLocks?: boolean;
   createCheckpointNote?: string;
   accountMinDates?: Record<string, string>;
+  lockedEditSchedule?: "prerequisite_blocking" | "post_summary";
+  dependsOnProposalId?: string;
+  autoContinueOnPrerequisiteConfirm?: boolean;
+  hasDownstreamDependency?: boolean;
 }
 
 export interface ChatTurnError {
@@ -110,8 +123,9 @@ export interface ChatSnapshot {
 
 export const CHAT_STORAGE_KEY = "ci.chatSessions";
 const PROPOSAL_TOOLS: readonly StateChangingTool[] = [
-  "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory", "propose_purge", "propose_local_cleanup",
-  "propose_prompt_update", "propose_data_repair", "propose_event_chain_update",
+  "propose_rule_patch", "generate_custom_report", "organize_project_table", "write_memory", "propose_local_cleanup",
+  "propose_locked_edits", "propose_prompt_update", "propose_data_repair", "propose_event_chain_update",
+  "propose_email_governance", "propose_project_manage", "propose_workspace_preferences", "propose_workspace_maintenance",
 ];
 const PROMPT_STAGE_IDS: readonly PromptStageId[] = ["stage1_screening", "stage2_extraction", "stage3_briefing"];
 const PROMPT_UPDATE_MODES: readonly PromptStageUpdateMode[] = ["replace_section", "replace_all", "append", "reset_default"];
@@ -142,7 +156,7 @@ function recordOf(value: unknown): Record<string, unknown> {
 function normalizeTrace(value: unknown): ReadToolTrace | null {
   if (!isRecord(value)) return null;
   const tool = value["tool"];
-  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails" && tool !== "read_pipeline_prompts" && tool !== "read_event_chains") return null;
+  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails" && tool !== "read_pipeline_prompts" && tool !== "read_event_chains" && tool !== "read_workspace_maintenance") return null;
   return { tool, detail: asString(value["detail"]) };
 }
 function normalizeDiffLine(value: unknown): { type: "same" | "add" | "remove"; text: string } | null {
@@ -184,7 +198,8 @@ function stringArray(value: unknown): string[] {
 }
 function normalizeProposal(value: unknown): ToolProposal | null {
   if (!isRecord(value)) return null;
-  const tool = value["tool"];
+  const rawTool = value["tool"];
+  const tool = rawTool === "propose_purge" ? "propose_local_cleanup" : rawTool;
   const status = value["status"];
   if (!PROPOSAL_TOOLS.includes(tool as StateChangingTool)) return null;
   if (status !== "pending" && status !== "applied" && status !== "undone" && status !== "dismissed") return null;
@@ -200,7 +215,7 @@ function normalizeProposal(value: unknown): ToolProposal | null {
   if (isRecord(value["undoData"])) proposal.undoData = { ...value["undoData"] };
   if (typeof value["resultNote"] === "string") proposal.resultNote = value["resultNote"];
   const kind = value["kind"];
-  if (kind === "prompt_update" || kind === "data_repair" || kind === "event_chain_update") proposal.kind = kind;
+  if (kind === "prompt_update" || kind === "data_repair" || kind === "event_chain_update" || kind === "locked_edits" || kind === "email_governance" || kind === "project_manage" || kind === "workspace_preferences" || kind === "workspace_maintenance") proposal.kind = kind;
   if (typeof value["rationale"] === "string") proposal.rationale = value["rationale"];
   if (Array.isArray(value["updates"])) {
     const updates = value["updates"].map(normalizeStagePreview).filter((entry): entry is PromptStageUpdatePreview => entry !== null);
@@ -240,6 +255,11 @@ function normalizeProposal(value: unknown): ToolProposal | null {
   if (value["overwriteManualLocks"] === true) proposal.overwriteManualLocks = true;
   if (typeof value["createCheckpointNote"] === "string") proposal.createCheckpointNote = value["createCheckpointNote"];
   if (isRecord(value["accountMinDates"])) proposal.accountMinDates = stringRecord(value["accountMinDates"]);
+  const schedule = value["lockedEditSchedule"];
+  if (schedule === "prerequisite_blocking" || schedule === "post_summary") proposal.lockedEditSchedule = schedule;
+  if (typeof value["dependsOnProposalId"] === "string" && value["dependsOnProposalId"].length > 0) proposal.dependsOnProposalId = value["dependsOnProposalId"];
+  if (value["autoContinueOnPrerequisiteConfirm"] === true) proposal.autoContinueOnPrerequisiteConfirm = true;
+  if (value["hasDownstreamDependency"] === true) proposal.hasDownstreamDependency = true;
   return proposal;
 }
 function normalizeTurn(value: unknown): ChatTurn | null {

@@ -93,8 +93,12 @@ export class BbrConcurrencyPool {
     this.active = Math.max(0, this.active - 1);
     this.completedInWindow += 1;
     this.maybeEvaluate();
-    const next = this.queue.shift();
-    if (next !== undefined) next();
+    // Only refill as many slots as the current (possibly just-shrunk) limit allows.
+    while (this.active < this.limit && this.queue.length > 0) {
+      const next = this.queue.shift();
+      if (next === undefined) break;
+      next();
+    }
   }
 
   private medianLatency(): number {

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { sanitizeEmailTags, sanitizeExtractedItemsForEmail, type ExtractedItem, type RulePriority, type StoredEmail, type VerifyStatus } from "../../index";
+import { sanitizeEmailTags, sanitizeExtractedItemsForEmail, type CleverInboxStore, type ExtractedItem, type RulePriority, type StoredEmail, type VerifyStatus } from "../../index";
 
 export interface EmailManualOverride {
   emailId: string;
@@ -210,4 +210,62 @@ export function mergeEmailItemsWithOverride(
   const extra = sanitizeEmailTags(safe.extraTags ?? [], { reservedKeys: reserved });
   const withTags = merged.map((item) => ({ ...item, ext: { ...item.ext, extra_tags: extra } }));
   return sanitizeExtractedItemsForEmail(withTags, reserved);
+}
+export type EmailLockedModificationChanges = Omit<EmailManualOverride, "emailId" | "user_locked" | "updatedAt"> & { updatedAt?: number };
+
+/**
+ * Persist a locked modification and immediately materialize the merged result
+ * into the main item store so downstream readers see the locked values.
+ */
+export async function applyEmailLockedModification(
+  store: CleverInboxStore,
+  emailId: string,
+  changes: EmailLockedModificationChanges,
+): Promise<EmailManualOverride | null> {
+  const email = await store.emails.get(emailId);
+  if (email === undefined) return null;
+  const existing = getEmailOverride(emailId);
+  const override: EmailManualOverride = {
+    ...(existing ?? {}),
+    ...changes,
+    emailId,
+    user_locked: true,
+    updatedAt: changes.updatedAt !== undefined && changes.updatedAt > 0 ? changes.updatedAt : Date.now(),
+  };
+  const currentItems = await store.items.where("emailId").equals(emailId).toArray();
+  const merged = mergeEmailItemsWithOverride(email, currentItems, override);
+  saveEmailOverride(override);
+  await store.saveEmailItems(emailId, merged);
+  return override;
+}
+
+/**
+ * Release a locked modification while keeping the currently displayed values.
+ * The merged effective items are written back minus only the `user_locked`
+ * marker, then the override record is removed.
+ */
+export async function releaseEmailLockedModification(
+  store: CleverInboxStore,
+  emailId: string,
+): Promise<void> {
+  const existing = getEmailOverride(emailId);
+  const email = await store.emails.get(emailId);
+  if (email !== undefined) {
+    const currentItems = await store.items.where("emailId").equals(emailId).toArray();
+    const effective = mergeEmailItemsWithOverride(email, currentItems, existing);
+    let changed = false;
+    const released = effective.map((item) => {
+      if (item.ext["user_locked"] !== true) return item;
+      const ext = { ...item.ext };
+      delete ext["user_locked"];
+      changed = true;
+      return { ...item, ext };
+    });
+    if (changed) await store.saveEmailItems(emailId, released);
+  }
+  unlockEmailOverride(emailId);
+}
+export function reloadEmailOverrides(): void {
+  overrides = readOverrides();
+  emit();
 }

@@ -109,40 +109,59 @@ export function dehydrateEmailMarkdown(markdown: string, subject: string, sender
   return { dehydratedBody, dedupKey, hash };
 }
 
-function canUseWorker(): boolean {
-  return typeof Worker === "function"
-    && typeof Blob === "function"
-    && typeof URL !== "undefined"
-    && typeof URL.createObjectURL === "function";
+interface CachedDehydration {
+  sourceLength: number;
+  sourceHead: string;
+  sourceTail: string;
+  subject: string;
+  sender: string;
+  result: DehydratedEmail;
 }
 
-async function hashBodiesInWorker(bodies: readonly string[]): Promise<string[] | null> {
-  if (!canUseWorker() || bodies.length === 0) return null;
-  const script = "const fnv=(s)=>{let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193);}return (h>>>0).toString(16).padStart(8,\"0\");};self.onmessage=(e)=>{const b=e.data;self.postMessage(b.map(fnv));};";
-  let worker: Worker | undefined;
-  let url = "";
-  try {
-    const blob = new Blob([script], { type: "application/javascript" });
-    url = URL.createObjectURL(blob);
-    worker = new Worker(url);
-    const activeWorker = worker;
-    return await new Promise<string[]>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("dehydrate worker timeout")), 1500);
-      activeWorker.onmessage = (event: MessageEvent) => {
-        clearTimeout(timer);
-        const data: unknown = event.data;
-        if (Array.isArray(data)) resolve(data.map((value) => String(value)));
-        else reject(new Error("bad dehydrate worker result"));
-      };
-      activeWorker.onerror = () => { clearTimeout(timer); reject(new Error("dehydrate worker error")); };
-      activeWorker.postMessage([...bodies]);
-    });
-  } catch {
-    return null;
-  } finally {
-    worker?.terminate();
-    if (url.length > 0) { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }
+const dehydratedEmailCache = new Map<string, CachedDehydration>();
+
+function cacheFingerprint(markdown: string): { sourceLength: number; sourceHead: string; sourceTail: string } {
+  return {
+    sourceLength: markdown.length,
+    sourceHead: markdown.slice(0, 32),
+    sourceTail: markdown.slice(-32),
+  };
+}
+
+/**
+ * Run-scoped single-pass dehydration cache. Every pipeline stage that needs the
+ * same email body (broadcast de-duplication, batch clustering, bridge enrichment)
+ * reuses the result so the regex dehydration runs exactly once per unique body.
+ * The light fingerprint (length + head/tail + subject + sender) guards against a
+ * stale read if the source projection changed between stages.
+ */
+export function getCachedDehydratedEmail(
+  emailId: string,
+  markdown: string,
+  subject: string,
+  sender: string,
+): DehydratedEmail {
+  const fingerprint = cacheFingerprint(markdown);
+  const existing = dehydratedEmailCache.get(emailId);
+  if (existing !== undefined
+    && existing.sourceLength === fingerprint.sourceLength
+    && existing.sourceHead === fingerprint.sourceHead
+    && existing.sourceTail === fingerprint.sourceTail
+    && existing.subject === subject
+    && existing.sender === sender) {
+    return existing.result;
   }
+  const result = dehydrateEmailMarkdown(markdown, subject, sender);
+  dehydratedEmailCache.set(emailId, { ...fingerprint, subject, sender, result });
+  return result;
+}
+
+export function clearDehydratedEmailCache(emailIds?: readonly string[]): void {
+  if (emailIds === undefined) {
+    dehydratedEmailCache.clear();
+    return;
+  }
+  for (const emailId of emailIds) dehydratedEmailCache.delete(emailId);
 }
 
 function abortError(): Error {
@@ -152,9 +171,10 @@ function abortError(): Error {
 }
 
 /**
- * Batched, abortable dehydration scheduler. Uses an inline Blob Web Worker to
- * offload hashing when the runtime supports it, and transparently falls back to
- * async chunked main-thread execution in Node / JSDOM so Vitest stays stable.
+ * Batched, abortable dehydration scheduler. Runs purely on the main thread with a
+ * ~16-20ms time-slice budget so the UI can paint, and reuses the run-scoped cache
+ * so a body is regex-dehydrated at most once across packing, clustering and
+ * bridge enrichment. The historical name is kept for API compatibility.
  */
 export async function dehydrateEmailsInWorker(
   emails: readonly StoredEmail[],
@@ -164,28 +184,29 @@ export async function dehydrateEmailsInWorker(
   const epoch = opts?.epoch;
   let aborted = false;
   const registration = epoch === undefined ? undefined : registerWorkerAbort(epoch, () => { aborted = true; });
+  const chunkSize = Math.max(8, opts?.chunkSize ?? 64);
+  let sliceStart = Date.now();
   try {
-    const prepared: { email: StoredEmail; dehydrated: DehydratedEmail }[] = [];
-    const chunkSize = Math.max(8, opts?.chunkSize ?? 64);
+    const results: DehydratedEmailResult[] = [];
     for (let index = 0; index < emails.length; index += 1) {
       if (aborted || signal?.aborted === true) throw abortError();
       const email = emails[index];
       if (email !== undefined) {
-        prepared.push({ email, dehydrated: dehydrateEmailMarkdown(email.cleanMarkdown, email.subject, email.sender) });
+        const dehydrated = getCachedDehydratedEmail(email.id, email.cleanMarkdown, email.subject, email.sender);
+        results.push({
+          email,
+          dehydratedBody: dehydrated.dehydratedBody,
+          hash: dehydrated.hash,
+          dedupKey: dehydrated.dedupKey,
+        });
       }
-      if ((index + 1) % chunkSize === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if ((index + 1) % chunkSize === 0 || Date.now() - sliceStart >= 18) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        sliceStart = Date.now();
+        if (aborted || signal?.aborted) throw abortError();
+      }
     }
-    if (aborted || signal?.aborted === true) throw abortError();
-    const workerHashes = await hashBodiesInWorker(prepared.map((entry) => entry.dehydrated.dehydratedBody));
-    return prepared.map((entry, index) => {
-      const hash = workerHashes?.[index] ?? entry.dehydrated.hash;
-      return {
-        email: entry.email,
-        dehydratedBody: entry.dehydrated.dehydratedBody,
-        hash,
-        dedupKey: entry.dehydrated.dedupKey,
-      };
-    });
+    return results;
   } finally {
     registration?.dispose();
   }
@@ -200,13 +221,56 @@ export function groupIdenticalBroadcastEmails(emails: readonly StoredEmail[]): B
   const groups = new Map<string, StoredEmail[]>();
   const order: string[] = [];
   for (const email of emails) {
-    const { dedupKey } = dehydrateEmailMarkdown(email.cleanMarkdown, email.subject, email.sender);
+    const { dedupKey } = getCachedDehydratedEmail(email.id, email.cleanMarkdown, email.subject, email.sender);
     const bucket = groups.get(dedupKey);
     if (bucket === undefined) {
       groups.set(dedupKey, [email]);
       order.push(dedupKey);
     } else {
       bucket.push(email);
+    }
+  }
+  const result: BroadcastCloneGroup[] = [];
+  for (const key of order) {
+    const list = groups.get(key) ?? [];
+    const primary = list[0];
+    if (primary === undefined) continue;
+    result.push({ primary, clones: list.slice(1) });
+  }
+  return result;
+}
+
+export interface AsyncDedupeOptions {
+  signal?: AbortSignal;
+  epoch?: number;
+  timeBudgetMs?: number;
+}
+
+/** Time-sliced variant used by large runs so the main thread paints between chunks. */
+export async function groupIdenticalBroadcastEmailsAsync(
+  emails: readonly StoredEmail[],
+  opts?: AsyncDedupeOptions,
+): Promise<BroadcastCloneGroup[]> {
+  const groups = new Map<string, StoredEmail[]>();
+  const order: string[] = [];
+  const budget = Math.max(4, opts?.timeBudgetMs ?? 18);
+  let sliceStart = Date.now();
+  for (let index = 0; index < emails.length; index += 1) {
+    if (opts?.signal?.aborted === true) throw abortError();
+    const email = emails[index];
+    if (email === undefined) continue;
+    const { dedupKey } = getCachedDehydratedEmail(email.id, email.cleanMarkdown, email.subject, email.sender);
+    const bucket = groups.get(dedupKey);
+    if (bucket === undefined) {
+      groups.set(dedupKey, [email]);
+      order.push(dedupKey);
+    } else {
+      bucket.push(email);
+    }
+    if (Date.now() - sliceStart >= budget) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      sliceStart = Date.now();
+      if (opts?.signal?.aborted) throw abortError();
     }
   }
   const result: BroadcastCloneGroup[] = [];
@@ -280,6 +344,70 @@ export function clusterAndPackStage1Batches(emails: readonly StoredEmail[]): Sto
     current.push(email);
     currentChars += size;
     if (!currentComplex && currentChars > 48_000) flush();
+  }
+  flush();
+  return batches;
+}
+
+/** Time-sliced variant of the cluster packer for large candidate sets. */
+export async function clusterAndPackStage1BatchesAsync(
+  emails: readonly StoredEmail[],
+  opts?: AsyncDedupeOptions,
+): Promise<StoredEmail[][]> {
+  const clusters = new Map<string, StoredEmail[]>();
+  const order: string[] = [];
+  const budget = Math.max(4, opts?.timeBudgetMs ?? 18);
+  let sliceStart = Date.now();
+  for (let index = 0; index < emails.length; index += 1) {
+    if (opts?.signal?.aborted === true) throw abortError();
+    const email = emails[index];
+    if (email === undefined) continue;
+    const key = `${senderDomain(email.sender)}::${subjectSkeleton(email.subject)}`;
+    const bucket = clusters.get(key);
+    if (bucket === undefined) { clusters.set(key, [email]); order.push(key); }
+    else bucket.push(email);
+    if (Date.now() - sliceStart >= budget) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      sliceStart = Date.now();
+      if (opts?.signal?.aborted) throw abortError();
+    }
+  }
+  const ordered: StoredEmail[] = [];
+  for (const key of order) {
+    const bucket = clusters.get(key) ?? [];
+    bucket.sort((left, right) => right.receivedAt - left.receivedAt);
+    ordered.push(...bucket);
+  }
+  const batches: StoredEmail[][] = [];
+  let current: StoredEmail[] = [];
+  let currentComplex = false;
+  let currentChars = 0;
+  const flush = (): void => {
+    if (current.length > 0) { batches.push(current); current = []; currentChars = 0; currentComplex = false; }
+  };
+  for (let index = 0; index < ordered.length; index += 1) {
+    if (opts?.signal?.aborted === true) throw abortError();
+    const email = ordered[index];
+    if (email === undefined) continue;
+    const size = email.cleanMarkdown.length;
+    if (size > 12_000) { flush(); batches.push([email]); continue; }
+    const complex = size > 3_500 || detectHighComplexityEmail(email);
+    if (current.length === 0) {
+      currentComplex = complex;
+    } else if (currentComplex !== complex) {
+      flush();
+      currentComplex = complex;
+    } else {
+      const maxCount = currentComplex ? 6 : 16;
+      if (current.length >= maxCount) flush();
+    }
+    current.push(email);
+    currentChars += size;
+    if (!currentComplex && currentChars > 48_000) flush();
+    if (Date.now() - sliceStart >= budget) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      sliceStart = Date.now();
+    }
   }
   flush();
   return batches;

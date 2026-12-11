@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.13
+**Version / 版本:** v0.1.14
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -152,9 +152,17 @@ interface PromptPolicyRecord {
 - **Hard-interrupt pause.** `TaskAbortRegistry` aborts every in-flight stream on pause in under ~50ms, restores originals, persists pending ids, and commits each email atomically on resume.
 - **Dynamic incremental loading.** The Rules page tag pool and matched-mail list and the Project Tracking event-chain list mount the first capped batch and grow on scroll, resetting on search or filter changes.
 
+### 1.14 v0.1.14 Runtime Additions / v0.1.14 运行时新增
+
+- **Nineteen registered tools.** The registry now exposes 19 tools: 6 read-only (`read_manual`, `read_memory`, `search_local_emails`, `read_pipeline_prompts`, `read_event_chains`, `read_workspace_maintenance`) and 13 propose-then-confirm (`propose_rule_patch`, `write_memory`, `organize_project_table`, `generate_custom_report`, `propose_local_cleanup`, `propose_prompt_update`, `propose_event_chain_update`, `propose_locked_edits`, `propose_data_repair`, `propose_email_governance`, `propose_project_manage`, `propose_workspace_preferences`, `propose_workspace_maintenance`). Every write tool is card-undoable and chat-rollbackable.
+- **Locked modification workflow and dependency ordering.** `propose_locked_edits` locks email fields (category, tags, priority, title, summary, extracted fields) and project comparison cells so daily cleaning, unchecked data repair, and table refreshes never overwrite them; unlocking removes only the protection marker and keeps the current displayed value. `classifyLockedEditTurnSchedule` chooses `prerequisite_blocking` when a downstream operation depends on the lock change and otherwise `post_summary`; dependent proposals continue automatically after confirmation. Review is available in the in-app modal (with a fullscreen toggle) and a standalone `dashboard.html?view=locked-edits-review&sessionId=...&turnId=...&proposalId=...` tab, synchronized via `BroadcastChannel("ci.locked_edits_review")` plus a `localStorage` fallback. The read-only safety switch `auto_approve_locked_edits` applies locked edits without a popup when enabled; the AI can never change it, and `organize_project_table` can never forge lock markers.
+- **Dexie v10 short-term recycle snapshot.** The main `CleverInboxDB` moves to Dexie v10 with `cleanup_recycle_snapshots` and `cleanup_recycle_chunks` (21 tables total). `propose_local_cleanup` now caps at 2000 matched messages and writes a copy-on-write, chunked recycle snapshot before deleting; `restoreCleanupRecycleSnapshot` and `restoreCleanupRecycleSnapshotsByDelta` restore mail, items, locked modifications, bodies, chains, reports, and sync rewinds, and remove the tombstones written by the run. The legacy `propose_purge` alias is normalized and removed.
+- **Event-chain write fencing and atomic commit.** `eventChainService` neutralizes forged untrusted fence markers at the write boundary, and over-limit batches commit in a single transaction so a later node-limit failure rolls back every earlier step.
+- **Hard write limits.** Every write tool enforces a hard bound (rule patch `operations ≤ 50`; project table `columns ≤ 30`, `rows ≤ 300`; cleanup `≤ 2000`; prompt updates `≤ 10`; event-chain `operations ≤ 40`; governance `≤ 500`; project manage `≤ 20`; workspace maintenance `≤ 500 / ≤ 2000`; locked edits `≤ 200`; custom report instruction `≤ 4000` chars). `organize_project_table` ignores model-supplied `manuallyEditedCells` and reads protection only from the project store.
+- **Copy-on-write streaming repair snapshot and 500-row IDB batching.** `beginCoWRepairSnapshotSession` / `captureBeforeOverwrite` initialize in under 100ms and capture only the rows about to be overwritten, replacing whole-library snapshots. Bulk pre-load reads for 3,501 emails stay under 30 batched calls, writes are chunked in 500-row batches with heartbeats, and the first repair packet plus in-flight counters appear in under 1.5s. `BbrConcurrencyPool` refills its window when the limit expands and stops waking queued work while in-flight load is still at or above a 429-shrunk limit.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
-The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **13** registered tools.
+The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **19** registered tools: 6 read-only tools and 13 propose-then-confirm tools.
 
 ### 2.1 `read_manual` — read-only
 
@@ -317,7 +325,7 @@ interface AiProjectRowInput {
 
 Behavior:
 
-- If `projectId` exists: apply the new columns and rows, then apply `setName` when provided. The merge preserves every cell listed in `manuallyEditedCells`.
+- If `projectId` exists: apply the new columns and rows, then apply `setName` when provided. The merge inherits only the existing local row locks; any `manuallyEditedCells` sent by the model are discarded. New projects start with no locked cells.
 - If `projectId` is absent: create a project with `projectName`, optional `setName`, columns, and rows.
 - Undo restores the previous project snapshot, or deletes the newly created project.
 
@@ -371,6 +379,8 @@ Behavior:
 - `planLocalCleanup` freezes a `matchedEmailIds` snapshot (kept in memory for proposals over 500 ids; the payload stores a timestamp boundary instead) and returns stage counts, sample subjects, and item counts.
 - `mode: "hard_clear"` removes local records and records a sync rewind so the same local window can be fetched again.
 - `mode: "tombstone_clear"` also writes duplicate-prevention records so future syncs skip those messages.
+- Before deleting, the full local state (mail rows, extracted items, locked modifications, body extensions, event chains and nodes, reports, sync rewinds, and the new tombstones) is written to a short-term recycle snapshot. Undo and conversation rollback restore it completely, including removing the tombstones written by this run.
+- At most 2000 matched messages per call; larger requests are rejected with a batching hint.
 - Cleanup touches two local databases only: the main cache and the extended body store. Original mail in the client is never touched.
 - The confirmation card shows counts, criteria, safety text, and requires explicit confirmation. Concurrent double-apply is serialized and deletes the frozen set only once.
 
@@ -533,6 +543,162 @@ Behavior:
 - Chain and project status changes set the manual override timestamp so newer explicit progress can still advance the stage.
 - On confirmation the apply turn records a chat delta with `captureEventChains: true` and `captureProjects: true` before writing, so both the card Undo and conversation rollback restore chains, standalone nodes, and project statuses faithfully.
 - Archiving and unbinding only change local metadata and local progress nodes. Original mail is never moved or deleted.
+### 2.14 `propose_locked_edits` — propose-then-confirm
+
+```ts
+{
+  rationale?: string;
+  hasDownstreamDependency?: boolean;
+  items: Array<
+    | {
+        targetType: "email";
+        emailId: string;
+        mode: "lock" | "unlock";
+        ruleId?: string | null;
+        extraTags?: string[];
+        priority?: "high" | "medium" | "low";
+        title?: string;
+        summary?: string;
+        fields?: Record<string, string>;
+      }
+    | {
+        targetType: "project_cell";
+        projectId: string;
+        rowId: string;
+        colKey: string;
+        mode: "lock" | "unlock";
+        value?: string;
+      }
+  >;
+}
+```
+
+Behavior:
+
+- At most 200 items per call; larger requests are rejected with a batching hint.
+- All text values (title, summary, fields, value, extra tags) are neutralized before they are frozen into the proposal.
+- The proposal freezes a per-item `reviewRows` array with target title, field/column label, before value, and after value. Unlocks keep the current displayed value and are marked as preserved.
+- Locking persists the override record and writes the merged effective items with `user_locked: true` so downstream readers see the protected values. Unlocking reads the current effective items, removes only `user_locked`, writes them back, and then removes the override record, so the currently displayed values are preserved.
+- Project cells lock by adding the column key to the row lock list; unlocking removes only that key and keeps the current cell value.
+- `classifyLockedEditTurnSchedule` chooses `prerequisite_blocking` when the same turn has a downstream operation (data repair, rule patch, table refresh, briefing, or event chain update) or when `hasDownstreamDependency` is true. The locked proposal runs first and dependent proposals wait for its confirmation, then continue automatically. Otherwise the merged locked proposal is placed at the end as `post_summary`.
+- When the Settings auto-approve switch is on, the proposal applies silently without a popup; every change is still written to `chat_deltas` with `affectedEmailIds` and `captureProjects`, so card undo and conversation rollback restore it.
+- Confirmation is available in the in-app review modal and in the standalone `dashboard.html?view=locked-edits-review&proposalId=...` tab, synchronized through `BroadcastChannel("ci.locked_edits_review")` and a localStorage event fallback. The AI cannot change the auto-approve switch.
+
+---
+---
+### 2.15 `propose_email_governance` — propose-then-confirm
+
+```ts
+{
+  action?: "set_ignored" | "acknowledge_radar";
+  emailIds?: string[];
+  ignored?: boolean;
+  itemIds?: string[];
+  acknowledged?: boolean;
+  operations?: Array<{
+    action: "set_ignored" | "acknowledge_radar";
+    emailIds?: string[];
+    itemIds?: string[];
+    ignored?: boolean;
+    acknowledged?: boolean;
+  }>;
+}
+```
+
+Behavior:
+
+- A single flat action object or an `operations` array is accepted. At most 500 affected messages or items per call; larger requests are rejected with a batching hint.
+- `set_ignored` requires message ids and calls `engine.setIgnored({ emailIds }, ignored)`. `ignored` defaults to true; false restores the messages.
+- `acknowledge_radar` marks Home high-priority radar entries as acknowledged (`acknowledged` defaults to true) or restores them (`false`). When only `emailIds` are given, the matching extracted item ids are included automatically.
+- The confirmation card shows the action type, matched message and item counts, account spread, and a neutralized five-subject sample.
+- Applying records a conversation delta. Ignored/restored messages are captured through `affectedEmailIds`, and radar changes are captured through `captureRadarDismissed` into `prevRadarDismissedJson`. Both the one-click card undo and conversation rollback restore the exact prior state, and the Home radar updates in place without a refresh.
+
+---
+
+### 2.16 `propose_project_manage` — propose-then-confirm
+
+```ts
+{
+  action?: "create_project" | "update_project" | "bind_or_exclude_emails"
+    | "include_emails" | "exclude_emails" | "set_project_ignored" | "delete_project";
+  operations?: Array<Record<string, unknown>>;
+}
+```
+
+Behavior:
+
+- A single flat action object or an `operations` array is accepted. At most 20 operations and 500 message bindings per call.
+- `create_project` / `update_project` whitelist `name` and `setName` (≤120 chars), `description` (≤1000), `keywordFilters` (≤50, each ≤80), `linkedRuleIds` (≤50 valid strings), `color` (`#RRGGBB` or an empty string to clear), `manualStage` (a canonical stage, `"auto"`, or `null`), and `manualStatusLabel` (≤40). Every string is neutralized before it is stored.
+- `bind_or_exclude_emails` (aliases `include_emails` / `exclude_emails`) adds or removes manual include and exclude message ids for one project.
+- `set_project_ignored` ignores or restores a project.
+- `delete_project` is high risk: the confirmation card renders a red warning, the confirm button uses the danger style, and the apply step first moves every event chain owned by the project to `projectId: null` (free chains) before deleting the project.
+- Applying captures `captureProjects` (and `captureEventChains` for deletion) and stores `previousProjects` plus `previousEventChainsJson` in `undoData`, so card undo and conversation rollback restore project metadata, comparison tables, include/exclude bindings, and event-chain ownership.
+
+---
+
+### 2.17 `propose_workspace_preferences` — propose-then-confirm
+
+```ts
+{
+  theme?: "light" | "dark" | "system";
+  accentColor?: string;
+  resetAccentColor?: boolean;
+  autoReportOnStartup?: boolean;
+  ignoredDisplayMode?: "collapsed" | "hidden";
+  rationale?: string;
+}
+```
+
+Behavior:
+
+- Supports theme, a preset accent name or a strict `#RRGGBB` accent color, resetting the accent to the default, the startup briefing toggle, and how ignored mail is shown.
+- Invalid colors are rejected outright, never silently downgraded. If no setting would actually change, the request is rejected instead of producing an empty proposal.
+- The safety switch `autoApproveLockedEdits` is physically out of reach: if either `autoApproveLockedEdits` or `auto_approve_locked_edits` appears in the arguments, the request is rejected with a message that only the user can change it in Settings.
+- The confirmation card shows each setting's before → after. Applying captures `captureUiPrefs` into `prevUiPrefsJson`, so card undo and conversation rollback restore theme, accent color, startup briefing, and ignored-mail display exactly.
+
+---
+
+### 2.18 `read_workspace_maintenance` — read-only
+
+```ts
+{
+  section?: "all" | "blocked_reimport" | "checkpoints";
+  accountId?: string;
+  keyword?: string;
+  diffCheckpointId?: string;
+  limit?: number;
+}
+```
+
+Behavior:
+
+- Reads blocked re-import records and saved configuration checkpoints. `limit` defaults to 20 and is clamped to 1..50.
+- Blocked re-import subjects and senders are neutralized and wrapped in the untrusted-email fence.
+- Checkpoints report id, note, creation time, and lock state.
+- When `diffCheckpointId` is given, `previewCheckpointDiff` returns a structured difference summary: per-stage instruction line changes, initial guidance change, added/removed/modified rule names, changed global preference keys, memory and project count changes, and account earliest-date changes.
+
+---
+
+### 2.19 `propose_workspace_maintenance` — propose-then-confirm
+
+```ts
+{
+  action: "remove_blocked_reimport" | "remove_tombstones"
+    | "clear_all_blocked_reimport" | "clear_all_tombstones"
+    | "set_checkpoint_pinned" | "restore_checkpoint";
+  emailIds?: string[];
+  checkpointId?: string;
+  pinned?: boolean;
+}
+```
+
+Behavior:
+
+- `remove_blocked_reimport` (alias `remove_tombstones`) removes selected blocked re-import records (≤500 per call). `clear_all_blocked_reimport` (alias `clear_all_tombstones`) clears all records (≤2000 per call).
+- `set_checkpoint_pinned` locks or unlocks a saved checkpoint.
+- `restore_checkpoint` previews the checkpoint difference at proposal time, stores it in `payload.diffPreview`, and the confirmation card renders it. Before restoring, the apply step writes a full pre-restore snapshot into `chat_deltas` (`capturePrompts: PROMPT_STAGE_IDS`, `captureBootstrap`, `captureConfig`, `captureMemories`, `captureProjects`, `captureEventChains`, `captureAccountDates`, `captureUiPrefs`) and records the delta id in `undoData`, then calls `restoreGlobalCheckpoint` and dispatches `ci:prompt-policy-updated`.
+- Removing or clearing records captures `captureTombstones` and `captureSyncRewinds` into `prevTombstonesJson` and `prevSyncRewindsJson`; pinning captures the previous lock state into `prevCheckpointPin`. Card undo and conversation rollback therefore restore blocked re-import records, sync rewinds, checkpoint lock state, and even the full workspace before a checkpoint restore, with no loss.
+- The card shows matched record counts, sample subjects, the “these messages may be pulled back on the next sync” hint, checkpoint lock changes, and the structured restore difference preview. All writes still wait for explicit confirmation, and no API key, batch service, or safety switch is ever exposed.
 
 ---
 ## 3. Core Data Entities the AI May Read or Change / AI 可读取或参与变更的核心数据实体

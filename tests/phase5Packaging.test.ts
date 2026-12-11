@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { bootstrapBackground, type BackgroundMessenger } from "../src/background
 import { detectMailClient } from "../src/ui/services/runtime";
 
 const ROOT = process.cwd();
-const VERSION = "0.1.13";
+const VERSION = "0.1.14";
 const XPI_NAME = `clever-inbox-v${VERSION}.xpi`;
 const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js", "prompts/factory-prompts.backup.md", "prompts/readonly-factory-backup.html"];
 
@@ -85,7 +85,7 @@ function ensureArchive(): Buffer {
   } catch {
     packagingFailed = true;
   }
-  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12"]) {
+  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13"]) {
     const stale = join(ROOT, `clever-inbox-v${staleVersion}.xpi`);
     if (existsSync(stale)) { try { rmSync(stale); } catch { /* keep locked older archive */ } }
   }
@@ -124,6 +124,31 @@ function createMessenger(): {
       listener();
     },
   };
+}
+
+const TEXT_EXTENSIONS = [".json", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".css", ".html", ".htm", ".md", ".txt", ".svg", ".map"];
+
+function isTextFile(name: string): boolean {
+  const lower = name.toLowerCase();
+  return TEXT_EXTENSIONS.some((extension) => lower.endsWith(extension));
+}
+
+function collectTextFiles(target: string): string[] {
+  if (!existsSync(target)) return [];
+  const stat = statSync(target);
+  if (!stat.isDirectory()) return isTextFile(target) ? [target] : [];
+  const files: string[] = [];
+  for (const entry of readdirSync(target, { withFileTypes: true })) {
+    const child = join(target, entry.name);
+    if (entry.isDirectory()) files.push(...collectTextFiles(child));
+    else if (isTextFile(entry.name)) files.push(child);
+  }
+  return files;
+}
+
+function assertNoReplacement(filePath: string): void {
+  const text = readFileSync(filePath, "utf8");
+  expect(text.includes("\uFFFD"), `${filePath} must not contain U+FFFD replacement characters`).toBe(false);
 }
 
 describe("Phase 5 xpi packaging", () => {
@@ -173,6 +198,18 @@ describe("Phase 5 xpi packaging", () => {
     expect(manifest.background.scripts).toEqual(["background.js"]);
     const dashboard = extract(archive, dashboardEntry).toString("utf8");
     expect(dashboard).toMatch(/<script[^>]*type="module"[^>]*src="\.\/dashboard\.js"/);
+  });
+
+  it("ships zero U+FFFD replacement characters in sources, dist, and packaged text entries", () => {
+    for (const target of [join(ROOT, "public"), join(ROOT, "src"), join(ROOT, "dashboard.html")]) {
+      for (const file of collectTextFiles(target)) assertNoReplacement(file);
+    }
+    for (const file of collectTextFiles(join(ROOT, "dist"))) assertNoReplacement(file);
+    for (const entry of entries) {
+      if (!isTextFile(entry.name)) continue;
+      const text = extract(archive, entry).toString("utf8");
+      expect(text.includes("\uFFFD"), `${entry.name} must not contain U+FFFD replacement characters`).toBe(false);
+    }
   });
 
   it("ships zero dev harness or local fixture residue in any packaged text entry", () => {

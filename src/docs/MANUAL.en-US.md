@@ -1,8 +1,18 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.13. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.14. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.13
+## What's New in v0.1.14
+
+- **Locked edits keep results exactly as you approved them.** You can lock a message's category, tags, priority, title, summary, and extracted fields, or a single cell in a project comparison table. Once locked, daily cleaning, data repair without the overwrite option, and table refreshes never overwrite it. Unlocking removes only the protection marker and keeps the current displayed value exactly as shown.
+- **Review locked edits in a dedicated window.** When the assistant prepares to lock or unlock a batch, it opens a Locked Edit Review window that lists each target, field, and before and after value. You can expand it to full screen or open it in a separate browser tab for a wide side-by-side review. If a later step depends on the lock taking effect first (for example unlocking a batch before re-cleaning it, or locking new values before refreshing a table), the app shows this window first and then continues the follow-up automatically once you confirm. In Settings you can also enable "auto-approve locked edits" so these confirmations pass without a popup.
+- **Let the assistant govern ignored mail and the high-priority radar.** You can ask the right-hand assistant to ignore or restore single or batch mail, or to mark a Home high-priority radar item as acknowledged. Every change shows a confirmation card first, can be undone with one click, and can be rolled back with the whole conversation turn. The Home radar updates right away with no refresh.
+- **Hand the full project lifecycle to the assistant.** The assistant can create or update a project's name, description, keyword filters, linked category rules, color, stage, and status label; bind or exclude messages by hand; ignore or restore a project; and delete a project behind a clear high-risk warning. When a project is deleted, its event chains become free chains, and the whole change can still be undone in one click.
+- **Tune appearance and reading habits in a sentence.** You can ask the assistant to switch between light, dark, or system theme, choose a preset or custom accent color, turn the startup daily briefing on or off, and choose whether ignored mail is collapsed or hidden. Each change shows its before and after value and can be undone with one click.
+- **Blocked re-import records and saved configurations: see, lock, and safely restore.** The assistant can read blocked re-import records and saved configurations, filtered by account or keyword. You can ask it to remove or clear records, lock or unlock a saved configuration, or restore an older configuration after seeing a difference preview. Before restoring, the app keeps a full copy of the current workspace, so even the restore itself can be undone.
+- **Local cleanup is now reversible.** When you ask the assistant to clean local mail copies (up to 2000 messages per request), the app writes a short-term recovery snapshot before deleting, so you can undo it with one click or roll back the whole conversation turn, restoring bodies, extracted results, locked edits, and related records. All cleanup applies only to the plugin's local storage and never deletes or changes any original mail in your mail client.
+
+### Carried over from v0.1.13
 
 - **Faster organizing and leaner repairs:** A batch now handles more messages smoothly at once, so the whole organize finishes noticeably sooner. Data repair first runs a quick zero-call check and only audits the messages that truly need an update, skipping anything that already matches your current instructions.
 - **Live in-flight progress while running:** While organizing or repairing, progress now shows how many messages are being worked on right now, how many are done, and how many are still queued, so you always know the pace instead of waiting on a silent screen.
@@ -49,7 +59,7 @@
 
 - **Much faster data repair:** A repair now checks many messages in parallel and skips anything that already meets your current instructions, so it finishes far sooner and uses less of your daily allowance.
 - **Accurate progress:** The progress bar shows exactly how many messages are done out of the real current scope, with a precise percentage, even after you change a filter partway through.
-- **No accidental changes while repairing:** While a repair is running or paused, the scope, account, mode, and manual-lock switch lock automatically so you cannot misfire.
+- **No accidental changes while repairing:** While a repair is running or paused, the scope, account, mode, and overwrite-locked-modification switch lock automatically so you cannot misfire.
 - **See the model in use:** The Data Repair area clearly shows which model is actually handling the audit and deep extraction right now.
 - **Save and resume:** Switching pages, reaching the daily usage reminder, or pressing pause saves your progress automatically. You can continue later in one click or discard it. The right-hand AI assistant can continue the last unfinished repair too.
 ## 1. Quick Start and the Four-Step First-Run Guide
@@ -127,7 +137,7 @@ Common shortcuts:
 ### 2.3 Mail Detail Split View and Right-Side Vertical Split
 
 - In mail detail, the left side is the body and the right side is the information panel; drag left and right to adjust widths.
-- The right information panel has Summary / Key Facts / Manual Correction on top and Related Mail below.
+- The right information panel has Summary / Key Facts / Locked Modification on top and Related Mail below.
 - Drag the divider between them to adjust the height ratio; double-click the divider to restore the default ratio.
 - Related Mail can collapse or expand in one click.
 - Click the > button on the right summary panel to fold it into a slim rail and let the message fill the width; click < to bring the panel back. The left and right side panes can also be folded together for a full-width reading view.
@@ -179,9 +189,9 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
   - Verified: the value matches the original text.
   - No full match found in the original: shown as a clear warning, never silently ignored.
 - Key facts can be copied in one click.
-- The Manual Correction & Lock drawer lets you:
+- The Locked Modification drawer lets you:
   - adjust category, extra tags, priority, title, summary, and fields;
-  - lock the change so later reruns never overwrite it;
+  - save a locked modification so daily cleaning and reruns never overwrite it;
   - mark the sender for priority attention or reduced interruption.
 - Every mail header supports Reprocess. Even a message previously marked ignored can be force-reanalyzed for that single message.
 
@@ -197,7 +207,7 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
   - sender keyword;
   - start and end dates;
   - has attachments;
-  - manually locked only.
+  - locked modifications only.
 - The interface shows the number of active filter conditions in real time and supports one-click clear.
 
 ## 6. Category Rule Management
@@ -222,7 +232,7 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - Switch between Timeline and Multi-Dimensional Comparison Table:
   - the timeline is best for reviewing progress in order;
   - the table is best for comparing deadlines, amounts, status, and other key facts side by side.
-- Table cells support inline editing; manual edits are protected from AI refresh.
+- Table cells support inline editing; locked modifications are protected from AI refresh. Click the lock badge to unlock while keeping the current value.
 - Add or remove columns, hide or order columns, and add or remove linked mail manually.
 
 - Each tracked matter can show a progress timeline that combines mail updates with offline progress.
@@ -326,7 +336,7 @@ You can stop at any time and every completed repair is kept. Switching to anothe
 
 - Tags are deduplicated, cleaned, and normalized automatically for every message.
 - Each message keeps at most 25 tags by default (adjustable between 10 and 60); anything beyond the cap is safely trimmed.
-- A one-click cleanup removes orphaned, abnormal, or stale tags while keeping valid tags and your manual edits.
+- A one-click cleanup removes orphaned, abnormal, or stale tags while keeping valid tags and your locked modifications.
 ## 11. Built-In AI Assistant (Copilot)
 
 - Switch between multiple sessions for different topics.
@@ -393,6 +403,6 @@ The organization preference you enter during initial setup is folded into the sc
 - Start small: organize the last 7 days before trying a larger range.
 - Check usage: run the zero-cost estimate before starting.
 - Check key facts: verification codes, links, dates, and identifiers follow the verified result.
-- Keep manual control: every AI result can be corrected by hand and will not be overwritten.
+- Locked fallback: every AI result can be saved as a locked modification and will not be overwritten; unlocking keeps the current displayed value.
 - Back up regularly: export the range you need in the Data Center before cleanup.
 - Remember the safety baseline: cleanup only touches plugin-local storage, and original mail is always safe.

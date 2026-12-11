@@ -64,7 +64,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
     labelKey: "settings.tab.general",
     descKey: "settings.nav.general.desc",
     icon: SlidersHorizontal,
-    keywords: "general appearance theme light dark system language timezone blocked sender auto report display accent color palette custom picker hex 常规 外观 主题 浅色 深色 跟随系统 语言 时区 屏蔽 发件人 自动 简报 显示 忽略 主题色彩 主题色 强调色 颜色 配色 取色卡",
+    keywords: "general appearance theme light dark system language timezone blocked sender auto report display accent color palette custom picker hex 常规 外观 主题 浅色 深色 跟随系统 语言 时区 屏蔽 发件人 自动 简报 显示 忽略 主题色彩 主题色 强调色 颜色 配色 取色卡 assistant permissions auto approve locked modification 智能助手 权限 自动批准 锁定修改 解除锁定",
   },
   {
     id: "accounts",

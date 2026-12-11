@@ -20,7 +20,7 @@ import {
 } from "./microBatchPrompts";
 import { MAX_AI_TAGS_PER_RUN, MAX_TAGS_PER_EMAIL, sanitizeAiGeneratedTags } from "./tagHygiene";
 import { CoreEngineError, advancesGlobalCheckpoint, selectScopedData } from "./scopeFilter";
-import { markFailure, withVision, type RerunSnapshot } from "./runnerState";
+import { markFailure, rerunMetaOf, withVision, type RerunSnapshot } from "./runnerState";
 import {
   LiveEventChainRegistry, buildActiveEventChainsCatalog, buildStandardTagPoolHint, extractSenderOrgKey,
   isSpecificChainToken, isWidePortalOrg, listStandaloneReportNodes, neutralizeFenceMarkers, normalizeTopicKey, stage2AffinityKey,
@@ -28,11 +28,14 @@ import {
 } from "./eventChains";
 import { BbrConcurrencyPool, EndpointPoolDispatcher } from "./bbrConcurrencyPool";
 import {
-  clusterAndPackStage1Batches, dehydrateEmailsInWorker, groupIdenticalBroadcastEmails, packStage2DynamicBatches,
+  clearDehydratedEmailCache, clusterAndPackStage1Batches, clusterAndPackStage1BatchesAsync,
+  dehydrateEmailsInWorker, groupIdenticalBroadcastEmails, groupIdenticalBroadcastEmailsAsync,
+  packStage2DynamicBatches,
 } from "./emailDehydrator";
 import { detectHighComplexityEmail, verifyEmailFactAnchors } from "./factAnchorVerifier";
 import { WriteBehindFlusher } from "./writeBehindFlusher";
 import type { DualRepairSignatures } from "./repairSignature";
+import type { BroadcastCloneGroup } from "./emailDehydrator";
 import { t } from "../i18n";
 import { getRunEpoch, getTaskAbortRegistry } from "./runEpoch";
 const CONCURRENCY = 3;
@@ -56,7 +59,7 @@ function makeBatchId(): string { return `batch_${Date.now()}_${randomHex()}`; }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
-export interface RunnerDeps { store: CleverInboxStore; adapter: MailAdapter; llmOptions?: LLMClientOptions; initialLocale?: LocaleCode; getBootstrapPrompt?: () => string | undefined; getAcceleratorSlots?: () => Promise<readonly ModelSlotConfig[]>; }
+export interface RunnerDeps { store: CleverInboxStore; adapter: MailAdapter; llmOptions?: LLMClientOptions; initialLocale?: LocaleCode; getBootstrapPrompt?: () => string | undefined; getAcceleratorSlots?: () => Promise<readonly ModelSlotConfig[]>; onHeartbeat?: () => void; }
 export interface RunnerRunOptions {
   onProgress?: (event: SyncProgressEvent) => void;
   limitPerAccount?: number;
@@ -69,6 +72,11 @@ export interface RunnerRunOptions {
   scopedEmailIds?: readonly string[];
   onCommittedEmailIds?: (emailIds: readonly string[]) => void;
   signal?: AbortSignal;
+  beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
+  onHeartbeat?: () => void;
+}
+function heartbeatOf(deps: RunnerDeps, opts?: RunnerRunOptions): () => void {
+  return opts?.onHeartbeat ?? deps.onHeartbeat ?? ((): void => undefined);
 }
 export interface RunResult { batchId: string; processedCount: number; failedCount: number; aborted?: boolean; committedEmailIds?: readonly string[]; }
 export async function resolveRequiredSlot(store: CleverInboxStore, slot: SlotName, allowPrimaryFallback: boolean): Promise<ModelSlotConfig> {
@@ -286,6 +294,7 @@ async function runTier1BatchCall(ctx: RunContext, entries: readonly Stage1Entry[
   });
   const started = Date.now();
   let stream;
+  ctx.deps.onHeartbeat?.();
   try {
     stream = await callStreamingNdjsonLLM(slot, messages, {
       ...ctx.deps.llmOptions,
@@ -425,6 +434,7 @@ async function runTier2Single(
   const messages = head !== undefined && typeof head.content === "string"
     ? [{ role: "system" as const, content: head.content.replace("[STAGE2_MICRO_BATCH]", "You are the Tier 2 field extractor for a single item.") }, ...batchMessages.slice(1)]
     : batchMessages;
+  ctx.deps.onHeartbeat?.();
   const stream = await callStreamingNdjsonLLM(slot, messages, {
     ...options,
     ...streamEpochOption(ctx),
@@ -460,6 +470,7 @@ async function runTier2BatchCall(ctx: RunContext, tasks: readonly Stage2BatchTas
     activeEventChains: ctx.activeEventChains,
     standardTagDictionary: ctx.standardTagDictionary,
   });
+  ctx.deps.onHeartbeat?.();
   const stream = await callStreamingNdjsonLLM(slot, messages, {
     ...ctx.deps.llmOptions,
     ...streamEpochOption(ctx),
@@ -887,7 +898,7 @@ async function handleEmailFailure(ctx: RunContext, email: StoredEmail, error: un
   const isRerun = ctx.restore?.has(latest.id) === true;
   if (error instanceof StructuredParseError) {
     const snapshot = ctx.restore?.get(latest.id);
-    if (snapshot !== undefined && (snapshot.items.length > 0 || snapshot.email.status === "tier2_done")) {
+    if (snapshot !== undefined && (snapshot.items.length > 0 || snapshot.meta.status === "tier2_done")) {
       await markFailure(deps.store, latest, error, snapshot);
       return { outcome: "failed" };
     }
@@ -944,6 +955,7 @@ function guardFastTrackItems(ctx: RunContext, plan: Stage2Plan): ExtractedItem[]
 }
 async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: RunnerRunOptions): Promise<RunResult> {
   const deps = ctx.deps;
+  const heartbeat = heartbeatOf(deps, opts);
   let processedCount = 0;
   let failedCount = 0;
   const total = emails.length;
@@ -959,6 +971,8 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
   const flusher = new WriteBehindFlusher(deps.store, {
     expectedEpoch: ctx.expectedEpoch,
     signal: deps.llmOptions?.signal,
+    beforeFlushCommit: opts?.beforeFlushCommit,
+    onHeartbeat: heartbeat,
     onFlushed: (ids) => {
       for (const id of ids) committedEmailIds.add(id);
       try { opts?.onCommittedEmailIds?.(ids); } catch { }
@@ -1175,44 +1189,15 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
   }
 
   // 3) "Wash one, copy many": fold identical broadcast; only primaries reach the model.
-  const needTier1 = prepared.filter((entry) => entry.events === null);
+  let needTier1 = prepared.filter((entry) => entry.events === null);
   if (needTier1.length > 0 && !stopped()) {
-    const byEmailId = new Map(needTier1.map((entry) => [entry.email.id, entry] as const));
-    const groups = groupIdenticalBroadcastEmails(needTier1.map((entry) => entry.promptEmail));
-    const primaries: PreparedEmail[] = [];
-    for (const group of groups) {
-      const primary = byEmailId.get(group.primary.id);
-      if (primary === undefined) continue;
-      primaries.push(primary);
-      if (group.clones.length > 0) cloneEmailsByPrimary.set(primary.email.id, group.clones);
-    }
-    try {
-      const epochActive = getTaskAbortRegistry().isEpochActive(ctx.expectedEpoch);
-      const dehydrated = await dehydrateEmailsInWorker(primaries.map((entry) => entry.promptEmail), {
-        signal: deps.llmOptions?.signal,
-        epoch: epochActive ? ctx.expectedEpoch : undefined,
-      });
-      const bodyById = new Map(dehydrated.map((result) => [result.email.id, result.dehydratedBody] as const));
-      for (const entry of primaries) {
-        const body = bodyById.get(entry.promptEmail.id);
-        if (body !== undefined) entry.promptEmail = { ...entry.promptEmail, cleanMarkdown: body };
-      }
-    } catch (error) {
-      if (isAbortLike(error) || stopped()) {
-        ctx.inFlightStage1.clear();
-        flusher.discard();
-        flusher.dispose();
-        return { batchId: ctx.batchId, processedCount, failedCount, aborted: true, committedEmailIds: [...committedEmailIds] };
-      }
-      throw error;
-    }
-
-    const entryByPromptId = new Map(primaries.map((entry) => [entry.promptEmail.id, entry] as const));
-    const batches: Stage1Entry[][] = clusterAndPackStage1Batches(primaries.map((entry) => entry.promptEmail)).map((batch) =>
-      batch
-        .map((email) => entryByPromptId.get(email.id))
-        .filter((entry): entry is PreparedEmail => entry !== undefined)
-        .map((entry) => ({ email: entry.email, promptEmail: entry.promptEmail, preserve: entry.preserve })));
+    const epochActive = getTaskAbortRegistry().isEpochActive(ctx.expectedEpoch);
+    const abortRun = (): RunResult => {
+      ctx.inFlightStage1.clear();
+      flusher.discard();
+      flusher.dispose();
+      return { batchId: ctx.batchId, processedCount, failedCount, aborted: true, committedEmailIds: [...committedEmailIds] };
+    };
     const stage1Out = new Map<string, Stage1Outcome>();
     const runBatch = async (batch: readonly Stage1Entry[]): Promise<void> => {
       if (stopped() || batch.length === 0) return;
@@ -1242,35 +1227,116 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
         await runBatch(batch);
       }
     };
-    if (batches.length > 0) {
-      const firstBatch = batches[0];
-      let head: readonly Stage1Entry[] = firstBatch ?? [];
-      let rest = batches.slice(1);
-      if (primaries.length > 3 && head.length > 3) {
-        const canary = head.slice(0, 3);
-        const leftover = head.slice(3);
-        head = canary;
-        rest = leftover.length > 0 ? [leftover, ...rest] : rest;
+
+    // Streaming first packet: for a large candidate set, dehydrate and send a
+    // 3-email canary immediately so the first Stage 1 fetch leaves in < 1.5s.
+    // Broadcast de-duplication and cluster packing then run time-sliced on the rest.
+    if (needTier1.length > 200) {
+      const canaryEntries = needTier1.slice(0, 3);
+      try {
+        heartbeat();
+        const canaryDehydrated = await dehydrateEmailsInWorker(canaryEntries.map((entry) => entry.promptEmail), {
+          signal: deps.llmOptions?.signal,
+          epoch: epochActive ? ctx.expectedEpoch : undefined,
+        });
+        const canaryBodyById = new Map(canaryDehydrated.map((result) => [result.email.id, result.dehydratedBody] as const));
+        for (const entry of canaryEntries) {
+          const body = canaryBodyById.get(entry.promptEmail.id);
+          if (body !== undefined) entry.promptEmail = { ...entry.promptEmail, cleanMarkdown: body };
+        }
+        const canaryBatch: Stage1Entry[] = canaryEntries.map((entry) => ({
+          email: entry.email, promptEmail: entry.promptEmail, preserve: entry.preserve,
+        }));
+        await runBatchResilient(canaryBatch);
+        heartbeat();
+      } catch (error) {
+        if (isAbortLike(error) || stopped()) return abortRun();
+        fatalError = error;
+      }
+      needTier1 = needTier1.slice(3);
+    }
+
+    if (fatalError === null && needTier1.length > 0 && !stopped()) {
+      const byEmailId = new Map(needTier1.map((entry) => [entry.email.id, entry] as const));
+      let groups: BroadcastCloneGroup[];
+      try {
+        groups = needTier1.length > 200
+          ? await groupIdenticalBroadcastEmailsAsync(needTier1.map((entry) => entry.promptEmail), {
+            signal: deps.llmOptions?.signal, timeBudgetMs: 18,
+          })
+          : groupIdenticalBroadcastEmails(needTier1.map((entry) => entry.promptEmail));
+      } catch (error) {
+        if (isAbortLike(error) || stopped()) return abortRun();
+        throw error;
+      }
+      const primaries: PreparedEmail[] = [];
+      for (const group of groups) {
+        const primary = byEmailId.get(group.primary.id);
+        if (primary === undefined) continue;
+        primaries.push(primary);
+        if (group.clones.length > 0) cloneEmailsByPrimary.set(primary.email.id, group.clones);
       }
       try {
-        await runBatchResilient(head);
-      } catch (error) {
-        if (isAbortLike(error) || stopped()) { rest = []; }
-        else fatalError = error;
-      }
-      if (fatalError === null && !stopped() && rest.length > 0) {
-        const stage1Pool = new BbrConcurrencyPool({
-          initialConcurrency: Math.min(12, Math.max(1, rest.length)),
-          maxConcurrency: 40,
+        const dehydrated = await dehydrateEmailsInWorker(primaries.map((entry) => entry.promptEmail), {
+          signal: deps.llmOptions?.signal,
+          epoch: epochActive ? ctx.expectedEpoch : undefined,
         });
-        await Promise.all(rest.map((batch) => stage1Pool.run(() => runBatchResilient(batch)).catch((error: unknown) => {
-          if (isAbortLike(error) || stopped()) return;
-          fatalError = error;
-        })));
+        const bodyById = new Map(dehydrated.map((result) => [result.email.id, result.dehydratedBody] as const));
+        for (const entry of primaries) {
+          const body = bodyById.get(entry.promptEmail.id);
+          if (body !== undefined) entry.promptEmail = { ...entry.promptEmail, cleanMarkdown: body };
+        }
+      } catch (error) {
+        if (isAbortLike(error) || stopped()) return abortRun();
+        throw error;
+      }
+
+      const entryByPromptId = new Map(primaries.map((entry) => [entry.promptEmail.id, entry] as const));
+      let packed: StoredEmail[][];
+      try {
+        packed = needTier1.length > 200
+          ? await clusterAndPackStage1BatchesAsync(primaries.map((entry) => entry.promptEmail), {
+            signal: deps.llmOptions?.signal, timeBudgetMs: 18,
+          })
+          : clusterAndPackStage1Batches(primaries.map((entry) => entry.promptEmail));
+      } catch (error) {
+        if (isAbortLike(error) || stopped()) return abortRun();
+        throw error;
+      }
+      const batches: Stage1Entry[][] = packed.map((batch) =>
+        batch
+          .map((email) => entryByPromptId.get(email.id))
+          .filter((entry): entry is PreparedEmail => entry !== undefined)
+          .map((entry) => ({ email: entry.email, promptEmail: entry.promptEmail, preserve: entry.preserve })));
+      if (batches.length > 0) {
+        const firstBatch = batches[0];
+        let head: readonly Stage1Entry[] = firstBatch ?? [];
+        let rest = batches.slice(1);
+        if (primaries.length > 3 && head.length > 3) {
+          const canary = head.slice(0, 3);
+          const leftover = head.slice(3);
+          head = canary;
+          rest = leftover.length > 0 ? [leftover, ...rest] : rest;
+        }
+        try {
+          await runBatchResilient(head);
+        } catch (error) {
+          if (isAbortLike(error) || stopped()) { rest = []; }
+          else fatalError = error;
+        }
+        if (fatalError === null && !stopped() && rest.length > 0) {
+          const stage1Pool = new BbrConcurrencyPool({
+            initialConcurrency: Math.min(12, Math.max(1, rest.length)),
+            maxConcurrency: 40,
+          });
+          await Promise.all(rest.map((batch) => stage1Pool.run(() => runBatchResilient(batch)).catch((error: unknown) => {
+            if (isAbortLike(error) || stopped()) return;
+            fatalError = error;
+          })));
+        }
       }
     }
-  }
-  if (fatalError === null && !stopped()) dispatchStage2(true);
+  }  if (fatalError === null && !stopped()) dispatchStage2(true);
   await Promise.all(stage2Runs);
   if (fatalError !== null) {
     flusher.discard();
@@ -1306,6 +1372,9 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
   return { batchId: ctx.batchId, processedCount, failedCount, committedEmailIds: [...committedEmailIds] };
 }export async function runSyncNew(deps: RunnerDeps, opts?: RunnerRunOptions): Promise<RunResult> {
   const { store, adapter } = deps;
+  const runnerDeps: RunnerDeps = opts?.onHeartbeat === undefined
+    ? deps
+    : { ...deps, onHeartbeat: opts.onHeartbeat, llmOptions: { ...(deps.llmOptions ?? {}), onHeartbeat: opts.onHeartbeat } };
   const batchId = makeBatchId();
   const config = await store.getConfig(deps.initialLocale);
   const blockedIds = await store.getTombstoneIdSet();
@@ -1314,7 +1383,7 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
   const chainMatcher = await buildActiveChainMatcher(store);
   const standardTagPool = await buildStandardTagPoolHint(store, config);
   const ctx: RunContext = {
-    deps, config, batchId,
+    deps: runnerDeps, config, batchId,
     nowIso: new Date().toISOString(),
     stage1Directive: policies.stage1_screening.source === "default" ? undefined : policies.stage1_screening.directive,
     stage2Directive: policies.stage2_extraction.source === "default" ? undefined : policies.stage2_extraction.directive,
@@ -1342,7 +1411,11 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
         && !email.isIgnored && email.errorCode === undefined && !blockedIds.has(email.id))
       .map((email) => ({ ...email, syncBatchId: batchId }));
     if (resumable.length > 0) await store.emails.bulkPut(resumable);
-    return runQueue(ctx, resumable, opts);
+    try {
+      return await runQueue(ctx, resumable, opts);
+    } finally {
+      clearDehydratedEmailCache();
+    }
   }
 
   const queued = new Map<string, StoredEmail>();
@@ -1418,10 +1491,51 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
   }
   return runQueue(ctx, [...queued.values()], opts);
 }
+async function restoreRerunSnapshots(
+  store: CleverInboxStore,
+  restore: ReadonlyMap<string, RerunSnapshot>,
+  blockedIds: ReadonlySet<string>,
+): Promise<void> {
+  const entries = [...restore.entries()];
+  for (let offset = 0; offset < entries.length; offset += 500) {
+    const slice = entries.slice(offset, offset + 500);
+    const ids = slice.map(([emailId]) => emailId);
+    const latestRows = await store.emails.bulkGet(ids);
+    const latestById = new Map<string, StoredEmail>();
+    for (let index = 0; index < ids.length; index += 1) {
+      const latest = latestRows[index];
+      const emailId = ids[index];
+      if (latest !== undefined && emailId !== undefined) latestById.set(emailId, latest);
+    }
+    const toRestore: { id: string; latest: StoredEmail; snapshot: RerunSnapshot }[] = [];
+    for (const [emailId, snapshot] of slice) {
+      const latest = latestById.get(emailId);
+      if (latest === undefined) continue;
+      if (latest.status === "tier2_done" && latest.errorCode === undefined) continue;
+      if (blockedIds.has(emailId)) continue;
+      toRestore.push({ id: emailId, latest, snapshot });
+    }
+    if (toRestore.length === 0) continue;
+    await store.emails.bulkPut(toRestore.map(({ latest, snapshot }) => ({ ...latest, ...snapshot.meta })));
+    const restoreIds = toRestore.map((entry) => entry.id);
+    const items = toRestore.flatMap((entry) => entry.snapshot.items);
+    await store.transaction("rw", store.items, async () => {
+      await store.items.where("emailId").anyOf(restoreIds).delete();
+      if (items.length > 0) await store.items.bulkPut(items);
+    });
+  }
+}
+
 export async function runRerunAI(deps: RunnerDeps, emailIds: readonly string[], opts?: RunnerRunOptions): Promise<RunResult> {
-  const effectiveDeps: RunnerDeps = opts?.signal === undefined
-    ? deps
-    : { ...deps, llmOptions: { ...(deps.llmOptions ?? {}), signal: opts.signal } };
+  const effectiveDeps: RunnerDeps = {
+    ...deps,
+    onHeartbeat: opts?.onHeartbeat ?? deps.onHeartbeat,
+    llmOptions: {
+      ...(deps.llmOptions ?? {}),
+      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+      ...(opts?.onHeartbeat === undefined ? {} : { onHeartbeat: opts.onHeartbeat }),
+    },
+  };
   const { store } = effectiveDeps;
   const batchId = makeBatchId();
   const config = await store.getConfig(deps.initialLocale);
@@ -1429,53 +1543,76 @@ export async function runRerunAI(deps: RunnerDeps, emailIds: readonly string[], 
   const restore = new Map<string, RerunSnapshot>();
   const blockedIds = await store.getTombstoneIdSet();
   const expectedEpoch = opts?.expectedEpoch ?? getRunEpoch();
-  for (const emailId of new Set(emailIds)) {
-    if (blockedIds.has(emailId)) continue;
-    const email = await store.emails.get(emailId);
-    if (email === undefined) continue;
-    const previousItems = await store.items.where("emailId").equals(email.id).toArray();
-    if (previousItems.length > 0 || email.status === "tier2_done" || email.status === "tier1_done") restore.set(email.id, { email, items: previousItems });
-    const reset: StoredEmail = { ...email, syncBatchId: batchId, status: email.status === "tier1_done" && email.errorCode !== undefined ? "tier1_done" : "fetched",
-      errorCode: undefined, errorMsg: undefined, isIgnored: email.isIgnored || isSenderBlocked(email.sender, config.global.blocked_senders) };
-    emails.push(reset);
-  }
-  const policies = await store.listPromptPolicies();
-  const chainMatcher = await buildActiveChainMatcher(store);
-  const standardTagPool = await buildStandardTagPoolHint(store, config);
-  const ctx: RunContext = {
-    deps: effectiveDeps, config, batchId, restore,
-    nowIso: new Date().toISOString(),
-    stage1Directive: policies.stage1_screening.source === "default" ? undefined : policies.stage1_screening.directive,
-    stage2Directive: policies.stage2_extraction.source === "default" ? undefined : policies.stage2_extraction.directive,
-    bootstrapPrompt: deps.getBootstrapPrompt?.(),
-    activeEventChains: await buildActiveEventChainsCatalog(store),
-    standardTagPool,
-    standardTagDictionary: buildStandardTagDictionary(standardTagPool.split(",").map((tag) => tag.trim()).filter((tag) => tag.length > 0)),
-    inFlightStage1: new Map<string, Tier1AtomicEvent[]>(),
-    dualSignatures: opts?.dualSignatures,
-    endpointDispatcher: undefined,
-    repairSignature: opts?.repairSignature,
-    expectedEpoch,
-    registry: await LiveEventChainRegistry.load(store),
-    projectEmailIds: opts?.projectEmailIds ?? new Set<string>(),
-    resolveProjectForEmail: opts?.resolveProjectForEmail,
-    activeChainEmailIds: chainMatcher.emailIds,
-    activeChainEntries: chainMatcher.entries,
-  };
-  const result = await runQueue(ctx, emails, opts);
-  if (effectiveDeps.llmOptions?.signal?.aborted === true && getRunEpoch() === expectedEpoch) {
-    for (const [emailId, snapshot] of restore) {
-      const latest = await store.emails.get(emailId);
-      if (latest === undefined) continue;
-      if (latest.status === "tier2_done" && latest.errorCode === undefined) continue;
-      if (!(await isEmailStillAlive(store, emailId))) continue;
-      await store.saveEmailItems(emailId, snapshot.items);
-      await store.emails.put(snapshot.email);
+  const heartbeat = heartbeatOf(effectiveDeps, opts);
+  const signal = effectiveDeps.llmOptions?.signal;
+  const shouldStop = (): boolean => signal?.aborted === true || getRunEpoch() !== expectedEpoch;
+  try {
+    const uniqueIds = [...new Set(emailIds)].filter((emailId) => !blockedIds.has(emailId));
+    for (let offset = 0; offset < uniqueIds.length; offset += 500) {
+      if (shouldStop()) break;
+      heartbeat();
+      const chunk = uniqueIds.slice(offset, offset + 500);
+      const [rows, itemRows] = await Promise.all([
+        store.emails.bulkGet(chunk),
+        store.items.where("emailId").anyOf(chunk).toArray(),
+      ]);
+      heartbeat();
+      const itemsById = new Map<string, ExtractedItem[]>();
+      for (const item of itemRows) {
+        const bucket = itemsById.get(item.emailId);
+        if (bucket === undefined) itemsById.set(item.emailId, [item]);
+        else bucket.push(item);
+      }
+      for (let index = 0; index < chunk.length; index += 1) {
+        const email = rows[index];
+        if (email === undefined) continue;
+        const previousItems = itemsById.get(email.id) ?? [];
+        if (previousItems.length > 0 || email.status === "tier2_done" || email.status === "tier1_done") {
+          restore.set(email.id, { meta: rerunMetaOf(email), items: previousItems });
+        }
+        const reset: StoredEmail = {
+          ...email,
+          syncBatchId: batchId,
+          status: email.status === "tier1_done" && email.errorCode !== undefined ? "tier1_done" : "fetched",
+          errorCode: undefined,
+          errorMsg: undefined,
+          isIgnored: email.isIgnored || isSenderBlocked(email.sender, config.global.blocked_senders),
+        };
+        emails.push(reset);
+      }
     }
+    const policies = await store.listPromptPolicies();
+    const chainMatcher = await buildActiveChainMatcher(store);
+    const standardTagPool = await buildStandardTagPoolHint(store, config);
+    const ctx: RunContext = {
+      deps: effectiveDeps, config, batchId, restore,
+      nowIso: new Date().toISOString(),
+      stage1Directive: policies.stage1_screening.source === "default" ? undefined : policies.stage1_screening.directive,
+      stage2Directive: policies.stage2_extraction.source === "default" ? undefined : policies.stage2_extraction.directive,
+      bootstrapPrompt: deps.getBootstrapPrompt?.(),
+      activeEventChains: await buildActiveEventChainsCatalog(store),
+      standardTagPool,
+      standardTagDictionary: buildStandardTagDictionary(standardTagPool.split(",").map((tag) => tag.trim()).filter((tag) => tag.length > 0)),
+      inFlightStage1: new Map<string, Tier1AtomicEvent[]>(),
+      dualSignatures: opts?.dualSignatures,
+      endpointDispatcher: undefined,
+      repairSignature: opts?.repairSignature,
+      expectedEpoch,
+      registry: await LiveEventChainRegistry.load(store),
+      projectEmailIds: opts?.projectEmailIds ?? new Set<string>(),
+      resolveProjectForEmail: opts?.resolveProjectForEmail,
+      activeChainEmailIds: chainMatcher.emailIds,
+      activeChainEntries: chainMatcher.entries,
+    };
+    const result = await runQueue(ctx, emails, opts);
+    if (signal?.aborted === true && getRunEpoch() === expectedEpoch) {
+      await restoreRerunSnapshots(store, restore, blockedIds);
+    }
+    return result;
+  } finally {
+    clearDehydratedEmailCache();
   }
-  return result;
-}
-interface CompactItem {
+}interface CompactItem {
   id: string; ruleId: string | null; ruleName: string | null; fixedBriefingPrefix: boolean;
   receivedAt: number; sender: string; title: string; summary: string;
   reason: string; importanceScore: number; deadline: string | null; actionUrl: string | null;

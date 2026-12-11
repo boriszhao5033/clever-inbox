@@ -1,18 +1,19 @@
-import { MAX_EVENT_CHAIN_NODES, inspectAndCleanStoreTags, isEventChainNodeLimitError, normalizeTopicKey, sanitizeEditableDirective, uiT } from "../../index";
+import { MAX_EVENT_CHAIN_NODES, PROMPT_STAGE_IDS, inspectAndCleanStoreTags, isCanonicalEventStage, isEventChainNodeLimitError, normalizeTopicKey, sanitizeEditableDirective, sanitizeEmailTags, uiT } from "../../index";
 import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig } from "../../index";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store } from "../services/runtime";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "../services/runtimeSupport";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
-import { getOverridesSnapshot, pruneOrphanOverrides } from "../state/manualOverrideStore";
+import { applyEmailLockedModification, getEmailOverride, getOverridesSnapshot, pruneOrphanOverrides, releaseEmailLockedModification, type EmailLockedModificationChanges } from "../state/manualOverrideStore";
 import { uiActions } from "../state/uiStore";
+import { acknowledgeRadarEntries, restoreRadarEntries } from "../state/radarStore";
 import { memoryActions, type MemoryNote } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
 import { revertChatDeltaById, undoLastUiDataRepair, type RecordChatTurnDeltaInput } from "../services/chatDeltaService";
 import type { ReprocessResult } from "../services/reprocessService";
-import { deleteProposalSnapshot, getProposalSnapshot, sanitizeMemoryScope, sanitizeOrganizeProjectTableArgs, VALID_EVENT_CHAIN_ACTIONS } from "./copilotToolRunner";
+import { deleteProposalSnapshot, getProposalSnapshot, sanitizeMemoryScope, sanitizeOrganizeProjectTableArgs, sanitizeProposeLockedEditsArgs, VALID_EVENT_CHAIN_ACTIONS } from "./copilotToolRunner";
 
 const inFlightProposalIds = new Set<string>();
 
@@ -160,7 +161,11 @@ function applyMemory(proposal: ToolProposal): Partial<ToolProposal> {
     resultNote: result.note.title,
   };
 }
-async function applyCleanup(proposal: ToolProposal, locale: LocaleCode): Promise<Partial<ToolProposal>> {
+async function applyCleanup(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
   let filter = asCleanupFilter(proposal.payload["filter"]);
   const mode: CleanupMode = proposal.payload["mode"] === "tombstone_clear" ? "tombstone_clear" : "hard_clear";
   const memorySnapshot = getProposalSnapshot(proposal.id);
@@ -178,7 +183,41 @@ async function applyCleanup(proposal: ToolProposal, locale: LocaleCode): Promise
       };
     }
   }
-  const { executeLocalCleanup } = await import("../services/localCleanupEngine");
+  const { planLocalCleanup, executeLocalCleanup } = await import("../services/localCleanupEngine");
+  const [allEmails, allItems, config] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+  const plan = planLocalCleanup({ emails: allEmails, items: allItems, config, overrides: getOverridesSnapshot(), filter });
+  const explicitSet = explicitEmailIds === undefined ? null : new Set(explicitEmailIds);
+  const targetEmails = explicitSet === null ? plan.matchedEmails : plan.matchedEmails.filter((email) => explicitSet.has(email.id));
+  const targetIds = targetEmails.map((email) => email.id);
+  if (targetIds.length > 2000) {
+    deleteProposalSnapshot(proposal.id);
+    return { resultNote: uiT(locale, "tool.cleanupTooLarge") };
+  }
+  if (targetIds.length === 0) {
+    deleteProposalSnapshot(proposal.id);
+    return { status: "applied", undoData: { deletedEmails: 0, deletedItems: 0, tombstonesWritten: 0 }, resultNote: uiT(locale, "tool.cleanupAppliedZero") };
+  }
+  const { captureCleanupRecycleSnapshot } = await import("../services/cleanupRecycleService");
+  const recycle = await captureCleanupRecycleSnapshot({
+    store,
+    proposalId: proposal.id,
+    deltaId: "",
+    emailIds: targetIds,
+    mode,
+    tombstoneEmailIds: mode === "tombstone_clear" ? targetIds : [],
+  });
+  let deltaId: string | null = null;
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    deltaId = await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Clear local cache",
+      captureRulesConfig: true,
+      affectedEmailIds: targetIds,
+      cleanupRecycleSnapshotId: recycle.id,
+    });
+  }
+  if (deltaId !== null) await store.putCleanupRecycleSnapshot({ ...recycle, deltaId });
   const result = await executeLocalCleanup({ filter, explicitEmailIds, mode, source: "ai" });
   deleteProposalSnapshot(proposal.id);
   const resultNote = result.deletedEmails === 0
@@ -192,6 +231,8 @@ async function applyCleanup(proposal: ToolProposal, locale: LocaleCode): Promise
       deletedEmails: result.deletedEmails,
       deletedItems: result.deletedItems,
       tombstonesWritten: result.tombstonesWritten,
+      recycleSnapshotId: recycle.id,
+      ...(deltaId !== null ? { deltaId } : {}),
     },
     resultNote,
   };
@@ -315,10 +356,15 @@ async function applyEventChainUpdate(
   const config: RulesConfig = { ...previousConfig, global: { ...previousConfig.global } };
   const language = config.global.output_language;
   let applied = 0;
-  let limitHit = false;
+  let atomicError: unknown = null;
+  try {
+    await store.transaction(
+      "rw",
+      [store.config, store.emails, store.items, store.event_chains, store.event_nodes],
+      async () => {
   for (const operation of operations) {
     const action = asString(operation["action"]);
-    try {
+    {
     if (action === "set_chain_mode") {
       const rawMode = asString(operation["mode"]).trim();
       if (rawMode !== "auto" && rawMode !== "update_only") continue;
@@ -545,15 +591,23 @@ async function applyEventChainUpdate(
       await service.cleanJunkEventChains(store, chainIds.length > 0 ? chainIds : undefined);
       applied += 1;
     }
-    } catch (error) {
-      if (isEventChainNodeLimitError(error)) {
-        limitHit = true;
-        break;
-      }
-      throw error;
     }
   }
-  await service.reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: language });
+      },
+    );
+  } catch (error) {
+    atomicError = error;
+  }
+  if (atomicError === null) {
+    await service.reconcileEventChains(store, { projects: getProjectsSnapshot(), outputLanguage: language });
+  }
+  if (atomicError !== null) {
+    projectActions.replaceAllProjects(previousProjects);
+    const resultNote = isEventChainNodeLimitError(atomicError)
+      ? uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES })
+      : uiT(locale, "tool.eventChainRolledBack");
+    return { resultNote };
+  }
   return {
     status: "applied",
     undoData: {
@@ -562,10 +616,329 @@ async function applyEventChainUpdate(
       previousProjects,
       previousRulesConfig: previousConfig,
     },
-    resultNote: limitHit
-      ? uiT(locale, "chains.nodeLimitReached", { limit: MAX_EVENT_CHAIN_NODES })
-      : uiT(locale, "tool.eventChainOps", { count: applied }),
+    resultNote: uiT(locale, "tool.eventChainOps", { count: applied }),
   };
+}
+
+interface GovernanceApplyOperation {
+  action: "set_ignored" | "acknowledge_radar";
+  emailIds: string[];
+  itemIds: string[];
+  ignored: boolean;
+  acknowledged: boolean;
+}
+
+function asGovernanceOperations(value: unknown): GovernanceApplyOperation[] {
+  if (!Array.isArray(value)) return [];
+  const output: GovernanceApplyOperation[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    const action = asString(entry["action"]);
+    if (action !== "set_ignored" && action !== "acknowledge_radar") continue;
+    output.push({
+      action,
+      emailIds: stringList(entry["emailIds"]),
+      itemIds: stringList(entry["itemIds"]),
+      ignored: entry["ignored"] !== false,
+      acknowledged: entry["acknowledged"] !== false,
+    });
+  }
+  return output;
+}
+
+async function applyEmailGovernance(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const operations = asGovernanceOperations(proposal.payload["operations"]);
+  if (operations.length === 0) return { resultNote: uiT(locale, "tool.emailGovernanceEmpty") };
+  const affectedEmailIds = new Set<string>();
+  let radarTouched = false;
+  for (const operation of operations) {
+    if (operation.action === "set_ignored") for (const emailId of operation.emailIds) affectedEmailIds.add(emailId);
+    if (operation.action === "acknowledge_radar") radarTouched = true;
+  }
+  let deltaId: string | null = null;
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    deltaId = await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply mail governance",
+      ...(affectedEmailIds.size > 0 ? { affectedEmailIds: [...affectedEmailIds] } : {}),
+      ...(radarTouched ? { captureRadarDismissed: true } : {}),
+    });
+  }
+  let applied = 0;
+  for (const operation of operations) {
+    if (operation.action === "set_ignored") {
+      if (operation.emailIds.length > 0) {
+        await engine.setIgnored({ emailIds: [...operation.emailIds] }, operation.ignored);
+        applied += operation.emailIds.length;
+      }
+      continue;
+    }
+    const ids = [...new Set([...operation.emailIds, ...operation.itemIds])];
+    if (ids.length === 0) continue;
+    if (operation.acknowledged) acknowledgeRadarEntries(ids);
+    else restoreRadarEntries(ids);
+  }
+  return {
+    status: "applied",
+    undoData: { ...(deltaId !== null ? { deltaId } : {}), applied },
+    resultNote: uiT(locale, "tool.emailGovernanceApplied", { emails: applied }),
+  };
+}
+
+async function applyProjectManage(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const rawOperations = proposal.payload["operations"];
+  const operations = Array.isArray(rawOperations) ? rawOperations.filter((entry): entry is Record<string, unknown> => isRecord(entry)) : [];
+  if (operations.length === 0) return { resultNote: uiT(locale, "tool.projectManageEmpty") };
+  const previousProjects = getProjectsSnapshot();
+  const previousEventChains = await store.event_chains.toArray();
+  const hasDelete = operations.some((operation) => asString(operation["action"]) === "delete_project");
+  let deltaId: string | null = null;
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    deltaId = await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply project management",
+      captureProjects: true,
+      ...(hasDelete ? { captureEventChains: true } : {}),
+    });
+  }
+  let applied = 0;
+  for (const operation of operations) {
+    const action = asString(operation["action"]);
+    if (action === "create_project") {
+      const manualStageRaw = operation["manualStage"];
+      const manualStage = manualStageRaw === undefined ? undefined : (isCanonicalEventStage(manualStageRaw) ? manualStageRaw : null);
+      const color = asString(operation["color"]).trim();
+      projectActions.createProject({
+        name: asString(operation["name"], "Project"),
+        description: asString(operation["description"]),
+        setName: asString(operation["setName"]),
+        linkedRuleIds: stringList(operation["linkedRuleIds"]),
+        keywordFilters: stringList(operation["keywordFilters"]),
+        ...(color.length > 0 ? { color } : {}),
+        ...(manualStage !== undefined ? { manualStage } : {}),
+        ...(asString(operation["manualStatusLabel"]).trim().length > 0 ? { manualStatusLabel: asString(operation["manualStatusLabel"]) } : {}),
+      });
+      applied += 1;
+      continue;
+    }
+    const projectId = asString(operation["projectId"]).trim();
+    if (projectId.length === 0) continue;
+    if (action === "update_project") {
+      const changes: Partial<Omit<TrackedProject, "id">> = {};
+      const name = asString(operation["name"]).trim();
+      if (name.length > 0) changes.name = name;
+      if (operation["setName"] !== undefined) changes.setName = asString(operation["setName"]);
+      if (operation["description"] !== undefined) changes.description = asString(operation["description"]);
+      if (operation["keywordFilters"] !== undefined) changes.keywordFilters = stringList(operation["keywordFilters"]);
+      if (operation["linkedRuleIds"] !== undefined) changes.linkedRuleIds = stringList(operation["linkedRuleIds"]);
+      if (operation["color"] !== undefined) {
+        const color = asString(operation["color"]).trim();
+        changes.color = color.length > 0 ? color : undefined;
+      }
+      if (operation["manualStage"] !== undefined) {
+        const stage = operation["manualStage"];
+        changes.manualStage = isCanonicalEventStage(stage) ? stage : null;
+      }
+      if (operation["manualStatusLabel"] !== undefined) changes.manualStatusLabel = asString(operation["manualStatusLabel"]);
+      projectActions.updateProject(projectId, changes);
+      applied += 1;
+      continue;
+    }
+    if (action === "set_project_ignored") {
+      projectActions.setProjectIgnored(projectId, operation["ignored"] !== false);
+      applied += 1;
+      continue;
+    }
+    if (action === "delete_project") {
+      const chains = await store.event_chains.toArray();
+      const detached = chains
+        .filter((chain) => chain.projectId === projectId)
+        .map((chain) => ({ ...chain, projectId: null, updatedAt: Date.now() }));
+      if (detached.length > 0) await store.event_chains.bulkPut(detached);
+      projectActions.deleteProject(projectId);
+      applied += 1;
+      continue;
+    }
+    if (action === "bind_or_exclude_emails") {
+      for (const emailId of stringList(operation["includeEmailIds"])) projectActions.includeEmail(projectId, emailId);
+      for (const emailId of stringList(operation["removeIncludedEmailIds"])) projectActions.removeIncludedEmail(projectId, emailId);
+      for (const emailId of stringList(operation["excludeEmailIds"])) projectActions.excludeEmail(projectId, emailId);
+      for (const emailId of stringList(operation["removeExcludedEmailIds"])) projectActions.removeExcludedEmail(projectId, emailId);
+      applied += 1;
+    }
+  }
+  return {
+    status: "applied",
+    undoData: {
+      ...(deltaId !== null ? { deltaId } : {}),
+      previousProjects,
+      previousEventChainsJson: JSON.stringify(previousEventChains),
+      applied,
+    },
+    resultNote: uiT(locale, "tool.projectManageApplied", { count: applied }),
+  };
+}
+
+async function applyWorkspacePreferences(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const rawChanges = proposal.payload["changes"];
+  const changes = Array.isArray(rawChanges) ? rawChanges.filter((entry): entry is Record<string, unknown> => isRecord(entry)) : [];
+  if (changes.length === 0) return { resultNote: uiT(locale, "tool.preferenceNoChange") };
+  let deltaId: string | null = null;
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    deltaId = await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply workspace preferences",
+      captureUiPrefs: true,
+    });
+  }
+  let applied = 0;
+  for (const change of changes) {
+    const key = asString(change["key"]);
+    const after = asString(change["after"]);
+    if (key === "theme" && (after === "light" || after === "dark" || after === "system")) {
+      uiActions.setTheme(after);
+      applied += 1;
+      continue;
+    }
+    if (key === "accentColor" && after.length > 0) {
+      uiActions.setAccentColor(after);
+      applied += 1;
+      continue;
+    }
+    if (key === "autoReportOnStartup") {
+      uiActions.setAutoReportOnStartup(after === "true");
+      applied += 1;
+      continue;
+    }
+    if (key === "ignoredDisplayMode" && (after === "collapsed" || after === "hidden")) {
+      uiActions.setIgnoredDisplayMode(after);
+      applied += 1;
+    }
+  }
+  return {
+    status: "applied",
+    undoData: {
+      ...(deltaId !== null ? { deltaId } : {}),
+      changes: changes.map((change) => ({ key: asString(change["key"]), before: asString(change["before"]), after: asString(change["after"]) })),
+      applied,
+    },
+    resultNote: uiT(locale, "tool.preferenceApplied", { count: applied }),
+  };
+}
+
+async function applyWorkspaceMaintenance(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const action = asString(proposal.payload["action"]);
+  const canRecord = options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined;
+  if (action === "remove_blocked_reimport") {
+    const emailIds = stringList(proposal.payload["emailIds"]);
+    if (emailIds.length === 0) return { resultNote: uiT(locale, "tool.maintenanceEmpty") };
+    let deltaId: string | null = null;
+    if (canRecord) {
+      deltaId = await recordProposalDelta({
+        sessionId: options.sessionId as string,
+        turnId: options.turnId as string,
+        label: "Remove blocked re-import records",
+        captureTombstones: true,
+        captureSyncRewinds: true,
+      });
+    }
+    const removed = await store.deleteTombstones(emailIds);
+    return {
+      status: "applied",
+      undoData: { ...(deltaId !== null ? { deltaId } : {}), removed },
+      resultNote: uiT(locale, "tool.maintenanceRemoved", { count: removed }),
+    };
+  }
+  if (action === "clear_all_blocked_reimport") {
+    let deltaId: string | null = null;
+    if (canRecord) {
+      deltaId = await recordProposalDelta({
+        sessionId: options.sessionId as string,
+        turnId: options.turnId as string,
+        label: "Clear all blocked re-import records",
+        captureTombstones: true,
+        captureSyncRewinds: true,
+      });
+    }
+    const before = await store.tombstones.count();
+    await store.clearAllTombstones();
+    return {
+      status: "applied",
+      undoData: { ...(deltaId !== null ? { deltaId } : {}), removed: before },
+      resultNote: uiT(locale, "tool.maintenanceCleared", { count: before }),
+    };
+  }
+  if (action === "set_checkpoint_pinned") {
+    const checkpointId = asString(proposal.payload["checkpointId"]).trim();
+    if (checkpointId.length === 0) return { resultNote: uiT(locale, "tool.maintenanceCheckpointMissing") };
+    const checkpoint = await store.getCheckpoint(checkpointId);
+    if (checkpoint === undefined) return { resultNote: uiT(locale, "tool.maintenanceCheckpointMissing") };
+    const previousPinned = checkpoint.pinned === true;
+    const pinned = proposal.payload["pinned"] === true;
+    let deltaId: string | null = null;
+    if (canRecord) {
+      deltaId = await recordProposalDelta({
+        sessionId: options.sessionId as string,
+        turnId: options.turnId as string,
+        label: "Change checkpoint lock",
+        checkpointPin: { id: checkpointId, pinned: previousPinned },
+      });
+    }
+    await store.setCheckpointPinned(checkpointId, pinned);
+    return {
+      status: "applied",
+      undoData: { ...(deltaId !== null ? { deltaId } : {}), checkpointId, previousPinned, pinned },
+      resultNote: uiT(locale, pinned ? "tool.maintenancePinned" : "tool.maintenanceUnpinned"),
+    };
+  }
+  if (action === "restore_checkpoint") {
+    const checkpointId = asString(proposal.payload["checkpointId"]).trim();
+    if (checkpointId.length === 0) return { resultNote: uiT(locale, "tool.maintenanceCheckpointMissing") };
+    let deltaId: string | null = null;
+    if (canRecord) {
+      deltaId = await recordProposalDelta({
+        sessionId: options.sessionId as string,
+        turnId: options.turnId as string,
+        label: "Restore workspace checkpoint",
+        capturePrompts: PROMPT_STAGE_IDS,
+        captureBootstrap: true,
+        captureConfig: true,
+        captureMemories: true,
+        captureProjects: true,
+        captureEventChains: true,
+        captureAccountDates: true,
+        captureUiPrefs: true,
+      });
+    }
+    const { restoreGlobalCheckpoint } = await import("../services/checkpointService");
+    await restoreGlobalCheckpoint(checkpointId);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("ci:prompt-policy-updated"));
+    return {
+      status: "applied",
+      undoData: { ...(deltaId !== null ? { deltaId } : {}), checkpointId },
+      resultNote: uiT(locale, "tool.maintenanceRestored"),
+    };
+  }
+  return { resultNote: uiT(locale, "tool.maintenanceUnsupported") };
 }
 
 async function applyDataRepair(
@@ -772,6 +1145,89 @@ export async function rerunSelectedEmailAfterPromptUpdate(params: {
   return forceReprocessEmail(params.emailId, params.locale);
 }
 
+function enforceWriteLimits(proposal: ToolProposal, locale: LocaleCode): string | null {
+  const payload = proposal.payload;
+  if (proposal.tool === "propose_rule_patch") {
+    const patch = payload["patch"];
+    const operations = isRecord(patch) && Array.isArray(patch["operations"]) ? patch["operations"] : [];
+    if (operations.length > 50) return uiT(locale, "tool.writeLimitExceeded");
+  } else if (proposal.tool === "generate_custom_report") {
+    if (asString(payload["customInstruction"]).length > 4000) return uiT(locale, "tool.writeLimitExceeded");
+  } else if (proposal.tool === "organize_project_table") {
+    const columns = Array.isArray(payload["columns"]) ? payload["columns"] : [];
+    const rows = Array.isArray(payload["rows"]) ? payload["rows"] : [];
+    if (columns.length > 30 || rows.length > 300) return uiT(locale, "tool.writeLimitExceeded");
+  } else if (proposal.tool === "propose_prompt_update") {
+    if ((proposal.updates?.length ?? 0) > 10) return uiT(locale, "tool.writeLimitExceeded");
+  } else if (proposal.tool === "propose_locked_edits") {
+    const operations = Array.isArray(payload["operations"]) ? payload["operations"] : [];
+    if (operations.length > 200) return uiT(locale, "tool.writeLimitExceeded");
+  } else if (proposal.tool === "propose_project_manage") {
+    const operations = Array.isArray(payload["operations"]) ? payload["operations"] : [];
+    if (operations.length > 20) return uiT(locale, "tool.writeLimitExceeded");
+  } else if (proposal.tool === "propose_workspace_maintenance") {
+    const action = asString(payload["action"]);
+    const emailIds = Array.isArray(payload["emailIds"]) ? payload["emailIds"] : [];
+    const tombstoneCount = typeof payload["tombstoneCount"] === "number" ? payload["tombstoneCount"] : 0;
+    if (action === "remove_blocked_reimport" && emailIds.length > 500) return uiT(locale, "tool.writeLimitExceeded");
+    if (action === "clear_all_blocked_reimport" && tombstoneCount > 2000) return uiT(locale, "tool.writeLimitExceeded");
+  }
+  return null;
+}
+
+async function applyLockedEdits(
+  proposal: ToolProposal,
+  locale: LocaleCode,
+  options: ApplyProposalOptions,
+): Promise<Partial<ToolProposal>> {
+  const rawOperations = proposal.payload["operations"];
+  const sanitized = sanitizeProposeLockedEditsArgs({ items: rawOperations });
+  if (sanitized.error === "too_many") return { resultNote: uiT(locale, "tool.writeLimitExceeded") };
+  if (sanitized.items.length === 0) return { resultNote: uiT(locale, "tool.lockedEditsEmpty") };
+  const emailIds = sanitized.items.filter((item) => item.targetType === "email").map((item) => item.emailId);
+  let deltaId: string | null = null;
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    deltaId = await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply locked modification",
+      ...(emailIds.length > 0 ? { affectedEmailIds: emailIds } : {}),
+      captureProjects: true,
+    });
+  }
+  let applied = 0;
+  for (const item of sanitized.items) {
+    if (item.targetType === "email") {
+      if (item.mode === "unlock") {
+        await releaseEmailLockedModification(store, item.emailId);
+        applied += 1;
+        continue;
+      }
+      const existing = getEmailOverride(item.emailId);
+      const changes: EmailLockedModificationChanges = {};
+      if (item.ruleId !== undefined) changes.ruleId = item.ruleId;
+      if (item.extraTags !== undefined) changes.extraTags = sanitizeEmailTags(item.extraTags, { reservedKeys: item.ruleId !== null && item.ruleId !== undefined ? [item.ruleId] : [] });
+      if (item.priority !== undefined) changes.priority = item.priority;
+      if (item.title !== undefined) changes.title = item.title;
+      if (item.summary !== undefined) changes.summary = item.summary;
+      if (item.fields !== undefined) changes.fields = { ...(existing?.fields ?? {}), ...item.fields };
+      const result = await applyEmailLockedModification(store, item.emailId, changes);
+      if (result !== null) applied += 1;
+      continue;
+    }
+    if (item.mode === "unlock") {
+      projectActions.unlockCell(item.projectId, item.rowId, item.colKey);
+    } else {
+      projectActions.lockCell(item.projectId, item.rowId, item.colKey, item.value);
+    }
+    applied += 1;
+  }
+  return {
+    status: "applied",
+    undoData: { ...(deltaId !== null ? { deltaId } : {}), applied },
+    resultNote: uiT(locale, "tool.lockedEditsApplied", { count: applied }),
+  };
+}
 export async function applyProposal(
   proposal: ToolProposal,
   locale: LocaleCode,
@@ -786,12 +1242,27 @@ export async function applyProposal(
   };
   const canRecord = options.recordDelta !== false && sessionId !== undefined && turnId !== undefined;
   try {
+    const limitNote = enforceWriteLimits(proposal, locale);
+    if (limitNote !== null) {
+      patch({ resultNote: limitNote });
+      return;
+    }
     if (proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update") {
       patch(await applyPromptUpdate(proposal, locale, options));
     } else if (proposal.kind === "event_chain_update" || proposal.tool === "propose_event_chain_update") {
       patch(await applyEventChainUpdate(proposal, locale, options));
+    } else if (proposal.kind === "email_governance" || proposal.tool === "propose_email_governance") {
+      patch(await applyEmailGovernance(proposal, locale, options));
+    } else if (proposal.kind === "project_manage" || proposal.tool === "propose_project_manage") {
+      patch(await applyProjectManage(proposal, locale, options));
+    } else if (proposal.kind === "workspace_preferences" || proposal.tool === "propose_workspace_preferences") {
+      patch(await applyWorkspacePreferences(proposal, locale, options));
+    } else if (proposal.kind === "workspace_maintenance" || proposal.tool === "propose_workspace_maintenance") {
+      patch(await applyWorkspaceMaintenance(proposal, locale, options));
     } else if (proposal.kind === "data_repair" || proposal.tool === "propose_data_repair") {
       patch(await applyDataRepair(proposal, locale, options));
+    } else if (proposal.kind === "locked_edits" || proposal.tool === "propose_locked_edits") {
+      patch(await applyLockedEdits(proposal, locale, options));
     } else if (proposal.tool === "propose_rule_patch") {
       const selectedIndices = options.selectedOpIndices !== undefined && options.selectedOpIndices.length > 0
         ? [...options.selectedOpIndices]
@@ -849,16 +1320,8 @@ export async function applyProposal(
         });
       }
       patch(applyMemory(proposal));
-    } else if (proposal.tool === "propose_local_cleanup" || proposal.tool === "propose_purge") {
-      if (canRecord) {
-        await recordProposalDelta({
-          sessionId: sessionId as string,
-          turnId: turnId as string,
-          label: "Clear local cache",
-          captureRulesConfig: true,
-        });
-      }
-      patch(await applyCleanup(proposal, locale));
+    } else if (proposal.tool === "propose_local_cleanup") {
+      patch(await applyCleanup(proposal, locale, options));
     }
   } catch (error) {
     const { formatCoreError } = await import("../services/runtime");
@@ -916,6 +1379,31 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       if (isRecord(previousRulesConfig)) {
         await store.config.put({ key: "active", config: previousRulesConfig as unknown as RulesConfig, updatedAt: Date.now() });
       }
+    } else if (proposal.kind === "email_governance" || proposal.tool === "propose_email_governance") {
+      const deltaId = asString(proposal.undoData?.["deltaId"]);
+      if (deltaId.length > 0) await revertChatDeltaById(deltaId);
+    } else if (proposal.kind === "project_manage" || proposal.tool === "propose_project_manage") {
+      const deltaId = asString(proposal.undoData?.["deltaId"]);
+      if (deltaId.length > 0) {
+        await revertChatDeltaById(deltaId);
+      } else {
+        const previousProjects = proposal.undoData?.["previousProjects"];
+        if (Array.isArray(previousProjects)) projectActions.replaceAllProjects(previousProjects);
+      }
+    } else if (proposal.kind === "workspace_preferences" || proposal.tool === "propose_workspace_preferences") {
+      const deltaId = asString(proposal.undoData?.["deltaId"]);
+      if (deltaId.length > 0) await revertChatDeltaById(deltaId);
+    } else if (proposal.kind === "workspace_maintenance" || proposal.tool === "propose_workspace_maintenance") {
+      const deltaId = asString(proposal.undoData?.["deltaId"]);
+      if (deltaId.length > 0) {
+        await revertChatDeltaById(deltaId);
+      } else {
+        const checkpointId = asString(proposal.undoData?.["checkpointId"]);
+        const previousPinned = proposal.undoData?.["previousPinned"];
+        if (checkpointId.length > 0 && typeof previousPinned === "boolean") {
+          await store.setCheckpointPinned(checkpointId, previousPinned);
+        }
+      }
     } else if (proposal.kind === "data_repair" || proposal.tool === "propose_data_repair") {
       const undoData = proposal.undoData ?? {};
       const deltaId = asString(undoData["deltaId"]);
@@ -950,6 +1438,17 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
     } else if (proposal.tool === "generate_custom_report") {
       const reportId = asString(proposal.undoData?.["reportId"]);
       if (reportId.length > 0) await store.reports.delete(reportId);
+    } else if (proposal.kind === "locked_edits" || proposal.tool === "propose_locked_edits") {
+      const deltaId = asString(proposal.undoData?.["deltaId"]);
+      if (deltaId.length > 0) await revertChatDeltaById(deltaId);
+    } else if (proposal.tool === "propose_local_cleanup") {
+      const recycleId = asString(proposal.undoData?.["recycleSnapshotId"]);
+      const deltaId = asString(proposal.undoData?.["deltaId"]);
+      if (recycleId.length > 0) {
+        const { restoreCleanupRecycleSnapshot } = await import("../services/cleanupRecycleService");
+        await restoreCleanupRecycleSnapshot(store, recycleId);
+      }
+      if (deltaId.length > 0) await store.deleteChatDeltas([deltaId]);
     }
     patchProposal(sessionId, turnId, proposalId, { status: "undone" });
   } catch {
@@ -960,4 +1459,30 @@ export function dismissToolProposal(sessionId: string, turnId: string, proposalI
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "pending") return;
   patchProposal(sessionId, turnId, proposalId, { status: "dismissed" });
+}
+export async function continueDependentProposals(
+  sessionId: string,
+  turnId: string,
+  prerequisiteProposalId: string,
+  locale: LocaleCode = "en-US",
+): Promise<number> {
+  const turn = findSession(sessionId)?.turns.find((entry) => entry.id === turnId);
+  if (turn === undefined) return 0;
+  const dependents = (turn.proposals ?? []).filter(
+    (entry) => entry.dependsOnProposalId === prerequisiteProposalId && entry.status === "pending",
+  );
+  for (const dependent of dependents) {
+    await applyProposal(dependent, locale, { sessionId, turnId });
+  }
+  return dependents.length;
+}
+
+export async function applyLockedEditsAndContinue(
+  sessionId: string,
+  turnId: string,
+  proposalId: string,
+  locale: LocaleCode = "en-US",
+): Promise<void> {
+  await applyToolProposal(sessionId, turnId, proposalId, [], undefined, locale);
+  await continueDependentProposals(sessionId, turnId, proposalId, locale);
 }

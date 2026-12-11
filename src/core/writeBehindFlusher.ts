@@ -14,6 +14,10 @@ export interface WriteBehindFlusherOptions {
   signal?: AbortSignal;
 
   onFlushed?: (committedEmailIds: readonly string[]) => void;
+  /** Copy-on-write hook: called with the email ids about to be overwritten. */
+  beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
+  /** Optional watchdog heartbeat, invoked after a successful commit. */
+  onHeartbeat?: () => void;
 }
 
 const ABORTED_WRITE = Symbol("write-behind-aborted");
@@ -24,6 +28,8 @@ export class WriteBehindFlusher {
   private readonly expectedEpoch: number | undefined;
   private readonly signal: AbortSignal | undefined;
   private readonly onFlushed: ((committedEmailIds: readonly string[]) => void) | undefined;
+  private readonly beforeFlushCommit: ((emailIds: readonly string[]) => Promise<void>) | undefined;
+  private readonly onHeartbeat: (() => void) | undefined;
   private readonly buffer = new Map<string, WriteBehindBatch>();
   private readonly abortRegistration: EpochAbortRegistration | null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -39,6 +45,8 @@ export class WriteBehindFlusher {
     this.expectedEpoch = opts?.expectedEpoch;
     this.signal = opts?.signal;
     this.onFlushed = opts?.onFlushed;
+    this.beforeFlushCommit = opts?.beforeFlushCommit;
+    this.onHeartbeat = opts?.onHeartbeat;
     if (this.signal !== undefined) {
       if (this.signal.aborted) this.aborted = true;
       else this.signal.addEventListener("abort", this.onSignalAbort, { once: true });
@@ -108,6 +116,9 @@ export class WriteBehindFlusher {
     this.buffer.clear();
     const committed: string[] = [];
     try {
+      if (this.beforeFlushCommit !== undefined && pending.length > 0) {
+        await this.beforeFlushCommit(pending.map((batch) => batch.email.id));
+      }
       const configRow = await this.store.config.get("active");
       const maxTags = configRow?.config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL;
       await this.store.transaction("rw", [this.store.emails, this.store.items, this.store.tombstones], async () => {
@@ -128,6 +139,9 @@ export class WriteBehindFlusher {
         } catch {
 
         }
+      }
+      if (this.onHeartbeat !== undefined) {
+        try { this.onHeartbeat(); } catch { /* heartbeat must never break a flush */ }
       }
       return committed.length;
     } catch (error) {
