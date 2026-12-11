@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.14
+**Version / 版本:** v0.1.15
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -160,6 +160,14 @@ interface PromptPolicyRecord {
 - **Event-chain write fencing and atomic commit.** `eventChainService` neutralizes forged untrusted fence markers at the write boundary, and over-limit batches commit in a single transaction so a later node-limit failure rolls back every earlier step.
 - **Hard write limits.** Every write tool enforces a hard bound (rule patch `operations ≤ 50`; project table `columns ≤ 30`, `rows ≤ 300`; cleanup `≤ 2000`; prompt updates `≤ 10`; event-chain `operations ≤ 40`; governance `≤ 500`; project manage `≤ 20`; workspace maintenance `≤ 500 / ≤ 2000`; locked edits `≤ 200`; custom report instruction `≤ 4000` chars). `organize_project_table` ignores model-supplied `manuallyEditedCells` and reads protection only from the project store.
 - **Copy-on-write streaming repair snapshot and 500-row IDB batching.** `beginCoWRepairSnapshotSession` / `captureBeforeOverwrite` initialize in under 100ms and capture only the rows about to be overwritten, replacing whole-library snapshots. Bulk pre-load reads for 3,501 emails stay under 30 batched calls, writes are chunked in 500-row batches with heartbeats, and the first repair packet plus in-flight counters appear in under 1.5s. `BbrConcurrencyPool` refills its window when the limit expands and stops waking queued work while in-flight load is still at or above a 429-shrunk limit.
+### 1.15 v0.1.15 Runtime Additions / v0.1.15 运行时新增
+
+- **Rate-limit governance dedup and safe-pause circuit.** The rate governor collapses a same-generation 429 storm into a single window shrink and recovers through one half-open probe. Six consecutive zero-progress congestion epochs trip a safe paused circuit that keeps the full checkpoint, and `StatusBar` and `DataRepairSection` render bilingual banners explaining the pause.
+- **Three-tier streaming timeouts and bounded hedging.** Streaming calls use TTFT, idle, and total timeouts that ignore SSE keep-alive heartbeats and keep already-parsed objects across a partial disconnect. `HedgeBudgetTracker` caps hedges at `<= 4%` of primaries and aborts the losing lane with `HEDGE_SETTLED`.
+- **Stage 1 dual-bucket packing and Stage 2 aggregation.** `clusterAndPackStage1Batches` packs light and heavy buckets under `<= 6,500` tokens with a 3:1 WRR interleave. `packStage2DynamicBatches` aggregates by `email.id`, dedupes repeated bodies, auto-dispatches near 350ms, and routes hard items through an independent `slowThinkingLane` (capped at 2.5% of the run, concurrency `<= 2`).
+- **FactAnchor multilingual quantifier whitelist and single correction retry.** `verifyEmailFactAnchors` accepts multilingual and quantifier anchors without false positives and issues exactly one targeted correction retry for a hallucinated amount.
+- **Write-behind atomic flush with TOCTOU-safe manual-lock protection.** `WriteBehindFlusher` commits atomic 32-mail / 500ms micro-batches, retries a transient lock error, and protects an in-flight manual lock inside the transaction so a concurrent lock cannot be overwritten.
+- **320-mail sliding window, 256-entry LRU dehydration cache, and quiet scans.** The dehydration cache is a run-scoped 256-entry LRU over a 320-mail sliding window, and `workspaceLiveStore` performs zero full-table scans while a batch run is active and refreshes once idle. Packaging produces `clever-inbox-v0.1.15.xpi`.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **19** registered tools: 6 read-only tools and 13 propose-then-confirm tools.

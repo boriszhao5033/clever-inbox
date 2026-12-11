@@ -24,6 +24,16 @@ interface ManualReprocessContext {
 
 const manualReprocessContexts = new Map<string, ManualReprocessContext>();
 export const recentTier1Events = new Map<string, MicroSummaryTier1Event>();
+export const MAX_RECENT_TIER1_EVENTS = 256;
+function setRecentTier1Event(emailId: string, event: MicroSummaryTier1Event): void {
+  if (recentTier1Events.has(emailId)) recentTier1Events.delete(emailId);
+  recentTier1Events.set(emailId, event);
+  while (recentTier1Events.size > MAX_RECENT_TIER1_EVENTS) {
+    const oldest = recentTier1Events.keys().next().value;
+    if (oldest === undefined) break;
+    recentTier1Events.delete(oldest);
+  }
+}
 export function evictPipelineBridgeCache(emailIds?: readonly string[]): void {
   if (emailIds === undefined) {
     recentTier1Events.clear();
@@ -102,7 +112,7 @@ export function createPipelineFetch(store: CleverInboxStore, baseFetch: typeof f
       try {
         const text = await response.clone().text();
         const event = parseTier1Event(assistantText(text));
-        if (event !== null) recentTier1Events.set(match.email.id, event);
+        if (event !== null) setRecentTier1Event(match.email.id, event);
       } catch {
         return response;
       }
@@ -260,7 +270,7 @@ async function cacheStage1BatchEvents(
         const rawScore = first["importance_score"];
         const score = typeof rawScore === "number" && Number.isFinite(rawScore) ? rawScore : 3;
         const rawRule = first["matched_rule_id"];
-        recentTier1Events.set(entry["email_id"], {
+        setRecentTier1Event(entry["email_id"], {
           temp_title: readString(first, "temp_title"),
           excerpt: readString(first, "excerpt"),
           importance_score: score,
@@ -283,7 +293,7 @@ async function cacheStage1BatchEvents(
     if (typeof index === "number" && Number.isInteger(index) && summary.length > 0) {
       const emailId = batchEmailIds?.[index];
       if (emailId !== undefined) {
-        recentTier1Events.set(emailId, { temp_title: summary, excerpt: summary, importance_score: 3, matched_rule_id: null });
+        setRecentTier1Event(emailId, { temp_title: summary, excerpt: summary, importance_score: 3, matched_rule_id: null });
       }
     }
   }

@@ -51,6 +51,7 @@ export const uiShellEn = {
   "status.reasonIncomplete": "Incomplete — waiting for processing",
   "status.reasonMissingKey": "No API key configured for this task",
   "status.rateLimitCooldown": "Rate-limit protection active, resuming automatically in {seconds}s…",
+  "status.rateCircuitPaused": "The service repeatedly limited requests or account quota is exhausted; the task was automatically paused with progress saved.",
   "status.leaveWarning": "A task is still running. Leaving now may interrupt it.",
   "usage.capTitle": "Daily usage limit reached",
   "usage.capBody": "Automatic sync is paused. Continue manually if you still want to process more mail today.",

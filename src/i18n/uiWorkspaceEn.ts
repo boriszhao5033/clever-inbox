@@ -378,6 +378,7 @@ export const uiWorkspaceEn = {
   "data.repairTagsFailed": "Could not clean tags. Please try again.",
   "data.repairPause": "Pause Repair",
   "data.repairPaused": "Paused with {count} messages remaining.",
+  "data.repairCircuitPaused": "The service repeatedly limited requests or account quota is exhausted; the task was automatically paused with progress saved.",
   "data.repairResume": "Resume Last Repair ({count} remaining)",
   "data.repairDiscard": "Discard Progress & Restart",
   "data.repairCheckpointChanged": "Your instructions or scope changed while paused. Resume the saved progress, or discard it and start fresh.",

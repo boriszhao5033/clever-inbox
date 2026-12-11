@@ -204,7 +204,7 @@ export interface DataRepairCheckpointScope {
   isFilteredSelection?: boolean;
 }
 
-export type DataRepairPauseReason = "running" | "user_paused" | "soft_cap" | "interrupted" | "fatal_error";
+export type DataRepairPauseReason = "running" | "user_paused" | "soft_cap" | "interrupted" | "fatal_error" | "rate_limit_circuit";
 
 export interface DataRepairCheckpointRecord {
   id: "active";

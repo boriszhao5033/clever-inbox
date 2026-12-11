@@ -1,6 +1,6 @@
-# 智件箱 v0.1.14｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v0.1.15｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v0.1.14（Phase 5.12，准 v1.0 封板版）。
+> 适用版本：v0.1.15（Phase 5.13，终极吞吐与数据安全封板版）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（19 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -233,7 +233,7 @@
 - **首包与在途进度秒级跳出。** 点击「开始数据修复」后按钮立即进入禁用/准备态（首帧同步 UI 响应 **< 50ms**），运行态与在途计数在 **< 1.5s** 内跳出；「暂停」与「放弃进度」瞬时响应，不再出现约 60s 僵死。
 - **BBR 升降窗修复。** `BbrConcurrencyPool` 在限流放宽时一次性唤醒多个排队任务填满新窗口；在收到 429/503/529 缩小窗口后，只要当前在途数仍 ≥ 收缩后上限就不再继续唤醒，直到在途数回落到新上限以下，避免限流期反向加压。
 
-## 5. v0.1.14 源码与测试清点
+## 5. v0.1.15 源码与测试清点
 
 ### 5.1 新增文件
 
@@ -261,13 +261,18 @@
 - 存储：`src/core/store.ts`（Dexie v10、`cleanup_recycle_*` 表）、`src/types/*`、`src/index.ts`。
 - 性能：`src/core/bbrConcurrencyPool.ts`、`emailDehydrator.ts`、`engine.ts`、`llmClient.ts`、`runner.ts`、`runnerState.ts`、`writeBehindFlusher.ts`。
 - 界面与双语：`App.tsx`、`bootstrap.tsx`、`DataRepairSection.tsx`、`HighPriorityRadar.tsx`、`ManualOverrideDrawer.tsx`、`ProjectComparisonTable.tsx`、`DataCenterPage.tsx`、`SettingsPage.tsx`、`GeneralPrefsSection.tsx`、`src/i18n/uiCopilot*.ts` / `uiSettings*.ts` / `uiWorkspace*.ts`。
+### 5.4 v0.1.15（Phase 5.13）增量清点
+
+| 测试 | 覆盖范围 |
+| --- | --- |
+| `tests/phase513UltimateThroughputAndSafety.test.tsx`（新增） | 限流治理同世代去重与 6 世代零进展安全暂停熔断、三级流式超时与 `<= 4%` 有界对冲、Stage 1 轻重双桶 `<= 6,500` 词元装箱与 3:1 交错、Stage 2 按邮件号聚合与独立慢思考通道、多语种量词事实锚点与一次定向纠偏、32 封/500ms 原子写回与事务内手动锁保护、256 条 LRU 脱水缓存与 320 封滑动窗口、跑批期零全表扫描，以及 380 封中断后续跑零孤儿。 |
 
 ---
 
-# 附录：v0.1.14（Phase 5.12）版本与打包
+# 附录：v0.1.15（Phase 5.13）版本与打包
 
 - 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `0.1.14`。
-- 打包产物：`clever-inbox-v0.1.14.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+- 打包产物：`clever-inbox-v0.1.15.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 

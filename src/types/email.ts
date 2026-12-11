@@ -216,6 +216,7 @@ export interface CoreEngineAPI {
     scopedEmailIds?: readonly string[];
     beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
     onHeartbeat?: () => void;
+    onItemsCompleted?: (count: number) => void;
   }): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean }>;
 
   rerunAI(
@@ -226,12 +227,15 @@ export interface CoreEngineAPI {
       repairSignature?: string;
     dualSignatures?: { combined: string; stage1Sig: string; stage2Sig: string };
       resolveProjectForEmail?: (email: StoredEmail, ruleId: string | null) => string | null;
+      overwriteManualLocks?: boolean;
+      isConcurrentlyLocked?: (emailId: string) => boolean;
       skipReconcile?: boolean;
       expectedEpoch?: number;
       signal?: AbortSignal;
       onCommittedEmailIds?: (emailIds: readonly string[]) => void;
       beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
       onHeartbeat?: () => void;
+      onItemsCompleted?: (count: number) => void;
     }
   ): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean; committedEmailIds?: readonly string[] }>;
 

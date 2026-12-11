@@ -808,7 +808,15 @@ async function reconcileEventChainsBody(
     if (node.occurredAt > previousActivity) activityByChain.set(chain.id, node.occurredAt);
     affectedChainIds.add(chain.id);
   }
-  if (nodesToWrite.length > 0) await store.event_nodes.bulkPut(nodesToWrite);
+  if (nodesToWrite.length > 0) {
+    for (let offset = 0; offset < nodesToWrite.length; offset += 128) {
+      const chunk = nodesToWrite.slice(offset, offset + 128);
+      await store.transaction("rw", store.event_nodes, store.event_chains, async () => {
+        await store.event_nodes.bulkPut(chunk);
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
 
   for (const chainId of affectedChainIds) {
     const chain = chainById.get(chainId);
@@ -833,7 +841,16 @@ async function reconcileEventChainsBody(
     chain.updatedAt = Date.now();
     chainsToWrite.set(chainId, chain);
   }
-  if (chainsToWrite.size > 0) await store.event_chains.bulkPut([...chainsToWrite.values()]);
+  if (chainsToWrite.size > 0) {
+    const chains = [...chainsToWrite.values()];
+    for (let offset = 0; offset < chains.length; offset += 128) {
+      const chunk = chains.slice(offset, offset + 128);
+      await store.transaction("rw", store.event_nodes, store.event_chains, async () => {
+        await store.event_chains.bulkPut(chunk);
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
 
   await pruneEmptyGhostChains(store);
   await cleanJunkEventChains(store);

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { tokenActions } from "../state/tokenStore";
 import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
-import { createGovernedFetch, recordGovernorTokenUsage, setRateGovernorHeartbeat } from "./llmRateGovernor";
+import { createGovernedFetch, estimateBilingualTokens, recordGovernorTokenUsage, setRateGovernorHeartbeat } from "./llmRateGovernor";
 import {
   CoreEngineError, PatchValidationError, bumpRunEpoch, markGovernedFetch, resolveLocale, t, uiT,
 } from "../../index";
@@ -192,7 +192,7 @@ async function recordResponseUsage(
       return false;
     }
   })();
-  const requestChars = typeof requestBody === "string" ? requestBody.length : 0;
+  const requestText = typeof requestBody === "string" ? requestBody : "";
   let tokens = 0;
   if (isStream && response.body !== null && response.body !== undefined) {
     const reader = response.body.getReader();
@@ -213,11 +213,11 @@ async function recordResponseUsage(
     }
     if (signal?.aborted === true) return;
     const parsed = parseSseUsage(text);
-    tokens = parsed.usageTokens > 0 ? parsed.usageTokens : Math.ceil((requestChars + parsed.contentChars) / 4);
+    tokens = parsed.usageTokens > 0 ? parsed.usageTokens : estimateBilingualTokens(requestText) + estimateBilingualTokens(text);
   } else {
     const text = await response.text();
     try { tokens = usageTokens(JSON.parse(text) as unknown); } catch { tokens = 0; }
-    if (tokens <= 0) tokens = Math.ceil((requestChars + text.length) / 4);
+    if (tokens <= 0) tokens = estimateBilingualTokens(requestText) + estimateBilingualTokens(text);
   }
   if (tokens > 0) {
     tokenActions.recordTokens(tokens);

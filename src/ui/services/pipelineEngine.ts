@@ -4,7 +4,7 @@ import type {
   StoredEmail, SyncProgressEvent, DualRepairSignatures,
 } from "../../index";
 import {
-  applyIgnoreGateToReportParams, applyPreQueueIgnoreGate, buildIgnoreContext, finalizePipelineBatch, hasManualReprocessContext,
+  applyIgnoreGateToReportParams, applyPreQueueIgnoreGate, buildIgnoreContext, evictPipelineBridgeCache, finalizePipelineBatch, hasManualReprocessContext,
 } from "./aiPipelineBridge";
 import {
   awaitAdapterPersistence, awaitAllRawPersistence, backfillSingleEmailBody, evictStructuredCache, resolveStructured,
@@ -14,10 +14,12 @@ import { getProjectsSnapshot } from "../state/projectStore";
 import { evaluateIgnoreGate, type IgnoreGateContext } from "./ignoreGate";
 import { buildStoredEmail } from "./pipelineSupport";
 import { getEffectiveBootstrapGuidance } from "./promptPolicyStore";
+import { noteRateGovernorItemsCompleted } from "./llmRateGovernor";
 
 const MAX_PARTIAL_RETRY = 20;
+export const BOUNDED_PIPELINE_WINDOW_SIZE = 320;
 const FIRST_PREFETCH_WINDOW = 24;
-const STEADY_PREFETCH_WINDOW = 216;
+const STEADY_PREFETCH_WINDOW = BOUNDED_PIPELINE_WINDOW_SIZE;
 const PREFETCH_CONCURRENCY = 20;
 
 function buildPrefetchWaveSizes(total: number): number[] {
@@ -166,11 +168,13 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       const metas = [...await deps.adapter.listNew(cursors, opts?.limitPerAccount)].sort((left, right) => right.receivedAt - left.receivedAt);
       const resumableIds = await collectResumableIds(deps.store, blockedIds);
       const total = metas.length + resumableIds.length;
+      const resumableQueue = [...resumableIds];
       const allTargetIds = new Set<string>();
       const projectEmailIds = opts?.projectEmailIds ?? collectProjectEmailIds();
       let done = 0;
       let processed = 0;
       let failed = 0;
+      let progressDone = 0;
       let lastBatchId = "pipeline";
       let rawEngineCalls = 0;
 
@@ -188,11 +192,25 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
             await finalizePipelineBatch(deps.store, deps.locale, emailIds, undefined, { repairSignature, dualSignatures });
             await opts?.onWindowCompleted?.(emailIds);
           },
+          onItemsCompleted: (count) => noteRateGovernorItemsCompleted(count),
         });
         lastBatchId = result.batchId;
         processed += result.processedCount;
         failed += result.failedCount;
         return result.aborted === true;
+      };
+
+      const runBoundedWindows = async (source: readonly string[]): Promise<boolean> => {
+        for (let windowStart = 0; windowStart < source.length; windowStart += BOUNDED_PIPELINE_WINDOW_SIZE) {
+          const windowIds = source.slice(windowStart, windowStart + BOUNDED_PIPELINE_WINDOW_SIZE);
+          if (windowIds.length === 0) continue;
+          const windowAborted = await runScoped(windowIds, progressDone, total);
+          progressDone += windowIds.length;
+          evictStructuredCache(windowIds);
+          evictPipelineBridgeCache(windowIds);
+          if (windowAborted) return true;
+        }
+        return false;
       };
 
       let aborted = false;
@@ -201,11 +219,10 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
           const wave = metas.slice(done, done + size);
           const waveIds = await ingestMetaWave(deps, wave, blockedIds, config, ignoreCtx);
           for (const id of waveIds) allTargetIds.add(id);
-          const scopedIds = [...new Set([...waveIds, ...resumableIds])];
-          const windowAborted = await runScoped(scopedIds, done, total);
+          const windowSource = [...waveIds, ...resumableQueue.splice(0, resumableQueue.length)];
+          const windowAborted = await runBoundedWindows(windowSource);
           done += wave.length;
           if (windowAborted) { aborted = true; break; }
-          evictStructuredCache(scopedIds);
         }
       } catch (error) {
         if (isAbortLike(error)) {
@@ -222,7 +239,12 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       const stillResumable = await collectResumableIds(deps.store, blockedIds);
       if (stillResumable.length > 0) {
         try {
-          await runScoped(stillResumable, 0, stillResumable.length);
+          for (let windowStart = 0; windowStart < stillResumable.length; windowStart += BOUNDED_PIPELINE_WINDOW_SIZE) {
+            const windowIds = stillResumable.slice(windowStart, windowStart + BOUNDED_PIPELINE_WINDOW_SIZE);
+            await runScoped(windowIds, windowStart, stillResumable.length);
+            evictStructuredCache(windowIds);
+            evictPipelineBridgeCache(windowIds);
+          }
         } catch (error) {
           if (isAbortLike(error)) await recordRewind(deps.store, metas.slice(done), startingTimestampByAccount);
           throw error;
@@ -249,26 +271,68 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       });
       const dualSignatures = await computeRepairSignatures(deps);
       const repairSignature = dualSignatures.combined;
+      const onProgressCallback = opts?.onProgress;
       const rerunOpts = {
         ...opts,
         projectEmailIds: opts?.projectEmailIds ?? collectProjectEmailIds(),
         repairSignature,
         dualSignatures,
         expectedEpoch,
+        onItemsCompleted: (count: number) => noteRateGovernorItemsCompleted(count),
       };
-      const result = await deps.rawEngine.rerunAI(gate.allowedIds, rerunOpts);
-      if (result.aborted === true || getRunEpoch() !== expectedEpoch) return result;
+      const allowedIds = gate.allowedIds;
+      const totalAllowed = allowedIds.length;
+      const windowCount = Math.max(1, Math.ceil(totalAllowed / BOUNDED_PIPELINE_WINDOW_SIZE));
+      let processedCount = 0;
+      let failedCount = 0;
+      let lastBatchId = "rerun";
+      let aborted = false;
+      const committedEmailIds: string[] = [];
+      const seenCommitted = new Set<string>();
+      for (let windowIndex = 0; windowIndex < windowCount; windowIndex += 1) {
+        const windowStart = windowIndex * BOUNDED_PIPELINE_WINDOW_SIZE;
+        const windowIds = allowedIds.slice(windowStart, windowStart + BOUNDED_PIPELINE_WINDOW_SIZE);
+        const completedOffset = windowStart;
+        const windowOpts = {
+          ...rerunOpts,
+          onProgress: onProgressCallback === undefined ? undefined : (event: SyncProgressEvent): void => {
+            onProgressCallback({ ...event, completed: completedOffset + event.completed, total: totalAllowed });
+          },
+        };
+        const result = await deps.rawEngine.rerunAI(windowIds, windowOpts);
+        lastBatchId = result.batchId;
+        processedCount += result.processedCount;
+        failedCount += result.failedCount;
+        if (result.committedEmailIds !== undefined) {
+          for (const id of result.committedEmailIds) {
+            if (seenCommitted.has(id)) continue;
+            seenCommitted.add(id);
+            committedEmailIds.push(id);
+          }
+        }
+        evictStructuredCache(windowIds);
+        evictPipelineBridgeCache(windowIds);
+        if (result.aborted === true || getRunEpoch() !== expectedEpoch) { aborted = true; break; }
+      }
+      const aggregated = {
+        batchId: lastBatchId,
+        processedCount,
+        failedCount,
+        committedEmailIds,
+        ...(aborted ? { aborted: true } : {}),
+      };
+      if (aborted) return aggregated;
       if (opts?.skipReconcile !== true) {
         try { await inspectAndCleanStoreTags(deps.store); } catch { /* tag sweep must never break a rerun */ }
       }
-      await finalizePipelineBatch(deps.store, deps.locale, gate.allowedIds, opts?.signal, {
+      await finalizePipelineBatch(deps.store, deps.locale, allowedIds, opts?.signal, {
         skipReconcile: opts?.skipReconcile === true,
         expectedEpoch,
         repairSignature,
         dualSignatures,
         onHeartbeat: opts?.onHeartbeat,
       });
-      return result;
+      return aggregated;
     },
     async generateReport(params: GenerateReportParams) {
       return deps.rawEngine.generateReport(await applyIgnoreGateToReportParams(deps.store, params));

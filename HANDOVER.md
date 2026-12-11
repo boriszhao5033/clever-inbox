@@ -1,7 +1,13 @@
-# Clever Inbox — v0.1.14 Handover Update / v0.1.14 交接更新
+# Clever Inbox — v0.1.15 Handover Update / v0.1.15 交接更新
 
-> **v0.1.14 update / v0.1.14 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.14 (pre-v1.0 seal) with 19 Copilot tools, the locked-modification workflow, fully reversible local cleanup, mail governance, project lifecycle management, transparent workspace preferences, and the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.14（准 v1.0 封板），包含 19 个助手工具、锁定修改工作流、100% 可回滚的本地清理、邮件治理、项目全生命周期管理、工作区外观与阅读偏好透明回显，以及完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.15 update / v0.1.15 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.15 (Phase 5.13 ultimate throughput and data-safety seal) with 19 Copilot tools, the locked-modification workflow, fully reversible local cleanup, mail governance, project lifecycle management, transparent workspace preferences, the ultimate throughput and data-safety engine, and the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.15（Phase 5.13 终极吞吐与数据安全封板），包含 19 个助手工具、锁定修改工作流、100% 可回滚的本地清理、邮件治理、项目全生命周期管理、工作区外观与阅读偏好透明回显、终极吞吐与数据安全引擎，以及完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+
+## v0.1.15 Delta / v0.1.15 增量说明
+
+**v0.1.15 delta / v0.1.15 增量：** The Phase 5.13 ultimate throughput and data-safety engine hardens the whole pipeline. The rate governor deduplicates a same-generation 429 storm into one window shrink with a single half-open probe and trips a safe paused circuit after six consecutive zero-progress congestion epochs while keeping the checkpoint. Streaming uses three-tier TTFT, idle, and total timeouts plus `<= 4%` bounded hedging via `HedgeBudgetTracker` (`HEDGE_SETTLED`). Stage 1 packs light and heavy buckets under `<= 6,500` tokens with 3:1 WRR interleave; Stage 2 aggregates by `email.id` with an independent `slowThinkingLane`; `verifyEmailFactAnchors` adds a multilingual quantifier whitelist and exactly one targeted correction retry. `WriteBehindFlusher` commits atomic 32-mail/500ms micro-batches with in-transaction TOCTOU manual-lock protection; a 256-entry LRU dehydration cache and a 320-mail sliding window bound memory, and `workspaceLiveStore` suspends full-table scans during a run. Packaging produces `clever-inbox-v0.1.15.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+**v0.1.15 增量：** Phase 5.13 终极吞吐与数据安全引擎加固了整条流水线。限流治理器把同世代 429 限流风暴去重为一次窗口收缩并以单次半开探测恢复，连续 6 个世代零进展后触发安全暂停熔断并保留断点。流式请求采用首字节、空闲与总时长三级超时，并通过 `HedgeBudgetTracker` 实施 `<= 4%` 有界对冲（`HEDGE_SETTLED`）。Stage 1 将轻重双桶在 `<= 6,500` 词元内装箱并按 3:1 交错；Stage 2 按 `email.id` 聚合并使用独立 `slowThinkingLane`；`verifyEmailFactAnchors` 新增多语种量词白名单与恰好一次定向纠偏重试。`WriteBehindFlusher` 以 32 封/500ms 原子微批提交，并在事务内防 TOCTOU 手动锁覆盖；256 条 LRU 脱水缓存与 320 封滑动窗口约束内存，`workspaceLiveStore` 在跑批期间挂起全表扫描。打包产物为 `clever-inbox-v0.1.15.xpi`；源码清点报告为 `docs/AI_REACHABILITY_REPORT.zh-CN.md`。
 
 ## v0.1.14 Delta / v0.1.14 增量说明
 
@@ -36,7 +42,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.13 Evolution / 演进
+### v0.1.1 → v0.1.15 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -53,6 +59,8 @@
 | v0.1.11 | Phase 5.10: prompt factory v4, truncation-salvage throughput and per-email Markdown budget trimming, single-writer `LiveEventChainRegistry` with `org:topic` affinity locks and noise gating, a `runEpoch` generation cancellation fence, unified `computeRepairPromptSignature` zero-request skips, Stage 1→Stage 2 streaming, decoupled cooldown/timeout, `structuredCache` LRU and sliding-window backpressure, and a DEV-only web harness with zero production DCE residue. |
 | v0.1.12 | Phase 5.10.1: in-place web-layout translation, persistent Original / Translated / Bilingual detail toolbar, full-screen Home workspace with Pin to Top and drag-to-stretch, collapsible right summary rail, read-only Event Chain tab, and the `MAX_EVENT_CHAIN_NODES = 100` hard limit across live updates, reconciliation, service writes, and Copilot proposals. |
 | v0.1.13 | Phase 5.11: dual-mode maximum-throughput engine (zero-CoT injection, byte-identical prefix cache with single-flight canary warmup, line-by-line streaming NDJSON), sub-ms fact anchors with single-email isolation, RFC 5322 pre-structuring with zero-loss dehydration and broadcast clone, BBR adaptive concurrency and an optional masked accelerator pool, lock-free Map-Reduce chains, ~400ms write-behind flush, Mode B `stage1_sig`/`stage2_sig` three-tier audit funnel, `<50ms` `TaskAbortRegistry` hard-interrupt pause with atomic commit, and incremental scroll loading for Rules tags and project chains. |
+| v0.1.14 | Phase 5.12: 19 Copilot tools, the locked-modification workflow with in-app/fullscreen/standalone review, Dexie v10 reversible cleanup snapshots, mail governance, project lifecycle management, transparent preferences, maintenance with diff-preview restore, event-chain write fencing with atomic commit, hard write limits, CoW repair snapshots, 500-row IDB batching, and BBR refill with 429 backoff. |
+| v0.1.15 | Phase 5.13: same-generation 429 dedup with a 6-epoch zero-progress safe-pause circuit, three-tier streaming timeouts with `<= 4%` bounded hedging, Stage 1 dual-bucket `<= 6,500`-token packing with 3:1 WRR, Stage 2 `email.id` aggregation with a slow thinking lane, multilingual quantifier fact anchors with one correction retry, atomic 32-mail/500ms write-behind with TOCTOU-safe manual locks, a 320-mail sliding window, a 256-entry LRU cache, and quiet scans. |
 
 ### Current Source Tree / 当前源码目录树
 

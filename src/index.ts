@@ -74,10 +74,15 @@ export {
 export {
   STAGE1_MAX_BATCH_SIZE,
   STAGE1_MAX_BATCH_CHARS,
+  STAGE1_MAX_BATCH_INPUT_TOKENS,
   STAGE1_SINGLE_EMAIL_CHAR_THRESHOLD,
   STAGE2_MAX_BATCH_SIZE,
   STAGE2_MAX_BATCH_CHARS,
   STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD,
+  STAGE2_MAX_TASKS_PER_BATCH,
+  STAGE2_MAX_EVENTS_PER_EMAIL,
+  STAGE2_MAX_BATCH_INPUT_TOKENS,
+  STAGE2_SINGLE_EMAIL_TOKEN_THRESHOLD,
   STAGE1_BLOCK_MARKDOWN_CAP,
   STAGE2_BLOCK_MARKDOWN_CAP,
   trimBlockMarkdown,
@@ -200,19 +205,40 @@ export type { DualRepairSignatures } from "./core/repairSignature";
 
 export {
   callStreamingNdjsonLLM,
+  getEndpointEwmaTtftMs,
   getEndpointZeroThinkingSupport,
   resetEndpointCapabilityCache,
+  resolveThreeTierTimeouts,
+  HedgeBudgetTracker,
+  DEFAULT_TTFT_TIMEOUT_MS,
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  DEFAULT_HARD_TIMEOUT_MS,
+  THINKING_TTFT_TIMEOUT_MS,
+  THINKING_STREAM_IDLE_TIMEOUT_MS,
+  THINKING_HARD_TIMEOUT_MS,
+  DEFAULT_TTFT_EWMA_MS,
 } from "./core/llmClient";
-export type { StreamingNdjsonOptions, StreamingNdjsonResult, ThinkingMode } from "./core/llmClient";
+export type {
+  StreamingNdjsonOptions,
+  StreamingNdjsonResult,
+  ThinkingMode,
+  ThreeTierTimeouts,
+  HedgeBudgetSnapshot,
+} from "./core/llmClient";
 
 export {
   verifyEmailFactAnchors,
+  buildFactAnchorRetryHint,
   detectHighComplexityEmail,
   isUntranslatedEnglish,
 } from "./core/factAnchorVerifier";
 export type { FactAnchorResult, FactAnchorFailureReason } from "./core/factAnchorVerifier";
 
 export {
+  MAX_DEHYDRATED_CACHE_ENTRIES,
+  getDehydratedEmailCacheSize,
+  estimatePromptTokens,
+  interleaveStage1BatchesWrr,
   dehydrateEmailMarkdown,
   dehydrateEmailsInWorker,
   getCachedDehydratedEmail,
@@ -229,6 +255,7 @@ export type {
   DehydrateOptions,
   DehydratedEmailResult,
   BroadcastCloneGroup,
+  Stage1PackOptions,
   AsyncDedupeOptions,
 } from "./core/emailDehydrator";
 
@@ -255,7 +282,7 @@ export {
   shouldTailHedge,
   runWithTailHedge,
 } from "./core/bbrConcurrencyPool";
-export type { BbrPoolOptions, EndpointHealth, CanarySplit, TailHedgeInput } from "./core/bbrConcurrencyPool";
+export type { BbrPoolOptions, EndpointHealth, CanarySplit, TailHedgeInput, TaskPriority } from "./core/bbrConcurrencyPool";
 
 export { reduceCandidateEventChains } from "./core/eventChains";
 export type { CandidateEventChain, ReduceCandidateEventChainsOptions } from "./core/eventChains";

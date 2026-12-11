@@ -30,6 +30,7 @@ export interface CoreEngineDeps {
   getBootstrapPrompt?: () => string | undefined;
   getAcceleratorSlots?: () => Promise<readonly ModelSlotConfig[]>;
   onHeartbeat?: () => void;
+  isHttp11ProxyClamped?: (baseUrl: string) => boolean;
 }
 
 export function createCoreEngine(deps: CoreEngineDeps): CoreEngineAPI {

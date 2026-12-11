@@ -1,4 +1,4 @@
-﻿import { act, type ReactElement } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -528,10 +528,12 @@ describe("Phase 5.6 dual-layer tag guardrails", () => {
             });
           } else if (system.includes("Tier 2 field extractor")) {
             tier2Calls += 1;
-            const tags = tier2Calls === 1
-              ? ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7"]
-              : ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7"];
-            content = JSON.stringify({ title: "Item", summary: "Item summary", reason: "r", deadline: null, action_url: null, fields: {}, tags });
+            const a = ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7"];
+            const b = ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7"];
+            content = [
+              JSON.stringify({ i: 0, title: "Item", summary: "Item summary", reason: "r", deadline: null, action_url: null, fields: {}, tags: a }),
+              JSON.stringify({ i: 1, title: "Item", summary: "Item summary", reason: "r", deadline: null, action_url: null, fields: {}, tags: b }),
+            ].join("\n");
           }
         }
       } catch {

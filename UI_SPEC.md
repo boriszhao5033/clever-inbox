@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.14.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.15.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -188,7 +188,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 
 ## 8. v0.1.6 Implementation Update / v0.1.6 实现更新
 
-**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 added the Phase 5.6 surfaces in §8.7; v0.1.9 added the Phase 5.8 surfaces in §8.9; v0.1.10 added the Phase 5.9 surfaces in §8.10; v0.1.11 adds the Phase 5.10 surfaces in §8.11; v0.1.12 added the Phase 5.10.1 surfaces in §8.12; v0.1.13 added the Phase 5.11 surfaces in §8.13; v0.1.14 adds the Phase 5.12 surfaces in §8.14. Where the earlier phase text differs, the current code and this section win.
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 added the Phase 5.6 surfaces in §8.7; v0.1.9 added the Phase 5.8 surfaces in §8.9; v0.1.10 added the Phase 5.9 surfaces in §8.10; v0.1.11 adds the Phase 5.10 surfaces in §8.11; v0.1.12 added the Phase 5.10.1 surfaces in §8.12; v0.1.13 added the Phase 5.11 surfaces in §8.13; v0.1.14 added the Phase 5.12 surfaces in §8.14; v0.1.15 adds the Phase 5.13 surfaces in §8.15. Where the earlier phase text differs, the current code and this section win.
 
 ### 8.1 Carbon Theme and Layout / Carbon 主题与布局
 
@@ -243,7 +243,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 ### 8.5 Documentation Index / 文档索引
 
 - [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
-- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.14 addenda.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.15 addenda.
 - `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.
 ### 8.7 v0.1.7 Phase 5.6 Surfaces / v0.1.7 阶段 5.6 接口面
 
@@ -285,7 +285,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **Single-writer event chains.** `LiveEventChainRegistry` converges creation through one writer with `org:topic` affinity locks and a noise gate so concurrent batches never fork duplicate chains.
 - **Generation fence and unified signature.** `runEpoch` discards stale writes from an aborted run; `computeRepairPromptSignature` gives the pre-check a single signature so compliant mail skips with zero requests.
 - **Streaming and decoupled timing.** Stage 1 streams into Stage 2 scheduling; the rate-limit cooldown is decoupled from the per-request timeout; `structuredCache` adds an LRU bound plus sliding-window backpressure.
-- **DEV-only web harness.** The local harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/devHarnessClient.ts`) is DEV-gated and eliminated from production via DCE; packaging produces `clever-inbox-v0.1.14.xpi`.
+- **DEV-only web harness.** The local harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/devHarnessClient.ts`) is DEV-gated and eliminated from production via DCE; packaging produces `clever-inbox-v0.1.15.xpi`.
 ### 8.12 v0.1.12 Phase 5.10.1 Surfaces / v0.1.12 阶段 5.10.1 接口面
 - **In-place web-layout translation.** `src/ui/services/htmlDomTranslation.ts` keeps pictures, tables, styles, and anchor targets while replacing readable text and link labels; script nodes, image payloads, and event-handler attributes from untrusted translation output never become live markup.
 - **Persistent translation toolbar.** `EmailDetailHeader` keeps Original / Translated / Bilingual, a target-language picker, cached-state badge, cancel, and Retranslate across Clean Layout, web layout, and plain text. `EmailDetailSplitPane` owns the shared translation state and reuses `email_translations` by mail, target language, view mode, and content hash.
@@ -299,10 +299,16 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **BBR pool and accelerator pool.** `BbrConcurrencyPool` adapts concurrency to latency; `BatchAcceleratorPoolSection` in Settings manages up to two optional masked endpoints whose keys are one-way local writes.
 - **Map-Reduce chains and ~400ms write-behind.** `reduceCandidateEventChains` merges synonymous chains with the 100-node cap; `WriteBehindFlusher` coalesces writes under the run-epoch fence.
 - **Dual-signature audit funnel and hard-interrupt pause.** `computeDualRepairSignatures` yields `stage1_sig`/`stage2_sig` for the three-tier repair funnel; `TaskAbortRegistry` aborts in-flight streams on pause in under ~50ms with atomic per-email commit on resume.
-- **Incremental loading.** `RulesPage` mounts a 60-tag pool and 50 matched rows that grow on load-more/scroll and reset on search or filter; `ProjectsPage` mounts 35 chains that grow on scroll and reset on search or filter. Packaging produces `clever-inbox-v0.1.14.xpi`.
+- **Incremental loading.** `RulesPage` mounts a 60-tag pool and 50 matched rows that grow on load-more/scroll and reset on search or filter; `ProjectsPage` mounts 35 chains that grow on scroll and reset on search or filter. Packaging produces `clever-inbox-v0.1.15.xpi`.
 ### 8.14 v0.1.14 Phase 5.12 Surfaces / v0.1.14 阶段 5.12 接口面
 - **Nineteen Copilot tools.** `COPILOT_TOOL_SPECS` exposes 6 read-only and 13 propose-then-confirm tools; `LockedEditsReviewModal` renders the review window with a `locked-edits-fullscreen-btn` toggle and a `locked-edits-open-tab-btn`, and `LockedEditsStandalonePage` serves `dashboard.html?view=locked-edits-review&sessionId=...&turnId=...&proposalId=...` across the `BroadcastChannel("ci.locked_edits_review")` bus plus a `localStorage` fallback.
 - **Locked modification and dependency order.** `propose_locked_edits` locks mail fields and project cells; unlocking keeps the current displayed value; `prerequisite_blocking` fronts the review window and continues dependent proposals, while `post_summary` places it last; `auto_approve_locked_edits` is a read-only safety switch the AI can never change.
 - **Dexie v10 cleanup recycle.** `cleanup_recycle_snapshots` and `cleanup_recycle_chunks` back fully reversible local cleanup (`cleanupRecycleService.ts`); `propose_local_cleanup` caps at 2000 matched messages and restores through `restoreCleanupRecycleSnapshot` / `restoreCleanupRecycleSnapshotsByDelta`.
 - **Governance, projects, preferences, maintenance.** `propose_email_governance`, `propose_project_manage`, `propose_workspace_preferences`, `read_workspace_maintenance`, and `propose_workspace_maintenance` extend full lifecycle control; `radarStore.ts` persists radar acknowledgements and updates Home in place.
-- **Performance.** Data repair reports live in-flight counts; pause and discard respond immediately; `beginCoWRepairSnapshotSession` initializes under 100ms; bulk pre-loads for 3,501 emails stay under 30 batched calls with 500-row writes; `BbrConcurrencyPool` refills on expansion and backs off on 429. Packaging produces `clever-inbox-v0.1.14.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+- **Performance.** Data repair reports live in-flight counts; pause and discard respond immediately; `beginCoWRepairSnapshotSession` initializes under 100ms; bulk pre-loads for 3,501 emails stay under 30 batched calls with 500-row writes; `BbrConcurrencyPool` refills on expansion and backs off on 429. Packaging produces `clever-inbox-v0.1.15.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+### 8.15 v0.1.15 Phase 5.13 Surfaces / v0.1.15 阶段 5.13 接口面
+- **Rate-limit governance circuit.** The governor deduplicates a same-generation 429 storm into one window shrink and recovers through a single half-open probe; six consecutive zero-progress congestion epochs trip a safe paused circuit that keeps the checkpoint and renders bilingual banners in `StatusBar` and `DataRepairSection`.
+- **Bounded hedging and three-tier timeouts.** `HedgeBudgetTracker` caps hedges at `<= 4%` of primaries and aborts the losing lane with `HEDGE_SETTLED`; TTFT, idle, and total timeouts ignore SSE keep-alive heartbeats and preserve parsed objects on a partial disconnect.
+- **Dual-bucket Stage 1 and Stage 2 aggregation.** `clusterAndPackStage1Batches` packs light and heavy buckets under `<= 6,500` tokens with 3:1 WRR interleave; `packStage2DynamicBatches` aggregates by `email.id`, dedupes repeated bodies, auto-dispatches near 350ms, and routes hard items through an independent `slowThinkingLane` capped at 2.5% of the run with concurrency `<= 2`.
+- **Fact-anchor correction and atomic write-behind.** `verifyEmailFactAnchors` accepts multilingual and quantifier anchors and issues exactly one targeted correction retry; `WriteBehindFlusher` commits atomic 32-mail/500ms micro-batches, retries transient lock errors, and protects an in-flight manual lock inside the transaction so a concurrent lock cannot be overwritten (TOCTOU-safe).
+- **Run-scoped caches and quiet scans.** The dehydration cache is a run-scoped 256-entry LRU over a 320-mail sliding window, and `workspaceLiveStore` performs zero full-table scans while a batch run is active and refreshes once idle. Packaging produces `clever-inbox-v0.1.15.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.

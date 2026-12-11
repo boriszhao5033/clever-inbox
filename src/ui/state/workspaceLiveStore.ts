@@ -61,6 +61,8 @@ let lastCommitAt = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let queryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastQueryAt = 0;
+let dirtyWhileBusy = false;
+let queryCount = 0;
 
 interface QueryWaiter {
   resolve: (data: WorkspaceLiveData) => void;
@@ -77,6 +79,10 @@ const listeners = new Set<() => void>();
 
 function isBackgroundBusy(): boolean {
   return getJobState().running || isDataRepairRunning();
+}
+
+export function getWorkspaceLiveQueryCount(): number {
+  return queryCount;
 }
 
 export function projectEmailForList(email: StoredEmail): StoredEmail {
@@ -152,6 +158,7 @@ async function runQueryNow(): Promise<WorkspaceLiveData> {
 }
 
 async function runQuery(): Promise<WorkspaceLiveData> {
+  queryCount += 1;
   const [emails, items, reports, configRow, namedKeyMetas, namedKeySecrets, eventChains, eventNodes] = await Promise.all([
     runtimeStore.emails.toArray(),
     runtimeStore.items.toArray(),
@@ -236,11 +243,10 @@ function scheduleDeferredQuery(): void {
 }
 
 function queryWorkspaceData(): Promise<WorkspaceLiveData> {
-  if (snapshot === undefined || !isBackgroundBusy()) return runQueryNow();
-  return new Promise<WorkspaceLiveData>((resolve, reject) => {
-    queryWaiters.push({ resolve, reject });
-    scheduleDeferredQuery();
-  });
+  const current = lastData;
+  if (snapshot === undefined || current === null || !isBackgroundBusy()) return runQueryNow();
+  dirtyWhileBusy = true;
+  return Promise.resolve(current);
 }
 
 export async function refreshWorkspaceLiveStore(): Promise<void> {
@@ -269,6 +275,7 @@ function scheduleFlush(): void {
 }
 
 function handleData(data: WorkspaceLiveData): void {
+  if (isBackgroundBusy() && data === lastData) return;
   if (isBackgroundBusy()) {
     pendingData = data;
     scheduleFlush();
@@ -288,8 +295,15 @@ function handleBusyTransition(): void {
       clearTimeout(queryTimer);
       queryTimer = null;
     }
-    flushPending();
-    void flushDeferredQuery();
+    const hadSuspendedData = dirtyWhileBusy || pendingData !== null || queryWaiters.length > 0;
+    dirtyWhileBusy = false;
+    pendingData = null;
+    if (hadSuspendedData) {
+      void refreshWorkspaceLiveStore();
+    } else {
+      flushPending();
+      void flushDeferredQuery();
+    }
   }
   busy = nextBusy;
 }
@@ -332,6 +346,7 @@ function stop(): void {
   if (lastData !== null && queryWaiters.length > 0) resolveQueryWaiters(lastData);
   queryWaiters = [];
   pendingData = null;
+  dirtyWhileBusy = false;
   lastData = null;
   snapshot = undefined;
   subscription?.unsubscribe();

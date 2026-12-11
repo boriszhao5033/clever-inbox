@@ -520,7 +520,7 @@ describe("Phase 5.9 high-throughput pipeline, contextual chain recall, and turbo
     const duringCooldown = await captured;
     console.info(`[phase59] 429 cooldown: coolingDown=${duringCooldown.coolingDown}, concurrency=${duringCooldown.currentConcurrency}`);
     expect(duringCooldown.coolingDown).toBe(true);
-    expect(duringCooldown.currentConcurrency).toBe(6);
+    expect(duringCooldown.currentConcurrency).toBe(8);
 
     for (let index = 0; index < 12; index += 1) {
       const response = await limited("https://api.turbo.test/v1/chat/completions", { method: "POST", body: "{}" });
@@ -529,7 +529,7 @@ describe("Phase 5.9 high-throughput pipeline, contextual chain recall, and turbo
     const recovered = getRateGovernorSnapshot();
     console.info(`[phase59] recovered concurrency=${recovered.currentConcurrency}, coolingDown=${recovered.coolingDown}`);
     expect(recovered.coolingDown).toBe(false);
-    expect(recovered.currentConcurrency).toBeGreaterThanOrEqual(6);
+    expect(recovered.currentConcurrency).toBeGreaterThanOrEqual(8);
     expect(recovered.currentConcurrency).toBeLessThanOrEqual(36);
   });
 });

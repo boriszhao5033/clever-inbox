@@ -29,6 +29,7 @@ import {
   packStage2Batches,
   callStructuredLLM,
   callStreamingNdjsonLLM,
+  HedgeBudgetTracker,
   inspectAndCleanStoreTags,
   resolveEffectiveDirective,
   sanitizeAiGeneratedTags,
@@ -45,6 +46,8 @@ import {
   abortActiveEpoch,
   LiveEventChainRegistry,
   stage2AffinityKey,
+  BbrConcurrencyPool,
+  buildFactAnchorRetryHint,
 } from "../../index";
 
 export { computeRepairPromptSignature };
@@ -88,7 +91,7 @@ import {
   trackActiveJobPromise,
 } from "./runtime";
 import { getCleanupEpoch, monitoredFetch } from "./runtimeSupport";
-import { createGovernedFetch, isFatalAuthOrBillingError } from "./llmRateGovernor";
+import { clearRateGovernorCircuitBreaker, createGovernedFetch, isFatalAuthOrBillingError, noteRateGovernorItemsCompleted, registerRateGovernorCircuitBreakerListener } from "./llmRateGovernor";
 import { getTokenSnapshot } from "../state/tokenStore";
 import { getProjectsSnapshot } from "../state/projectStore";
 import { reconcileEventChains } from "./eventChainService";
@@ -175,6 +178,7 @@ export const COMPACT_AUDIT_MICRO_BATCH_SIZE = 28;
 export const REPAIR_STAGE1_TRIGGER_SIZE = 10;
 export const REPAIR_STAGE2_TRIGGER_SIZE = 5;
 export const REPAIR_CONSUMER_FLUSH_MS = 600;
+const REPAIR_PROGRESS_THROTTLE_MS = 250;
 
 const INITIAL_PROGRESS: DataRepairProgress = Object.freeze({
   running: false,
@@ -216,6 +220,11 @@ let activeRunController: AbortController | null = null;
 let activeRepairContext: RepairContext | null = null;
 let activeRepairCounters: RepairCounters | null = null;
 let activeRepairExpectedEpoch: number | null = null;
+let activeRepairFlags: RepairFlags | null = null;
+let repairLivePatch: Partial<DataRepairProgress> | null = null;
+let repairLiveTimer: ReturnType<typeof setTimeout> | null = null;
+let repairLiveLastPushAt = 0;
+let repairJobStatePushAt = 0;
 const latestPausedCheckpoints = new WeakMap<CleverInboxStore, DataRepairCheckpointRecord>();
 const synchronouslyPausedContexts = new WeakSet<RepairContext>();
 const synchronouslyPausedEpochs = new Set<number>();
@@ -245,9 +254,23 @@ export function resetDataRepairState(): void {
   repairProgress = INITIAL_PROGRESS;
   activeRepairContext = null;
   activeRepairCounters = null;
+  activeRepairFlags = null;
+  cancelRepairLiveThrottle();
+  repairLiveLastPushAt = 0;
+  repairJobStatePushAt = 0;
   pendingCheckpointWrite = Promise.resolve();
   for (const listener of repairListeners) listener();
 }
+
+function handleRepairRateCircuit(): void {
+  const controller = activeRunController;
+  if (controller === null && activeRepairContext === null) return;
+  if (activeRepairFlags !== null) activeRepairFlags.circuitBroken = true;
+  if (controller !== null && !controller.signal.aborted) {
+    try { controller.abort("RATE_LIMIT_CIRCUIT"); } catch { /* abort is best effort */ }
+  }
+}
+registerRateGovernorCircuitBreakerListener(handleRepairRateCircuit);
 
 function publishProgress(
   patch: Partial<DataRepairProgress>,
@@ -382,6 +405,7 @@ interface RepairFlags {
   cancelled: boolean;
   fatalError: boolean;
   fatalMessage: string | null;
+  circuitBroken: boolean;
 }
 
 interface RepairContext {
@@ -392,6 +416,7 @@ interface RepairContext {
   locale: LocaleCode;
   usingDefaultStore: boolean;
   startEpoch: number;
+  runStartedAt: number;
   manualOverride: boolean;
   bypassSoftCap: boolean;
   fatalMessage: string | null;
@@ -416,6 +441,8 @@ interface RepairContext {
   completedEmailIdSet: Set<string>;
   failedEmailIdSet: Set<string>;
   snapshot?: CoWRepairSnapshotSession;
+  hedgeBudget: HedgeBudgetTracker;
+  schedulerPool: BbrConcurrencyPool;
 }
 
 type RepairOutcome = "done" | "failed" | "skipped" | "aborted" | "fatal";
@@ -612,13 +639,14 @@ function emitCounters(
   patch: Partial<DataRepairProgress> = {},
 ): void {
   if (ctx.signal.aborted || getRunEpoch() !== ctx.expectedEpoch) return;
-  publishProgress({
+  publishLive(ctx, {
     ...countersPatch(counters),
     stoppedBySoftCap: flags.stoppedBySoftCap,
     cancelled: flags.cancelled,
     ...patch,
-  }, ctx.onProgress);
-  if (ctx.usingDefaultStore) {
+  });
+  if (ctx.usingDefaultStore && Date.now() - repairJobStatePushAt >= REPAIR_PROGRESS_THROTTLE_MS) {
+    repairJobStatePushAt = Date.now();
     setJobState({
       running: true,
       jobKind: "repair",
@@ -634,9 +662,40 @@ function emitCounters(
   }
 }
 
+function cancelRepairLiveThrottle(): void {
+  if (repairLiveTimer !== null) {
+    clearTimeout(repairLiveTimer);
+    repairLiveTimer = null;
+  }
+  repairLivePatch = null;
+}
+
+function flushRepairLive(ctx: RepairContext): void {
+  if (repairLiveTimer !== null) {
+    clearTimeout(repairLiveTimer);
+    repairLiveTimer = null;
+  }
+  const patch = repairLivePatch;
+  repairLivePatch = null;
+  if (patch === null) return;
+  if (ctx.signal.aborted || getRunEpoch() !== ctx.expectedEpoch) return;
+  repairLiveLastPushAt = Date.now();
+  publishProgress(patch, ctx.onProgress);
+}
+
 function publishLive(ctx: RepairContext, patch: Partial<DataRepairProgress>): void {
   if (ctx.signal.aborted || getRunEpoch() !== ctx.expectedEpoch) return;
-  publishProgress(patch, ctx.onProgress);
+  repairLivePatch = { ...(repairLivePatch ?? {}), ...patch };
+  const elapsed = Date.now() - repairLiveLastPushAt;
+  if (elapsed >= REPAIR_PROGRESS_THROTTLE_MS) {
+    flushRepairLive(ctx);
+    return;
+  }
+  if (repairLiveTimer !== null) return;
+  repairLiveTimer = setTimeout(() => {
+    repairLiveTimer = null;
+    flushRepairLive(ctx);
+  }, Math.max(0, REPAIR_PROGRESS_THROTTLE_MS - elapsed));
 }
 function softCapReached(ctx: RepairContext): boolean {
   return ctx.manualOverride !== true && ctx.bypassSoftCap !== true && getTokenSnapshot().isSoftCapReached;
@@ -644,6 +703,10 @@ function softCapReached(ctx: RepairContext): boolean {
 
 function itemsManuallyLocked(items: readonly ExtractedItem[]): boolean {
   return items.some((item) => item.ext["user_locked"] === true);
+}
+function concurrentlyLocked(ctx: RepairContext, emailId: string): boolean {
+  const override = getEmailOverride(emailId);
+  return override?.user_locked === true && override.updatedAt >= ctx.runStartedAt;
 }
 
 async function releaseManualLockIfNeeded(ctx: RepairContext, emailId: string, wasLocked: boolean): Promise<void> {
@@ -720,9 +783,12 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
       onProgress: () => refreshActiveJobWatchdog(),
       repairSignature: ctx.promptSignature,
       dualSignatures: ctx.dualSignatures,
+      overwriteManualLocks: ctx.overwriteManualLocks,
+      isConcurrentlyLocked: (emailId) => concurrentlyLocked(ctx, emailId),
       expectedEpoch: ctx.expectedEpoch,
       signal: ctx.signal,
       onCommittedEmailIds: (ids) => { for (const id of ids) ctx.committedEmailIds.add(id); },
+      onItemsCompleted: (count) => noteRateGovernorItemsCompleted(count),
     });
   } catch (error) {
     if (ctx.signal.aborted) {
@@ -747,7 +813,7 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
     await restoreEmailBackup(ctx, email.id, backupEmail, backupItems);
     return "failed";
   }
-  await releaseManualLockIfNeeded(ctx, email.id, wasLocked);
+  if (!concurrentlyLocked(ctx, email.id)) await releaseManualLockIfNeeded(ctx, email.id, wasLocked);
   refreshActiveJobWatchdog();
   return "done";
 }
@@ -1025,14 +1091,14 @@ async function repairEmailStage2Only(ctx: RepairContext, email: StoredEmail): Pr
     });
   }
   if (ctx.signal.aborted) return "aborted";
-  if (await shouldAbortOrSkipWrite(ctx, email.id)) return "skipped";
+  if (await shouldAbortOrSkipWrite(ctx, email.id) || concurrentlyLocked(ctx, email.id)) return "skipped";
   if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite([email.id]);
   await ctx.store.saveEmailItems(email.id, updated);
   const latest = await ctx.store.emails.get(email.id);
   if (latest !== undefined) {
     await ctx.store.emails.put({ ...latest, status: "tier2_done", errorCode: undefined, errorMsg: undefined });
   }
-  await releaseManualLockIfNeeded(ctx, email.id, wasLocked);
+  if (!concurrentlyLocked(ctx, email.id)) await releaseManualLockIfNeeded(ctx, email.id, wasLocked);
   refreshActiveJobWatchdog();
   return "done";
 }
@@ -1128,20 +1194,6 @@ function buildUpdatedStage2Items(
   return updated;
 }
 
-async function runRepairPool<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
-  if (items.length === 0) return;
-  const width = Math.max(1, Math.min(limit, items.length));
-  let cursor = 0;
-  const runners = Array.from({ length: width }, async () => {
-    while (cursor < items.length) {
-      const item = items[cursor];
-      cursor += 1;
-      if (item !== undefined) await worker(item);
-    }
-  });
-  await Promise.all(runners);
-}
-
 function buildDegradedRepairOutput(ctx: RepairContext, task: Stage2BatchTask): Tier2Output {
   const outputLanguage = ctx.config.global.output_language;
   const body = task.email.cleanMarkdown;
@@ -1201,6 +1253,7 @@ async function runSingleStage2Repair(
   task: Stage2BatchTask,
   nowIso: string,
   standardTagPool: string,
+  retryHint?: string,
 ): Promise<Tier2Output> {
   const slot = await resolveTier2ForRepair(ctx.store);
   const affinityKey = stage2AffinityKey({ email: task.email, title: task.event.temp_title });
@@ -1211,16 +1264,23 @@ async function runSingleStage2Repair(
       batchEmails: [task.email],
       liveRegistry: ctx.registry,
     });
-    const output = await callStructuredLLM(
-      slot,
+    const messages = appendRepairHint(
       buildTier2Messages(task.email, task.event, task.rule, ctx.config, nowIso, {
         directive: ctx.directives.stage2_extraction,
         bootstrapPrompt: ctx.bootstrap,
         activeEventChains,
         standardTagPool,
       }),
-      Tier2OutputSchema,
-      { fetchImpl: ctx.fetchImpl, signal: ctx.signal, maxRetries: 1 },
+      retryHint,
+    );
+    const output = await ctx.schedulerPool.run(
+      () => callStructuredLLM(
+        slot,
+        messages,
+        Tier2OutputSchema,
+        { fetchImpl: ctx.fetchImpl, signal: ctx.signal, maxRetries: 1 },
+      ),
+      0,
     );
     const base: Tier2Output = {
       ...output,
@@ -1230,6 +1290,47 @@ async function runSingleStage2Repair(
     };
     return ctx.registry.withWriteLock(() => normalizeRepairStage2Output(ctx, task, base));
   });
+}
+
+function appendRepairHint(messages: ChatMessage[], hint: string | undefined): ChatMessage[] {
+  const trimmed = (hint ?? "").trim();
+  if (trimmed.length === 0) return messages;
+  const last = messages[messages.length - 1];
+  if (last !== undefined && typeof last.content === "string") {
+    return [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n[CORRECTION REQUIRED] ${trimmed}` }];
+  }
+  return [...messages, { role: "user", content: `[CORRECTION REQUIRED] ${trimmed}` }];
+}
+
+async function finalizeStage2RepairOutput(
+  ctx: RepairContext,
+  task: Stage2BatchTask,
+  existing: Tier2Output | undefined,
+  nowIso: string,
+  standardTagPool: string,
+): Promise<Tier2Output> {
+  let output = existing;
+  if (output === undefined) {
+    try {
+      output = await runSingleStage2Repair(ctx, task, nowIso, standardTagPool);
+    } catch (error) {
+      if (ctx.signal.aborted || isFatalAuthOrBillingError(error).fatal) throw error;
+      output = undefined;
+    }
+  }
+  if (output === undefined) return buildDegradedRepairOutput(ctx, task);
+  const outputLanguage = ctx.config.global.output_language;
+  const check = verifyEmailFactAnchors(task.email, output.summary, output.fields ?? {}, outputLanguage);
+  if (check.ok) return output;
+  const hint = buildFactAnchorRetryHint(check.reason, check.mismatchedTokens, outputLanguage);
+  try {
+    const retry = await runSingleStage2Repair(ctx, task, nowIso, standardTagPool, hint);
+    const recheck = verifyEmailFactAnchors(task.email, retry.summary, retry.fields ?? {}, outputLanguage);
+    if (recheck.ok) return retry;
+  } catch (error) {
+    if (ctx.signal.aborted || isFatalAuthOrBillingError(error).fatal) throw error;
+  }
+  return buildDegradedRepairOutput(ctx, task);
 }
 
 async function runStage2RepairBatchInto(
@@ -1255,7 +1356,10 @@ async function runStage2RepairBatchInto(
         activeEventChains,
         standardTagPool,
       });
-      const raw = await callTextLLM(slot, messages, { fetchImpl: ctx.fetchImpl, signal: ctx.signal, jsonMode: true });
+      const raw = await ctx.schedulerPool.run(
+        () => callTextLLM(slot, messages, { fetchImpl: ctx.fetchImpl, signal: ctx.signal, jsonMode: true }),
+        1,
+      );
       const results = extractBatchResultsArray(raw);
       if (results === null) return;
       const taskByKey = new Map(tasks.map((task) => [task.itemKey, task] as const));
@@ -1286,12 +1390,6 @@ async function runStage2RepairBatchInto(
   }
 }
 
-function chunkRepairTasks(items: readonly Stage2BatchTask[], size: number): Stage2BatchTask[][] {
-  const groups: Stage2BatchTask[][] = [];
-  for (let index = 0; index < items.length; index += size) groups.push(items.slice(index, index + size));
-  return groups;
-}
-
 async function runStage2RepairGroup(
   ctx: RepairContext,
   tasks: readonly Stage2BatchTask[],
@@ -1312,25 +1410,12 @@ async function runStage2RepairGroup(
     return;
   }
   await runStage2RepairBatchInto(ctx, tasks, nowIso, standardTagPool, outputs);
-  let remaining = tasks.filter((task) => !outputs.has(task.itemKey));
+  const remaining = tasks.filter((task) => !outputs.has(task.itemKey));
   if (remaining.length === 0) return;
-  if (tasks.length >= 4 && remaining.length >= 3) {
-    const groups = chunkRepairTasks(remaining, 3);
-    await runRepairPool(groups, 8, async (group) => {
-      if (group.length === 1) {
-        const only = group[0];
-        if (only !== undefined && !outputs.has(only.itemKey)) await runStage2RepairGroup(ctx, [only], nowIso, outputs, standardTagPool);
-        return;
-      }
-      await runStage2RepairBatchInto(ctx, group, nowIso, standardTagPool, outputs);
-    });
-    remaining = tasks.filter((task) => !outputs.has(task.itemKey));
-  }
-  if (remaining.length === 0) return;
-  await runRepairPool(remaining, 8, async (task) => {
+  await Promise.all(remaining.map(async (task) => {
     if (outputs.has(task.itemKey)) return;
     await runStage2RepairGroup(ctx, [task], nowIso, outputs, standardTagPool);
-  });
+  }));
 }async function runStage2RepairEmails(
   ctx: RepairContext,
   emails: readonly StoredEmail[],
@@ -1375,9 +1460,10 @@ async function runStage2RepairGroup(
       });
     });
   }
+  const taskByKey = new Map(tasks.map((task) => [task.itemKey, task] as const));
   const standardTagPool = await buildStandardTagPoolHint(ctx.store, ctx.config);
   const outputs = new Map<string, Tier2Output>();
-  await runRepairPool(packStage2Batches(tasks), 6, async (batch) => {
+  await Promise.all(packStage2Batches(tasks).map(async (batch) => {
     if (flags.fatalError) return;
     if (ctx.signal.aborted) { flags.cancelled = true; return; }
     if (softCapReached(ctx)) { flags.stoppedBySoftCap = true; return; }
@@ -1393,7 +1479,7 @@ async function runStage2RepairGroup(
       if (ctx.signal.aborted) { flags.cancelled = true; return; }
     }
     refreshActiveJobWatchdog();
-  });
+  }));
   if (flags.fatalError || ctx.signal.aborted || flags.stoppedBySoftCap) {
     if (ctx.signal.aborted) flags.cancelled = true;
     return;
@@ -1402,16 +1488,27 @@ async function runStage2RepairGroup(
     if (flags.fatalError) return;
     if (ctx.signal.aborted) { flags.cancelled = true; return; }
     if (softCapReached(ctx)) { flags.stoppedBySoftCap = true; return; }
-    const itemOutputs = entry.items.map((_item, index) => outputs.get(makeStage2ItemKey(entry.email.id, index)));
-    if (itemOutputs.some((output) => output === undefined)) {
-      counters.failedCount += 1;
-      finishEmail(ctx, entry.email.id, true);
-      emitCounters(ctx, counters, flags);
-      continue;
+    const complete: Tier2Output[] = [];
+    let fatalDuringFinalize = false;
+    for (let index = 0; index < entry.items.length; index += 1) {
+      const task = taskByKey.get(makeStage2ItemKey(entry.email.id, index));
+      if (task === undefined) continue;
+      try {
+        complete.push(await finalizeStage2RepairOutput(ctx, task, outputs.get(task.itemKey), nowIso, standardTagPool));
+      } catch (error) {
+        if (isFatalAuthOrBillingError(error).fatal) {
+          flags.fatalError = true;
+          flags.fatalMessage = describeRepairError(error);
+          fatalDuringFinalize = true;
+          break;
+        }
+        if (ctx.signal.aborted) { flags.cancelled = true; fatalDuringFinalize = true; break; }
+        complete.push(buildDegradedRepairOutput(ctx, task));
+      }
     }
-    const complete = itemOutputs.filter((output): output is Tier2Output => output !== undefined);
+    if (fatalDuringFinalize) return;
     const updated = buildUpdatedStage2Items(ctx, entry.email, entry.items, complete);
-    if (await shouldAbortOrSkipWrite(ctx, entry.email.id)) {
+    if (await shouldAbortOrSkipWrite(ctx, entry.email.id) || concurrentlyLocked(ctx, entry.email.id)) {
       counters.skippedCount += 1;
       finishEmail(ctx, entry.email.id, false);
       emitCounters(ctx, counters, flags);
@@ -1423,7 +1520,7 @@ async function runStage2RepairGroup(
     if (latest !== undefined) {
       await ctx.store.emails.put({ ...latest, status: "tier2_done", errorCode: undefined, errorMsg: undefined });
     }
-    await releaseManualLockIfNeeded(ctx, entry.email.id, entry.wasLocked);
+    if (!concurrentlyLocked(ctx, entry.email.id)) await releaseManualLockIfNeeded(ctx, entry.email.id, entry.wasLocked);
     counters.auditedCount += 1;
     counters.repairedCount += 1;
     counters.repairedStage2Count += 1;
@@ -1534,13 +1631,15 @@ async function runFullRepairEmailsReal(
           if (ctx.signal.aborted || getRunEpoch() !== ctx.expectedEpoch) return;
           const done = Math.max(0, Math.min(attemptIds.length, event.completed));
           if (done > progressed) progressed = done;
-          publishProgress({
+          publishLive(ctx, {
             auditedCount: Math.min(total, baselineAudited + completed + done),
             inFlightRecleanCount: Math.max(1, Math.min(36, pending.length - done)),
-          }, ctx.onProgress);
+          });
         },
         repairSignature: ctx.promptSignature,
         dualSignatures: ctx.dualSignatures,
+        overwriteManualLocks: ctx.overwriteManualLocks,
+        isConcurrentlyLocked: (emailId) => concurrentlyLocked(ctx, emailId),
         skipReconcile: true,
         expectedEpoch: ctx.expectedEpoch,
         signal: ctx.signal,
@@ -1552,6 +1651,7 @@ async function runFullRepairEmailsReal(
             committedThisRun.add(id);
           }
         },
+        onItemsCompleted: (count) => noteRateGovernorItemsCompleted(count),
       });
       if (result.committedEmailIds !== undefined) {
         hasCommittedContract = true;
@@ -1590,26 +1690,76 @@ async function runFullRepairEmailsReal(
   counters.repairedCount = baselineRepaired;
   counters.repairedStage1Count = baselineStage1;
   counters.failedCount = baselineFailed;
-  for (const email of emails) {
+  const leavePending = flags.cancelled || ctx.signal.aborted || fatal || transient;
+  if (hasCommittedContract) {
+    const uncommitted: StoredEmail[] = [];
+    for (const email of emails) {
+      if (flags.fatalError) break;
+      if (committedThisRun.has(email.id)) {
+        counters.auditedCount += 1;
+        counters.repairedCount += 1;
+        counters.repairedStage1Count += 1;
+        finishEmail(ctx, email.id, false);
+      } else {
+        uncommitted.push(email);
+      }
+    }
+    if (!flags.fatalError && !leavePending && uncommitted.length > 0) {
+      const SETTLE_CHUNK = 256;
+      for (let offset = 0; offset < uncommitted.length; offset += SETTLE_CHUNK) {
+        if (flags.fatalError) break;
+        const chunk = uncommitted.slice(offset, offset + SETTLE_CHUNK);
+        const rows = await ctx.store.emails.bulkGet(chunk.map((email) => email.id));
+        for (let index = 0; index < chunk.length; index += 1) {
+          const email = chunk[index];
+          const row = rows[index];
+          if (email === undefined) continue;
+          const done = row !== undefined && row.status === "tier2_done" && row.errorCode === undefined;
+          if (done) {
+            counters.auditedCount += 1;
+            counters.repairedCount += 1;
+            counters.repairedStage1Count += 1;
+            finishEmail(ctx, email.id, false);
+          } else {
+            counters.failedCount += 1;
+            finishEmail(ctx, email.id, true);
+          }
+        }
+      }
+    }
+    publishLive(ctx, { ...countersPatch(counters), inFlightRecleanCount: 0 });
+    return;
+  }
+  const succeededIds: string[] = [];
+  const failedIds: string[] = [];
+  const SETTLE_CHUNK = 256;
+  for (let offset = 0; offset < emails.length; offset += SETTLE_CHUNK) {
     if (flags.fatalError) break;
-    const latest = await ctx.store.emails.get(email.id);
-    const succeeded = hasCommittedContract
-      ? committedThisRun.has(email.id)
-      : latest !== undefined && latest.status === "tier2_done" && latest.errorCode === undefined;
-    if (succeeded) {
+    const chunk = emails.slice(offset, offset + SETTLE_CHUNK);
+    const rows = await ctx.store.emails.bulkGet(chunk.map((email) => email.id));
+    for (let index = 0; index < chunk.length; index += 1) {
+      const email = chunk[index];
+      const row = rows[index];
+      if (email === undefined) continue;
+      const done = row !== undefined && row.status === "tier2_done" && row.errorCode === undefined;
+      if (done) succeededIds.push(email.id);
+      else if (!leavePending) failedIds.push(email.id);
+    }
+  }
+  if (succeededIds.length > 0) {
+    for (const id of succeededIds) {
       counters.auditedCount += 1;
       counters.repairedCount += 1;
       counters.repairedStage1Count += 1;
-      await stampEmailItemsDual(ctx, email.id);
-      finishEmail(ctx, email.id, false);
-    } else if (flags.cancelled || ctx.signal.aborted || fatal || transient) {
-      /* Leave unfinished mail pending so a later resume can retry it. */
-    } else {
-      counters.failedCount += 1;
-      finishEmail(ctx, email.id, true);
+      finishEmail(ctx, id, false);
     }
-    publishLive(ctx, { ...countersPatch(counters), inFlightRecleanCount: 0 });
+    await stampEmailItemsBatch(ctx, succeededIds);
   }
+  for (const id of failedIds) {
+    counters.failedCount += 1;
+    finishEmail(ctx, id, true);
+  }
+  publishLive(ctx, { ...countersPatch(counters), inFlightRecleanCount: 0 });
 }
 async function runFullRepairEmails(
   ctx: RepairContext,
@@ -1745,6 +1895,41 @@ async function stampEmailItemsDual(ctx: RepairContext, emailId: string): Promise
   await ctx.store.putEmailItems(stamped);
 }
 
+async function stampEmailItemsBatch(ctx: RepairContext, emailIds: readonly string[]): Promise<void> {
+  if (emailIds.length === 0) return;
+  if (ctx.signal.aborted || getRunEpoch() !== ctx.expectedEpoch) return;
+  if (ctx.usingDefaultStore && getCleanupEpoch() !== ctx.startEpoch) return;
+  try {
+    const tombstoneRows = await ctx.store.tombstones.bulkGet([...emailIds]);
+    const tombstoned = new Set<string>();
+    tombstoneRows.forEach((row, index) => {
+      if (row === undefined) return;
+      const id = emailIds[index];
+      if (id !== undefined) tombstoned.add(id);
+    });
+    const allItems = await ctx.store.items.where("emailId").anyOf([...emailIds]).toArray();
+    const dual = ctx.dualSignatures;
+    const needsStamp = allItems.filter((item) => !tombstoned.has(item.emailId)
+      && !(item.ext["repair_sig"] === dual.combined
+        && item.ext["stage1_sig"] === dual.stage1Sig
+        && item.ext["stage2_sig"] === dual.stage2Sig));
+    if (needsStamp.length === 0) return;
+    if (ctx.snapshot !== undefined) await ctx.snapshot.captureBeforeOverwrite(emailIds);
+    const stamped = needsStamp.map((item) => ({
+      ...item,
+      ext: {
+        ...item.ext,
+        repair_sig: dual.combined,
+        stage1_sig: dual.stage1Sig,
+        stage2_sig: dual.stage2Sig,
+      },
+    }));
+    await ctx.store.putEmailItems(stamped);
+  } catch {
+    /* stamping is best effort and never breaks the run */
+  }
+}
+
 class RepairStampBuffer {
   private readonly ctx: RepairContext;
   private readonly pending = new Set<string>();
@@ -1771,13 +1956,7 @@ class RepairStampBuffer {
     if (this.pending.size === 0) return;
     const ids = [...this.pending];
     this.pending.clear();
-    for (const emailId of ids) {
-      try {
-        await stampEmailItemsDual(this.ctx, emailId);
-      } catch {
-        /* stamping is best effort and never breaks the run */
-      }
-    }
+    await stampEmailItemsBatch(this.ctx, ids);
   }
 }
 
@@ -1894,6 +2073,7 @@ async function runCompactAuditBatch(
       signal: ctx.signal,
       thinkingMode: "disabled",
       maxRetries: 1,
+      hedgeBudget: ctx.hedgeBudget,
     });
     objects = stream.objects;
   } catch (error) {
@@ -2149,7 +2329,7 @@ async function runStage2NdjsonRepairBatch(
   }
   const outputs = new Map<string, Tier2Output>();
   const stage2Batches = packStage2Batches(tasks);
-  const stage2WorkerCount = Math.max(1, Math.min(8, stage2Batches.length));
+  const stage2WorkerCount = Math.max(1, stage2Batches.length);
   let nextStage2Batch = 0;
   const runStage2Worker = async (): Promise<void> => {
     while (true) {
@@ -2169,12 +2349,16 @@ async function runStage2NdjsonRepairBatch(
           standardTagPool,
           standardTagDictionary: dictionary,
         });
-        const stream = await callStreamingNdjsonLLM(slot, messages, {
-          fetchImpl: ctx.fetchImpl,
-          signal: ctx.signal,
-          thinkingMode: "disabled",
-          maxRetries: 1,
-        });
+        const stream = await ctx.schedulerPool.run(
+          () => callStreamingNdjsonLLM(slot, messages, {
+            fetchImpl: ctx.fetchImpl,
+            signal: ctx.signal,
+            thinkingMode: "disabled",
+            maxRetries: 1,
+            hedgeBudget: ctx.hedgeBudget,
+          }),
+          1,
+        );
         for (const parsed of parseStage2BatchOutput(stream.objects, batch, dictionary)) {
           if (!outputs.has(parsed.itemKey)) outputs.set(parsed.itemKey, parsed.output);
         }
@@ -2211,26 +2395,30 @@ async function runStage2NdjsonRepairBatch(
       decisions.set(itemKey, normalizeRepairStage2Output(ctx, task, output));
     }
   });
-  const outputLanguage = ctx.config.global.output_language;
   for (const entry of entries) {
     if (flags.fatalError) return;
     if (ctx.signal.aborted) { flags.cancelled = true; return; }
-    const itemOutputs = entry.items.map((_item, index) => decisions.get(makeStage2ItemKey(entry.email.id, index)));
-    if (itemOutputs.some((output) => output === undefined)) {
-      counters.failedCount += 1;
-      finishEmail(ctx, entry.email.id, true);
-      emitCounters(ctx, counters, flags);
-      continue;
-    }
-    const complete = itemOutputs.filter((output): output is Tier2Output => output !== undefined);
-    const verified = complete.map((output, index) => {
+    const complete: Tier2Output[] = [];
+    let fatalDuringFinalize = false;
+    for (let index = 0; index < entry.items.length; index += 1) {
       const task = taskByKey.get(makeStage2ItemKey(entry.email.id, index));
-      if (task === undefined) return output;
-      const check = verifyEmailFactAnchors(entry.email, output.summary, output.fields ?? {}, outputLanguage);
-      return check.ok ? output : buildDegradedRepairOutput(ctx, task);
-    });
-    const updated = buildUpdatedStage2Items(ctx, entry.email, entry.items, verified);
-    if (await shouldAbortOrSkipWrite(ctx, entry.email.id)) {
+      if (task === undefined) continue;
+      try {
+        complete.push(await finalizeStage2RepairOutput(ctx, task, decisions.get(task.itemKey), nowIso, standardTagPool));
+      } catch (error) {
+        if (isFatalAuthOrBillingError(error).fatal) {
+          flags.fatalError = true;
+          flags.fatalMessage = describeRepairError(error);
+          fatalDuringFinalize = true;
+          break;
+        }
+        if (ctx.signal.aborted) { flags.cancelled = true; fatalDuringFinalize = true; break; }
+        complete.push(buildDegradedRepairOutput(ctx, task));
+      }
+    }
+    if (fatalDuringFinalize) return;
+    const updated = buildUpdatedStage2Items(ctx, entry.email, entry.items, complete);
+    if (await shouldAbortOrSkipWrite(ctx, entry.email.id) || concurrentlyLocked(ctx, entry.email.id)) {
       counters.skippedCount += 1;
       finishEmail(ctx, entry.email.id, false);
       emitCounters(ctx, counters, flags);
@@ -2242,7 +2430,7 @@ async function runStage2NdjsonRepairBatch(
     if (latest !== undefined) {
       await ctx.store.emails.put({ ...latest, status: "tier2_done", errorCode: undefined, errorMsg: undefined });
     }
-    await releaseManualLockIfNeeded(ctx, entry.email.id, entry.wasLocked);
+    if (!concurrentlyLocked(ctx, entry.email.id)) await releaseManualLockIfNeeded(ctx, entry.email.id, entry.wasLocked);
     counters.auditedCount += 1;
     counters.repairedCount += 1;
     counters.repairedStage2Count += 1;
@@ -2286,6 +2474,10 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
     return publishProgress({ running: false, errorMessage: uiT(locale, "detail.reprocessBusy") });
   }
 
+  clearRateGovernorCircuitBreaker();
+  cancelRepairLiveThrottle();
+  repairLiveLastPushAt = 0;
+  repairJobStatePushAt = 0;
   const controller = usingDefaultStore ? beginJob("repair") : new AbortController();
   const external = opts.signal;
   const onExternalAbort = (): void => controller.abort();
@@ -2309,7 +2501,8 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
     counters = { ...counters, failedCount: Math.max(0, counters.failedCount - requeuedFailed) };
   }
   const bypassSoftCap = opts.bypassSoftCap ?? resumeFrom?.bypassSoftCap ?? false;
-  const flags: RepairFlags = { stoppedBySoftCap: false, cancelled: false, fatalError: false, fatalMessage: null };
+  const flags: RepairFlags = { stoppedBySoftCap: false, cancelled: false, fatalError: false, fatalMessage: null, circuitBroken: false };
+  activeRepairFlags = flags;
   let errorMessage: string | null = null;
   let ctxRef: RepairContext | null = null;
 
@@ -2405,6 +2598,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       locale,
       usingDefaultStore,
       startEpoch,
+      runStartedAt: Date.now(),
       manualOverride: opts.manualOverride === true,
       bypassSoftCap,
       fatalMessage: null,
@@ -2424,6 +2618,8 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       expectedEpoch,
       registry: await LiveEventChainRegistry.load(targetStore),
       dualSignatures,
+      hedgeBudget: new HedgeBudgetTracker({ maxHedgeRatio: 0.04 }),
+      schedulerPool: new BbrConcurrencyPool({ initialConcurrency: 12, minConcurrency: 4, maxConcurrency: 36 }),
       committedEmailIds: new Set<string>(),
       pendingEmailIdSet: pendingSet,
       completedEmailIdSet: new Set(resumeFrom?.completedEmailIds ?? []),
@@ -2489,11 +2685,13 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
     if (external !== undefined) external.removeEventListener("abort", onExternalAbort);
   }
 
+  cancelRepairLiveThrottle();
   if (getRunEpoch() !== expectedEpoch && synchronouslyPausedEpochs.has(expectedEpoch)) {
     if (activeRunController === controller) activeRunController = null;
     if (activeRepairContext === ctxRef) activeRepairContext = null;
     if (activeRepairCounters === counters) activeRepairCounters = null;
     if (activeRepairExpectedEpoch === expectedEpoch) activeRepairExpectedEpoch = null;
+    if (activeRepairFlags === flags) activeRepairFlags = null;
     return repairProgress;
   }
 
@@ -2505,7 +2703,8 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
     pauseReason = "fatal_error";
     errorMessage = flags.fatalMessage ?? errorMessage;
   } else if (hasPending) {
-    if (flags.stoppedBySoftCap) pauseReason = "soft_cap";
+    if (flags.circuitBroken) pauseReason = "rate_limit_circuit";
+    else if (flags.stoppedBySoftCap) pauseReason = "soft_cap";
     else if (flags.cancelled) pauseReason = "user_paused";
     else pauseReason = "interrupted";
   }
@@ -2545,7 +2744,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       running: false,
       jobKind: null,
       cancelled: flags.cancelled,
-      phaseKey: errorMessage !== null ? "status.failed" : "status.syncDone",
+      phaseKey: errorMessage !== null ? "status.failed" : pauseReason === "rate_limit_circuit" ? "status.rateCircuitPaused" : "status.syncDone",
       errorMessage,
     });
   }
@@ -2553,6 +2752,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
   if (activeRepairContext === ctxRef) activeRepairContext = null;
   if (activeRepairCounters === counters) activeRepairCounters = null;
   if (activeRepairExpectedEpoch === expectedEpoch) activeRepairExpectedEpoch = null;
+  if (activeRepairFlags === flags) activeRepairFlags = null;
   return finalProgress;
 }
 export async function hydrateDataRepairCheckpoint(
@@ -2672,6 +2872,7 @@ export function stopDataRepairJob(): void {
   const counters = activeRepairCounters;
   const hadActive = controller !== null || ctx !== null || repairProgress.running;
   bumpRunEpoch();
+  cancelRepairLiveThrottle();
   abortActiveEpoch("USER_PAUSED");
   if (controller !== null && !controller.signal.aborted) {
     try { controller.abort("USER_PAUSED"); } catch { }
@@ -2719,6 +2920,7 @@ export function stopDataRepairJob(): void {
   activeRepairContext = null;
   activeRepairCounters = null;
   activeRepairExpectedEpoch = null;
+  activeRepairFlags = null;
   if (hadActive) setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
   stopActiveJob();
 }

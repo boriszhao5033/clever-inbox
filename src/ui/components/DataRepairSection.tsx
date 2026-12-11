@@ -158,6 +158,8 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   const running = repairState.running;
   const busy = running || preparingBusy || discardBusy;
   const otherJobRunning = jobState.running && jobState.jobKind !== "repair";
+  const circuitPaused = (repairState.paused && repairState.pauseReason === "rate_limit_circuit")
+    || (!running && checkpoint?.pauseReason === "rate_limit_circuit");
 
   useEffect(() => {
     let cancelled = false;
@@ -458,6 +460,12 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
         <p className="rounded border border-[var(--accent-border)] bg-[var(--accent-subtle-bg)] px-3 py-2 text-xs leading-5">
           {uiT(locale, "data.repairSafetyBanner")}
         </p>
+
+        {circuitPaused ? (
+          <p className="border border-[var(--ci-warn-border,var(--ci-border-default))] bg-[var(--ci-bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--ci-warn-text)]" data-testid="data-repair-circuit-paused">
+            {uiT(locale, "data.repairCircuitPaused")}
+          </p>
+        ) : null}
 
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">

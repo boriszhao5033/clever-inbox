@@ -1,8 +1,14 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.14. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v0.1.15. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.14
+## What's New in v0.1.15
+
+- **Faster, steadier bulk organizing and repair.** Light and heavy mail are now sorted into smart buckets, and several items from the same message are handled together, so thousands of messages finish in far less time with more consistent results.
+- **Safe automatic pause when throttled or out of allowance.** When the service keeps limiting requests, or your account runs out of allowance and the task cannot move forward, the app now pauses safely and saves the full checkpoint. The status bar and Data Center explain why, and once your allowance is restored you can continue from the breakpoint in one click.
+- **Self-healing on stalled connections and a smooth interface while running.** The app now detects empty waits that carry no real content and takes over promptly, so scrolling and reading stay light and smooth while organizing runs in the background. Any changes you lock by hand stay under priority protection and are never overwritten by work still in flight.
+
+### Carried over from v0.1.14
 
 - **Locked edits keep results exactly as you approved them.** You can lock a message's category, tags, priority, title, summary, and extracted fields, or a single cell in a project comparison table. Once locked, daily cleaning, data repair without the overwrite option, and table refreshes never overwrite it. Unlocking removes only the protection marker and keeps the current displayed value exactly as shown.
 - **Review locked edits in a dedicated window.** When the assistant prepares to lock or unlock a batch, it opens a Locked Edit Review window that lists each target, field, and before and after value. You can expand it to full screen or open it in a separate browser tab for a wide side-by-side review. If a later step depends on the lock taking effect first (for example unlocking a batch before re-cleaning it, or locking new values before refreshing a table), the app shows this window first and then continues the follow-up automatically once you confirm. In Settings you can also enable "auto-approve locked edits" so these confirmations pass without a popup.

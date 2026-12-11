@@ -23,14 +23,21 @@ import {
   type Tier2Output,
 } from "./prompts";
 import { neutralizeFenceMarkers, stage2AffinityKey } from "./eventChains";
+import { estimatePromptTokens } from "./emailDehydrator";
 
-export const STAGE1_MAX_BATCH_SIZE = 18;
+export const STAGE1_MAX_BATCH_SIZE = 14;
 export const STAGE1_MAX_BATCH_CHARS = 48_000;
+export const STAGE1_MAX_BATCH_INPUT_TOKENS = 6_500;
 export const STAGE1_SINGLE_EMAIL_CHAR_THRESHOLD = 12_000;
 
 export const STAGE2_MAX_BATCH_SIZE = 6;
 export const STAGE2_MAX_BATCH_CHARS = 28_000;
 export const STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD = 8_000;
+export const STAGE2_MAX_TASKS_PER_BATCH = 8;
+export const STAGE2_MAX_EVENTS_PER_EMAIL = 6;
+export const STAGE2_MAX_BATCH_INPUT_TOKENS = 6_500;
+export const STAGE2_SINGLE_EMAIL_TOKEN_THRESHOLD = 3_800;
+const STAGE2_TASK_TOKENS_RESERVE = 60;
 
 export const Stage1BatchResultSchema = z.object({
   email_id: z.string(),
@@ -88,82 +95,98 @@ export function packStage1Batches(emails: readonly StoredEmail[]): StoredEmail[]
   const batches: StoredEmail[][] = [];
   let current: StoredEmail[] = [];
   let currentChars = 0;
+  let currentTokens = 0;
   const flush = (): void => {
     if (current.length > 0) {
       batches.push(current);
       current = [];
       currentChars = 0;
+      currentTokens = 0;
     }
   };
   for (const email of emails) {
     const size = approximateSize(email);
+    const itemTokens = estimatePromptTokens(email.cleanMarkdown.slice(0, STAGE1_BLOCK_MARKDOWN_CAP))
+      + estimatePromptTokens(email.subject)
+      + estimatePromptTokens(email.sender)
+      + 45;
     if (size > STAGE1_SINGLE_EMAIL_CHAR_THRESHOLD) {
       flush();
       batches.push([email]);
       continue;
     }
-    if (current.length >= STAGE1_MAX_BATCH_SIZE || currentChars + size > STAGE1_MAX_BATCH_CHARS) flush();
+    if (current.length >= STAGE1_MAX_BATCH_SIZE
+      || currentChars + size > STAGE1_MAX_BATCH_CHARS
+      || currentTokens + itemTokens > STAGE1_MAX_BATCH_INPUT_TOKENS) flush();
     current.push(email);
     currentChars += size;
+    currentTokens += itemTokens;
   }
   flush();
   return batches;
 }
 
 export function packStage2Batches(tasks: readonly Stage2BatchTask[]): Stage2BatchTask[][] {
-  const countByEmail = new Map<string, number>();
-  for (const task of tasks) {
-    countByEmail.set(task.email.id, (countByEmail.get(task.email.id) ?? 0) + 1);
-  }
   const groups = new Map<string, Stage2BatchTask[]>();
-  const groupOrder: string[] = [];
+  const affinityByEmail = new Map<string, string>();
   for (const task of tasks) {
-    const key = stage2AffinityKey({ email: task.email });
-    const bucket = groups.get(key);
+    const bucket = groups.get(task.email.id);
     if (bucket === undefined) {
-      groups.set(key, [task]);
-      groupOrder.push(key);
+      groups.set(task.email.id, [task]);
+      affinityByEmail.set(task.email.id, stage2AffinityKey({ email: task.email }));
     } else {
       bucket.push(task);
     }
   }
-  const ordered: Stage2BatchTask[] = [];
-  const orderedKeys = [...groupOrder].sort((leftKey, rightKey) => {
-    const left = groups.get(leftKey) ?? [];
-    const right = groups.get(rightKey) ?? [];
-    if (left.length !== right.length) return right.length - left.length;
+  const orderedIds = [...groups.keys()].sort((leftId, rightId) => {
+    const leftAffinity = affinityByEmail.get(leftId) ?? "";
+    const rightAffinity = affinityByEmail.get(rightId) ?? "";
+    if (leftAffinity !== rightAffinity) return leftAffinity.localeCompare(rightAffinity);
+    const left = groups.get(leftId) ?? [];
+    const right = groups.get(rightId) ?? [];
     const leftEarliest = left.reduce((min, task) => Math.min(min, task.email.receivedAt), Number.POSITIVE_INFINITY);
     const rightEarliest = right.reduce((min, task) => Math.min(min, task.email.receivedAt), Number.POSITIVE_INFINITY);
     if (leftEarliest !== rightEarliest) return leftEarliest - rightEarliest;
-    return leftKey.localeCompare(rightKey);
+    return leftId.localeCompare(rightId);
   });
-  for (const key of orderedKeys) {
-    const group = groups.get(key) ?? [];
-    group.sort((left, right) => left.email.receivedAt - right.email.receivedAt || left.itemKey.localeCompare(right.itemKey));
-    ordered.push(...group);
-  }
   const batches: Stage2BatchTask[][] = [];
   let current: Stage2BatchTask[] = [];
-  let currentChars = 0;
+  let currentEmails = 0;
+  let currentTokens = 0;
   const flush = (): void => {
     if (current.length > 0) {
       batches.push(current);
       current = [];
-      currentChars = 0;
+      currentEmails = 0;
+      currentTokens = 0;
     }
   };
-  for (const task of ordered) {
-    const size = task.email.cleanMarkdown.length + task.event.excerpt.length + 300;
-    const standalone = size > STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD || (countByEmail.get(task.email.id) ?? 0) >= 3;
-    if (standalone) {
-      flush();
-      batches.push([task]);
-      continue;
+  for (const emailId of orderedIds) {
+    const group = groups.get(emailId) ?? [];
+    group.sort((left, right) => left.eventIndex - right.eventIndex || left.itemKey.localeCompare(right.itemKey));
+    const head = group[0];
+    if (head === undefined) continue;
+    const email = head.email;
+    const bodyTokens = estimatePromptTokens(email.cleanMarkdown.slice(0, STAGE2_BLOCK_MARKDOWN_CAP));
+    const standalone = email.cleanMarkdown.length > STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD
+      || bodyTokens > STAGE2_SINGLE_EMAIL_TOKEN_THRESHOLD;
+    for (let offset = 0; offset < group.length; offset += STAGE2_MAX_EVENTS_PER_EMAIL) {
+      const chunk = group.slice(offset, offset + STAGE2_MAX_EVENTS_PER_EMAIL);
+      const excerptTokens = chunk.reduce((sum, task) => sum + estimatePromptTokens(task.event.excerpt) + STAGE2_TASK_TOKENS_RESERVE, 0);
+      const tokens = bodyTokens + excerptTokens;
+      if (standalone) {
+        flush();
+        batches.push(chunk);
+        continue;
+      }
+      const exceedsEmails = currentEmails + 1 > STAGE2_MAX_BATCH_SIZE;
+      const exceedsTasks = current.length + chunk.length > STAGE2_MAX_TASKS_PER_BATCH;
+      const exceedsTokens = current.length > 0 && currentTokens + tokens > STAGE2_MAX_BATCH_INPUT_TOKENS;
+      if (current.length > 0 && (exceedsEmails || exceedsTasks || exceedsTokens)) flush();
+      current.push(...chunk);
+      currentEmails += 1;
+      currentTokens += tokens;
     }
-    if (current.some((existing) => existing.email.id === task.email.id)) flush();
-    if (current.length >= STAGE2_MAX_BATCH_SIZE || currentChars + size > STAGE2_MAX_BATCH_CHARS) flush();
-    current.push(task);
-    currentChars += size;
   }
   flush();
   return batches;
@@ -190,15 +213,18 @@ function emailBlock(email: StoredEmail, index: number, nowMs: number): string {
   ].join("\n");
 }
 
-function itemBlock(task: Stage2BatchTask, index: number): string {
+function itemBlock(task: Stage2BatchTask, index: number, firstIndex: number): string {
   const ruleId = task.rule?.id ?? task.event.matched_rule_id ?? "none";
+  const emailBody = firstIndex === index
+    ? neutralizeBatchMarkers(trimBlockMarkdown(task.email.cleanMarkdown, STAGE2_BLOCK_MARKDOWN_CAP))
+    : `[Refer to full email body in ITEM #${firstIndex} above (email_id: ${task.email.id})]`;
   return [
     `=== [ITEM #${index} | item_key: ${task.itemKey} | email_id: ${task.email.id} | matched_rule_id: ${ruleId}] ===`,
     "Event excerpt:",
     neutralizeBatchMarkers(task.event.excerpt),
     "",
     "Email:",
-    neutralizeBatchMarkers(trimBlockMarkdown(task.email.cleanMarkdown, STAGE2_BLOCK_MARKDOWN_CAP)),
+    emailBody,
     `=== [END ITEM #${index} | item_key: ${task.itemKey}] ===`,
   ].join("\n");
 }
@@ -288,7 +314,9 @@ export function buildTier2BatchMessages(
     resolveEffectiveDirective("stage2_extraction", opts?.directive, config.global.output_language),
     vars,
   );
-  const inner = tasks.map((task, index) => itemBlock(task, index + 1)).join("\n\n");
+  const firstIndexByEmail = new Map<string, number>();
+  tasks.forEach((task, index) => { if (!firstIndexByEmail.has(task.email.id)) firstIndexByEmail.set(task.email.id, index + 1); });
+  const inner = tasks.map((task, index) => itemBlock(task, index + 1, firstIndexByEmail.get(task.email.id) ?? index + 1)).join("\n\n");
   const { token, block } = wrapUntrustedBlockWithToken(inner);
   const schema = JSON.stringify({
     results: [{
@@ -486,15 +514,21 @@ export function buildStage2NdjsonMessages(
       : []),
     buildOutputLanguageLock(config.global.output_language),
   ].join("\n\n");
+  const firstIndexByEmail = new Map<string, number>();
+  tasks.forEach((task, index) => { if (!firstIndexByEmail.has(task.email.id)) firstIndexByEmail.set(task.email.id, index); });
   const inner = tasks.map((task, index) => {
     const ruleId = task.rule?.id ?? task.event.matched_rule_id ?? "none";
+    const firstIdx = firstIndexByEmail.get(task.email.id) ?? index;
+    const emailBody = firstIdx === index
+      ? neutralizeBatchMarkers(trimBlockMarkdown(task.email.cleanMarkdown, STAGE2_BLOCK_MARKDOWN_CAP))
+      : `[Refer to full email body in ITEM #${firstIdx} above (email_id: ${task.email.id})]`;
     return [
       `=== [ITEM #${index} | item_key: ${task.itemKey} | email_id: ${task.email.id} | matched_rule_id: ${ruleId}] ===`,
       "Event excerpt:",
       neutralizeBatchMarkers(task.event.excerpt),
       "",
       "Email:",
-      neutralizeBatchMarkers(trimBlockMarkdown(task.email.cleanMarkdown, STAGE2_BLOCK_MARKDOWN_CAP)),
+      emailBody,
       `=== [END ITEM #${index} | item_key: ${task.itemKey}] ===`,
     ].join("\n");
   }).join("\n\n");
@@ -583,6 +617,7 @@ function parseCompactStage1Object(
   const importanceScore = object["p"] === undefined ? 6 : priorityToImportance(priority);
   const deep = readBoolish(object["d"]);
   const uncertain = readBoolish(object["u"]);
+  const needsDeep = deep || uncertain;
   const pureSpam = readBoolish(object["x"]);
   const ruleRaw = object["r"];
   const ruleId = typeof ruleRaw === "string" && ruleRaw.trim().length > 0 ? ruleRaw.trim() : null;
@@ -595,7 +630,7 @@ function parseCompactStage1Object(
       matched_rule_id: ruleId,
       link_keys: linkKeys,
       tags,
-      needs_deep_extraction: deep,
+      needs_deep_extraction: needsDeep,
     }]
     : [];
   return {

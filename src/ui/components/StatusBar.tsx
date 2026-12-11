@@ -179,6 +179,11 @@ export function StatusBar({ locale }: StatusBarProps) {
         ) : (
           <span className="truncate">{idleText}</span>
         )}
+        {!running && (governor.circuitBroken || repair.pauseReason === "rate_limit_circuit") ? (
+          <span className="truncate text-[var(--ci-warn-text)]" data-testid="status-rate-circuit-paused">
+            {uiT(locale, "status.rateCircuitPaused")}
+          </span>
+        ) : null}
         <span className="shrink-0 border border-[var(--ci-border-default)] px-1.5 py-0.5 text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]">
           {environment}
         </span>

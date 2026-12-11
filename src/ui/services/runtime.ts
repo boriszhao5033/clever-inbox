@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, MockAdapter, ThunderbirdAdapter,
   abortActiveEpoch, beginEpochAbortScope, callTextLLM, createCoreEngine, createCoreQueries,
-  getRunEpoch,
+  getRunEpoch, uiT,
 } from "../../index";
 import type {
   ChatMessage, CoreEngineAPI, GenerateReportParams, GlobalConfig, LLMClientOptions,
@@ -17,6 +17,7 @@ import { createPipelineFetch } from "./aiPipelineBridge";
 import { createPipelineEngine } from "./pipelineEngine";
 import { getEffectiveBootstrapGuidance } from "./promptPolicyStore";
 import { resolveActiveAcceleratorSlots } from "./batchAcceleratorPool";
+import { clearRateGovernorCircuitBreaker, isEndpointHttp11ProxyClamped, registerRateGovernorCircuitBreakerListener } from "./llmRateGovernor";
 import {
   backfillLegacyBodies as runBackfillLegacy,
   backfillSingleEmailBody as runBackfillSingle,
@@ -112,13 +113,14 @@ windowedAdapter.setOnRawFetched(async (raw, context) => {
   await persistDualFormatFromRaw(store, scoped, config.global.blocked_senders, existing);
 });
 export const adapter: MailAdapter = windowedAdapter;
-const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, monitoredFetch), timeoutMs: 115_000, onHeartbeat: () => refreshActiveJobWatchdog() };
+const llmOptions: LLMClientOptions = { fetchImpl: createPipelineFetch(store, monitoredFetch), onHeartbeat: () => refreshActiveJobWatchdog() };
 Object.defineProperty(llmOptions, "signal", { enumerable: true, get: () => activeController?.signal });
 const rawEngine: CoreEngineAPI = createCoreEngine({
   store, adapter: windowedAdapter, llmOptions, initialLocale: DETECTED_BROWSER_LOCALE,
   getBootstrapPrompt: () => getEffectiveBootstrapGuidance(),
   getAcceleratorSlots: () => resolveActiveAcceleratorSlots(store),
   onHeartbeat: () => refreshActiveJobWatchdog(),
+  isHttp11ProxyClamped: (baseUrl) => isEndpointHttp11ProxyClamped(baseUrl),
 });
 export const engine: CoreEngineAPI = createPipelineEngine({
   rawEngine, store, adapter: windowedAdapter, locale: DETECTED_BROWSER_LOCALE,
@@ -171,6 +173,7 @@ function refreshJobTimeout(controller: AbortController): void {
   activeJobTimeout = setTimeout(() => {
     if (activeController !== controller) return;
     controller.abort();
+    clearProgressFlush();
     setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
   }, 180_000);
 }
@@ -178,14 +181,75 @@ export function refreshActiveJobWatchdog(): void {
   if (activeController !== null) refreshJobTimeout(activeController);
 }
 registerWatchdogHeartbeat(refreshActiveJobWatchdog);
+let progressFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingProgress: { phaseKey: UiKey; completed: number; total: number } | null = null;
+let lastProgressPushAt = 0;
+const PROGRESS_PUSH_THROTTLE_MS = 250;
+
+function clearProgressFlush(): void {
+  if (progressFlushTimer !== null) { clearTimeout(progressFlushTimer); progressFlushTimer = null; }
+  pendingProgress = null;
+}
+
+function flushProgressNow(phaseKey: UiKey, completed: number, total: number): void {
+  if (progressFlushTimer !== null) { clearTimeout(progressFlushTimer); progressFlushTimer = null; }
+  pendingProgress = null;
+  lastProgressPushAt = Date.now();
+  setJobState({ phaseKey, completed, total });
+}
+
+function scheduleProgressFlush(): void {
+  if (progressFlushTimer !== null) return;
+  const delay = Math.max(0, PROGRESS_PUSH_THROTTLE_MS - (Date.now() - lastProgressPushAt));
+  progressFlushTimer = setTimeout(() => {
+    progressFlushTimer = null;
+    const pending = pendingProgress;
+    pendingProgress = null;
+    if (pending === null) return;
+    lastProgressPushAt = Date.now();
+    setJobState({ phaseKey: pending.phaseKey, completed: pending.completed, total: pending.total });
+  }, delay);
+}
+
 export function handleProgress(event: SyncProgressEvent): void {
   if (!jobState.running) return;
   if (activeController !== null) refreshJobTimeout(activeController);
-  setJobState({ phaseKey: PHASE_KEYS[event.phase], completed: event.completed, total: event.total });
+  const phaseKey = PHASE_KEYS[event.phase];
+  const now = Date.now();
+  const immediate = phaseKey !== jobState.phaseKey
+    || event.completed === 0
+    || event.completed >= event.total
+    || now - lastProgressPushAt >= PROGRESS_PUSH_THROTTLE_MS;
+  if (immediate) {
+    flushProgressNow(phaseKey, event.completed, event.total);
+    return;
+  }
+  pendingProgress = { phaseKey, completed: event.completed, total: event.total };
+  scheduleProgressFlush();
 }
+
+function handleRuntimeRateCircuit(): void {
+  if (!jobState.running || jobState.jobKind === "repair") return;
+  const controller = activeController;
+  if (controller !== null && !controller.signal.aborted) {
+    try { controller.abort("RATE_LIMIT_CIRCUIT"); } catch { /* abort is best effort */ }
+  }
+  clearProgressFlush();
+  setJobState({
+    running: false,
+    jobKind: null,
+    phaseKey: "status.rateCircuitPaused",
+    cancelled: false,
+    errorMessage: uiT(DETECTED_BROWSER_LOCALE, "status.rateCircuitPaused"),
+  });
+}
+registerRateGovernorCircuitBreakerListener(handleRuntimeRateCircuit);
 export function beginJob(kind: JobKind): AbortController {
   activeController?.abort();
   clearJobTimeout();
+  clearProgressFlush();
+  lastProgressPushAt = 0;
+  clearRateGovernorCircuitBreaker();
   beginEpochAbortScope("SUPERSEDED");
   windowedAdapter.setAccountMinTimestamps(getAccountAiMinTimestamps());
   const controller = new AbortController();
@@ -198,6 +262,7 @@ export function releaseJobController(controller: AbortController): boolean {
   if (activeController !== controller) return false;
   activeController = null;
   clearJobTimeout();
+  clearProgressFlush();
   return true;
 }
 async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise<boolean> {
@@ -226,7 +291,7 @@ async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise
       setJobState({ running: false, jobKind: null, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE) });
       return false;
     } finally {
-      if (activeController === controller) { activeController = null; clearJobTimeout(); }
+      if (activeController === controller) { activeController = null; clearJobTimeout(); clearProgressFlush(); }
     }
   })();
   activeJobPromises.add(task);
@@ -271,6 +336,7 @@ export function stopActiveJob(): void {
     try { controller.abort("USER_PAUSED"); } catch { }
   }
   clearJobTimeout();
+  clearProgressFlush();
   if (!hadActive) return;
   if (controller !== null) releaseJobController(controller);
   setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
@@ -354,7 +420,7 @@ async function runReportJobBody(params: GenerateReportParams): Promise<StoredRep
     setJobState({ running: false, jobKind: null, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE) });
     return null;
   } finally {
-    if (activeController === controller) { activeController = null; clearJobTimeout(); }
+    if (activeController === controller) { activeController = null; clearJobTimeout(); clearProgressFlush(); }
   }
 }
 export async function listAvailableAccounts(): Promise<MailAccountInfo[]> {

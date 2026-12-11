@@ -51,6 +51,7 @@ export const uiShellZh = {
   "status.reasonIncomplete": "处理未完成，等待重试",
   "status.reasonMissingKey": "尚未配置可用的模型密钥",
   "status.rateLimitCooldown": "触发接口限流保护，冷却 {seconds} 秒后自动继续…",
+  "status.rateCircuitPaused": "接口连续限流或账户额度已耗尽，任务已自动安全暂停并保存进度",
   "status.leaveWarning": "任务仍在进行，离开页面可能中断当前处理。",
   "usage.capTitle": "今日用量已达提醒上限",
   "usage.capBody": "自动同步已暂停。如仍需继续处理今日邮件，可手动继续。",

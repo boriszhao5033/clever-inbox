@@ -378,6 +378,7 @@ export const uiWorkspaceZh = {
   "data.repairTagsFailed": "标签清理失败，请重试。",
   "data.repairPause": "暂停修复",
   "data.repairPaused": "已暂停，剩余 {count} 封待处理。",
+  "data.repairCircuitPaused": "接口连续限流或账户额度已耗尽，任务已自动安全暂停并保存进度",
   "data.repairResume": "继续上次修复（剩余 {count} 封）",
   "data.repairDiscard": "放弃进度重新开始",
   "data.repairCheckpointChanged": "暂停期间指令或范围已改变，可继续上次进度，或放弃进度重新开始。",

@@ -3,6 +3,64 @@ import type { z } from "zod";
 import type { ModelSlotConfig } from "../types/config";
 import { registerStreamReaderCancel } from "./runEpoch";
 
+export const DEFAULT_TTFT_TIMEOUT_MS = 18_000;
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 14_000;
+export const DEFAULT_HARD_TIMEOUT_MS = 65_000;
+export const THINKING_TTFT_TIMEOUT_MS = 38_000;
+export const THINKING_STREAM_IDLE_TIMEOUT_MS = 25_000;
+export const THINKING_HARD_TIMEOUT_MS = 95_000;
+export const DEFAULT_TTFT_EWMA_MS = 3_000;
+
+export interface ThreeTierTimeouts {
+  hardMs: number;
+  ttftMs: number;
+  idleMs: number;
+}
+
+export function resolveThreeTierTimeouts(opts?: LLMClientOptions): ThreeTierTimeouts {
+  const thinking = opts?.thinkingMode === "enabled";
+  const defaultHard = thinking ? THINKING_HARD_TIMEOUT_MS : DEFAULT_HARD_TIMEOUT_MS;
+  const defaultTtft = thinking ? THINKING_TTFT_TIMEOUT_MS : DEFAULT_TTFT_TIMEOUT_MS;
+  const defaultIdle = thinking ? THINKING_STREAM_IDLE_TIMEOUT_MS : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+  const hardMs = Math.max(1, opts?.hardTimeoutMs ?? opts?.timeoutMs ?? defaultHard);
+  const ttftMs = Math.max(1, Math.min(hardMs, opts?.ttftTimeoutMs ?? defaultTtft));
+  const idleMs = Math.max(1, Math.min(hardMs, opts?.streamIdleTimeoutMs ?? defaultIdle));
+  return { hardMs, ttftMs, idleMs };
+}
+
+export interface HedgeBudgetSnapshot {
+  primaryCount: number;
+  hedgedCount: number;
+  ratio: number;
+}
+
+export class HedgeBudgetTracker {
+  private readonly maxHedgeRatio: number;
+  private primaryCountValue = 0;
+  private hedgedCountValue = 0;
+  constructor(opts?: { maxHedgeRatio?: number }) {
+    const ratio = opts?.maxHedgeRatio ?? 0.04;
+    this.maxHedgeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 0.04;
+  }
+  recordPrimary(): void {
+    this.primaryCountValue += 1;
+  }
+  tryAcquireHedge(): boolean {
+    if (this.hedgedCountValue + 1 <= Math.floor(this.primaryCountValue * this.maxHedgeRatio)) {
+      this.hedgedCountValue += 1;
+      return true;
+    }
+    return false;
+  }
+  get snapshot(): HedgeBudgetSnapshot {
+    return {
+      primaryCount: this.primaryCountValue,
+      hedgedCount: this.hedgedCountValue,
+      ratio: this.primaryCountValue > 0 ? this.hedgedCountValue / this.primaryCountValue : 0,
+    };
+  }
+}
+
 export type ChatContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
@@ -27,6 +85,20 @@ export interface LLMClientOptions {
   stream?: boolean;
   /** Optional watchdog heartbeat fired as response data arrives. */
   onHeartbeat?: () => void;
+  /** Time allowed to receive the first meaningful payload. */
+  ttftTimeoutMs?: number;
+  /** Idle gap allowed between meaningful stream frames. */
+  streamIdleTimeoutMs?: number;
+  /** Absolute cap for the whole request, including body streaming. */
+  hardTimeoutMs?: number;
+  /** Optional thinking-mode auto-degrade threshold. */
+  degradeThinkingAfterMs?: number;
+  /** Cooldown between ungoverned 403 half-open probes. */
+  auth403CooldownMs?: number;
+  /** Shared task-level hedge budget guard. */
+  hedgeBudget?: HedgeBudgetTracker;
+  /** Delay before launching a bounded hedge attempt. */
+  hedgeTriggerMs?: number;
 }
 
 export class LLMHttpError extends Error {
@@ -218,6 +290,26 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function waitWithSignal(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (signal?.aborted === true) return Promise.reject(abortError());
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = (): void => {
+      cleanup();
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Adaptive zero-thinking capability cache                            */
 /* ------------------------------------------------------------------ */
@@ -235,10 +327,37 @@ export function getEndpointZeroThinkingSupport(baseUrl: string, model: string): 
 
 export function resetEndpointCapabilityCache(): void {
   endpointCapabilityCache.clear();
+  endpointTtftEwma.clear();
+  auth403Streak.clear();
 }
 
 function markEndpointZeroThinkingUnsupported(baseUrl: string, model: string): void {
   endpointCapabilityCache.set(endpointCacheKey(baseUrl, model), false);
+}
+
+const endpointTtftEwma = new Map<string, number>();
+const auth403Streak = new Map<string, number>();
+
+export function getEndpointEwmaTtftMs(baseUrl: string, model: string): number {
+  return endpointTtftEwma.get(endpointCacheKey(baseUrl, model)) ?? DEFAULT_TTFT_EWMA_MS;
+}
+
+function recordEndpointTtftSample(baseUrl: string, model: string, observedTtftMs: number): void {
+  const key = endpointCacheKey(baseUrl, model);
+  const previous = endpointTtftEwma.get(key) ?? DEFAULT_TTFT_EWMA_MS;
+  const sample = Math.max(1, observedTtftMs);
+  endpointTtftEwma.set(key, 0.75 * previous + 0.25 * sample);
+}
+
+function noteAuth403Streak(baseUrl: string, model: string): number {
+  const key = endpointCacheKey(baseUrl, model);
+  const next = (auth403Streak.get(key) ?? 0) + 1;
+  auth403Streak.set(key, next);
+  return next;
+}
+
+function clearAuth403Streak(baseUrl: string, model: string): void {
+  auth403Streak.delete(endpointCacheKey(baseUrl, model));
 }
 
 interface ThinkingFieldPlan {
@@ -275,32 +394,46 @@ export async function callTextLLM(
   opts?: LLMClientOptions & { jsonMode?: boolean },
 ): Promise<string> {
   const fetchImpl = opts?.fetchImpl ?? fetch;
-  const url = `${slot.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const url = slot.baseUrl.replace(/\/+$/, "") + "/chat/completions";
   const baseBackoffMs = Math.max(0, opts?.baseBackoffMs ?? 1000);
   const maxRetries = Math.max(0, opts?.maxRetries ?? 3);
   const temperature = opts?.temperature ?? 0.1;
-  const timeoutMs = Math.max(1, opts?.timeoutMs ?? 60_000);
+  const { hardMs, ttftMs } = resolveThreeTierTimeouts(opts);
   const externalSignal = opts?.signal;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    Authorization: `Bearer ${slot.apiKey}`,
+    Authorization: "Bearer " + slot.apiKey,
   };
   let jsonMode = opts?.jsonMode === true;
   let thinkingMode: ThinkingMode | undefined = opts?.thinkingMode;
   let attempts = 0;
   let response: Response | undefined;
   let lastTimeoutSignal: AbortSignal | undefined;
+  let lastController: AbortController | undefined;
+  let lastAttemptStartedAt = Date.now();
   const governed = isGovernedFetch(fetchImpl);
+  const headerTimeoutMs = Math.max(1, Math.min(ttftMs, hardMs));
 
   while (response === undefined) {
-    let current: Response;
-    const timeoutSignal = governed ? undefined : AbortSignal.timeout(timeoutMs);
-    const signal = governed
-      ? externalSignal
-      : externalSignal === undefined
-        ? timeoutSignal
-        : AbortSignal.any([externalSignal, timeoutSignal as AbortSignal]);
+    if (externalSignal?.aborted === true) throw abortError();
+    const attemptStartedAt = Date.now();
+    lastAttemptStartedAt = attemptStartedAt;
+    const attemptController = governed ? new AbortController() : undefined;
+    lastController = attemptController;
+    const timeoutSignal = governed ? undefined : AbortSignal.timeout(hardMs);
     lastTimeoutSignal = timeoutSignal;
+    let signal: AbortSignal;
+    if (governed) {
+      const controller = attemptController as AbortController;
+      signal = externalSignal === undefined
+        ? controller.signal
+        : AbortSignal.any([externalSignal, controller.signal]);
+    } else {
+      const timeout = timeoutSignal as AbortSignal;
+      signal = externalSignal === undefined
+        ? timeout
+        : AbortSignal.any([externalSignal, timeout]);
+    }
     const plan = resolveThinkingFields(slot, thinkingMode);
     const body: Record<string, unknown> = { model: slot.model, messages };
     if (plan === null || !plan.omitTemperature) body["temperature"] = temperature;
@@ -309,11 +442,12 @@ export async function callTextLLM(
     const requestInit: RequestInit = {
       method: "POST",
       headers,
-      ...(signal === undefined ? {} : { signal }),
+      signal,
       body: JSON.stringify(body),
     };
+    let current: Response;
     try {
-      current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, timeoutMs) : requestInit);
+      current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, headerTimeoutMs) : requestInit);
     } catch (error) {
       if (externalSignal?.aborted) throw abortError();
       const timedOut = timeoutSignal?.aborted === true || isTimeoutError(error);
@@ -323,7 +457,7 @@ export async function callTextLLM(
           attempts += 1;
           continue;
         }
-        throw new LLMTimeoutError(timeoutMs);
+        throw new LLMTimeoutError(hardMs);
       }
       if (attempts < maxRetries) {
         await wait(backoffDelay(attempts, baseBackoffMs));
@@ -344,6 +478,21 @@ export async function callTextLLM(
       continue;
     }
 
+    if (!governed && !current.ok) {
+      if (current.status === 401 || current.status === 402) {
+        throw new LLMHttpError(current.status, "LLM HTTP " + String(current.status));
+      }
+      if (current.status === 403 && (opts?.maxRetries ?? 1) > 0) {
+        const streak = noteAuth403Streak(slot.baseUrl, slot.model);
+        if (streak <= 2) {
+          await waitWithSignal(opts?.auth403CooldownMs ?? 10_000, externalSignal);
+          continue;
+        }
+        throw new LLMHttpError(403, "LLM HTTP 403");
+      }
+    }
+    if (current.ok) clearAuth403Streak(slot.baseUrl, slot.model);
+
     if (isRetryableStatus(current.status) && attempts < maxRetries) {
       await wait(backoffDelay(attempts, baseBackoffMs));
       attempts += 1;
@@ -357,14 +506,32 @@ export async function callTextLLM(
     throw new Error("LLM request failed");
   }
   if (!response.ok) {
-    throw new LLMHttpError(response.status, `LLM HTTP ${response.status}`);
+    throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
   }
 
-  const rawBody = await response.text().catch((error: unknown) => {
+  const remainingHardMs = governed
+    ? hardMs
+    : Math.max(1, hardMs - (Date.now() - lastAttemptStartedAt));
+  let bodyTimedOut = false;
+  const finalController = lastController;
+  const bodyTimer = governed && finalController !== undefined
+    ? setTimeout(() => {
+        bodyTimedOut = true;
+        finalController.abort("HARD_TIMEOUT");
+      }, remainingHardMs)
+    : undefined;
+  let rawBody: string;
+  try {
+    rawBody = await response.text();
+  } catch (error) {
     if (externalSignal?.aborted) throw abortError();
-    if (lastTimeoutSignal?.aborted) throw new LLMTimeoutError(timeoutMs);
+    if (bodyTimedOut || (!governed && lastTimeoutSignal?.aborted === true)) {
+      throw new LLMTimeoutError(hardMs);
+    }
     throw error;
-  });
+  } finally {
+    if (bodyTimer !== undefined) clearTimeout(bodyTimer);
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody) as unknown;
@@ -377,7 +544,6 @@ export async function callTextLLM(
   }
   return content;
 }
-
 type ParseOutcome<T> = { ok: true; data: T } | { ok: false; errorSummary: string };
 
 function tryParseAndValidate<T>(raw: string, schema: z.ZodType<T>): ParseOutcome<T> {
@@ -441,6 +607,42 @@ export interface StreamingNdjsonResult {
   partialDisconnect: boolean;
 }
 
+interface EmitGate {
+  open: boolean;
+  pending: { obj: unknown; lineIndex: number }[];
+}
+
+function createEmitGate(): EmitGate {
+  return { open: false, pending: [] };
+}
+
+function deliverObject(
+  gate: EmitGate | undefined,
+  onObject: ((obj: unknown, lineIndex: number) => void) | undefined,
+  obj: unknown,
+  lineIndex: number,
+): void {
+  if (onObject === undefined) return;
+  if (gate === undefined || gate.open) {
+    try { onObject(obj, lineIndex); } catch { /* consumer callback must never break parsing */ }
+    return;
+  }
+  gate.pending.push({ obj, lineIndex });
+}
+
+function openEmitGate(
+  gate: EmitGate | undefined,
+  onObject: ((obj: unknown, lineIndex: number) => void) | undefined,
+): void {
+  if (gate === undefined) return;
+  gate.open = true;
+  const pending = gate.pending.splice(0);
+  for (const entry of pending) {
+    if (onObject === undefined) continue;
+    try { onObject(entry.obj, entry.lineIndex); } catch { /* consumer callback must never break parsing */ }
+  }
+}
+
 function readContentType(response: Response): string {
   try {
     const headers: Headers | undefined = response.headers;
@@ -481,23 +683,47 @@ function emitParsedObject(parsed: unknown, emit: (obj: unknown) => void): boolea
   return false;
 }
 
+function extractDeltaReasoningContent(body: unknown): string | undefined {
+  if (!isRecord(body)) return undefined;
+  const choices = body["choices"];
+  if (!isArray(choices)) return undefined;
+  const first = choices[0];
+  if (!isRecord(first)) return undefined;
+  const delta = first["delta"];
+  if (!isRecord(delta)) return undefined;
+  const reasoning = delta["reasoning_content"];
+  return typeof reasoning === "string" ? reasoning : undefined;
+}
+
+interface StreamTiming {
+  ttftMs: number;
+  idleMs: number;
+  hardMs: number;
+  attemptStartedAt: number;
+  baseUrl: string;
+  model: string;
+  thinkingEnabled: boolean;
+}
+
 async function readStreamingNdjson(
   response: Response,
   contentType: string,
-  requestSignal: AbortSignal | undefined,
+  controller: AbortController,
+  requestSignal: AbortSignal,
   externalSignal: AbortSignal | undefined,
   epoch: number | undefined,
   onObject: StreamingNdjsonOptions["onObject"],
   onHeartbeat: (() => void) | undefined,
+  timing: StreamTiming,
+  gate: EmitGate | undefined,
+  onFirstPayload: (() => void) | undefined,
 ): Promise<StreamingNdjsonResult> {
   const objects: unknown[] = [];
   let rawText = "";
   let lineIndex = 0;
   const emit = (obj: unknown): void => {
     objects.push(obj);
-    if (onObject !== undefined) {
-      try { onObject(obj, lineIndex); } catch { /* consumer callback must never break parsing */ }
-    }
+    deliverObject(gate, onObject, obj, lineIndex);
     lineIndex += 1;
   };
   const isEventStream = contentType.includes("text/event-stream");
@@ -505,45 +731,69 @@ async function readStreamingNdjson(
   let contentCarry = "";
   let streamedContent = "";
   let partialDisconnect = false;
+  let firstPayloadSeen = false;
+  let triggeredTimeoutMs: number | null = null;
+  let ttftTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let hardTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const handleResultLine = (line: string): void => {
+  const handleResultLine = (line: string): boolean => {
     const parsed = parseNdjsonObjectLine(line);
-    if (parsed !== undefined) emitParsedObject(parsed, emit);
+    if (parsed === undefined) return false;
+    return emitParsedObject(parsed, emit);
   };
 
-  const flushContent = (final: boolean): void => {
+  const flushContent = (final: boolean): boolean => {
+    let produced = false;
     let newlineIndex = contentCarry.indexOf("\n");
     while (newlineIndex >= 0) {
       const line = contentCarry.slice(0, newlineIndex);
       contentCarry = contentCarry.slice(newlineIndex + 1);
-      if (line.trim().length > 0) handleResultLine(line);
+      if (line.trim().length > 0 && handleResultLine(line)) produced = true;
       newlineIndex = contentCarry.indexOf("\n");
     }
     if (final && contentCarry.trim().length > 0) {
-      handleResultLine(contentCarry);
+      if (handleResultLine(contentCarry)) produced = true;
       contentCarry = "";
     }
+    return produced;
   };
 
-  const processFrameLine = (rawLine: string): void => {
+  const processFrameLine = (rawLine: string): boolean => {
     const line = rawLine.replace(/\r$/, "");
     if (!isEventStream) {
-      if (line.trim().length === 0) return;
+      if (line.trim().length === 0) return false;
       handleResultLine(line);
-      return;
+      return true;
     }
     const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith(":")) return;
-    if (!trimmed.startsWith("data:")) return;
+    if (trimmed.length === 0 || trimmed.startsWith(":")) return false;
+    if (!trimmed.startsWith("data:")) return false;
     const data = trimmed.slice(5).trim();
-    if (data.length === 0 || data === "[DONE]") return;
+    if (data.length === 0) return false;
+    if (data === "[DONE]") return true;
     const parsed = tryParseLooseObject(data);
-    if (parsed === undefined) { handleResultLine(data); return; }
+    if (parsed === undefined) return false;
     const delta = extractDeltaContent(parsed);
-    if (delta !== undefined) { streamedContent += delta; contentCarry += delta; flushContent(false); return; }
+    if (delta !== undefined && delta.length > 0) {
+      streamedContent += delta;
+      contentCarry += delta;
+      flushContent(false);
+      return true;
+    }
+    if (timing.thinkingEnabled) {
+      const reasoning = extractDeltaReasoningContent(parsed);
+      if (reasoning !== undefined && reasoning.length > 0) return true;
+    }
     const messageContent = extractAssistantContent(parsed);
-    if (messageContent !== undefined) { streamedContent += messageContent; contentCarry += messageContent; flushContent(false); return; }
-    emitParsedObject(parsed, emit);
+    if (messageContent !== undefined) {
+      streamedContent += messageContent;
+      contentCarry += messageContent;
+      flushContent(false);
+      return true;
+    }
+    if (isRecord(parsed) && isArray(parsed["choices"])) return false;
+    return emitParsedObject(parsed, emit);
   };
 
   const body = response.body;
@@ -553,9 +803,44 @@ async function readStreamingNdjson(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const cancelReader = (): void => { void reader.cancel().catch(() => undefined); };
+  const clearTimers = (): void => {
+    if (ttftTimer !== null) { clearTimeout(ttftTimer); ttftTimer = null; }
+    if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+    if (hardTimer !== null) { clearTimeout(hardTimer); hardTimer = null; }
+  };
+  const triggerTimeout = (timeoutMs: number): void => {
+    if (triggeredTimeoutMs !== null) return;
+    triggeredTimeoutMs = Math.max(1, timeoutMs);
+    clearTimers();
+    cancelReader();
+    try { controller.abort("LLM_TIMEOUT"); } catch { /* already aborted */ }
+  };
+  const onValidPayload = (): void => {
+    if (triggeredTimeoutMs !== null) return;
+    if (!firstPayloadSeen) {
+      firstPayloadSeen = true;
+      if (ttftTimer !== null) { clearTimeout(ttftTimer); ttftTimer = null; }
+      const observed = Math.max(1, Date.now() - timing.attemptStartedAt);
+      recordEndpointTtftSample(timing.baseUrl, timing.model, observed);
+      if (onFirstPayload !== undefined) {
+        try { onFirstPayload(); } catch { /* hedge settlement must never break parsing */ }
+      }
+    }
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => triggerTimeout(timing.idleMs), Math.max(1, timing.idleMs));
+    if (onHeartbeat !== undefined) {
+      try { onHeartbeat(); } catch { /* heartbeat must never break streaming */ }
+    }
+  };
+
   const registration = epoch === undefined ? undefined : registerStreamReaderCancel(epoch, cancelReader);
-  externalSignal?.addEventListener("abort", cancelReader, { once: true });
-  const heartbeat = onHeartbeat;
+  const onRequestAbort = (): void => { cancelReader(); };
+  requestSignal.addEventListener("abort", onRequestAbort, { once: true });
+  const ttftMs = Math.max(1, timing.ttftMs);
+  const idleMs = Math.max(1, timing.idleMs);
+  const hardMs = Math.max(1, timing.hardMs);
+  ttftTimer = setTimeout(() => triggerTimeout(ttftMs), ttftMs);
+  hardTimer = setTimeout(() => triggerTimeout(hardMs), hardMs);
 
   try {
     for (;;) {
@@ -563,13 +848,11 @@ async function readStreamingNdjson(
         cancelReader();
         throw abortError();
       }
+      if (triggeredTimeoutMs !== null) break;
       const chunk = await reader.read();
       if (chunk.done === true) break;
       const value = chunk.value;
       if (value === undefined) continue;
-      if (heartbeat !== undefined) {
-        try { heartbeat(); } catch { /* heartbeat must never break streaming */ }
-      }
       const text = decoder.decode(value, { stream: true });
       rawText += text;
       lineCarry += text;
@@ -577,40 +860,405 @@ async function readStreamingNdjson(
       while (newlineIndex >= 0) {
         const rawLine = lineCarry.slice(0, newlineIndex);
         lineCarry = lineCarry.slice(newlineIndex + 1);
-        processFrameLine(rawLine);
+        if (processFrameLine(rawLine)) onValidPayload();
         newlineIndex = lineCarry.indexOf("\n");
       }
     }
-    if (lineCarry.trim().length > 0) processFrameLine(lineCarry);
-    if (contentCarry.trim().length > 0) flushContent(true);
-    if (streamedContent.trim().length > 0) {
-      const fenced = /\x60\x60\x60(?:json)?\s*([\s\S]*?)\x60\x60\x60/i.exec(streamedContent)?.[1]?.trim();
-      const whole = tryParseLooseObject(fenced !== undefined && fenced.length > 0 ? fenced : streamedContent);
-      if (whole !== undefined) {
-        emitParsedObject(whole, (candidate) => {
-          const key = JSON.stringify(candidate);
-          if (objects.some((existing) => JSON.stringify(existing) === key)) return;
-          emit(candidate);
-        });
+    if (triggeredTimeoutMs === null) {
+      if (lineCarry.trim().length > 0 && processFrameLine(lineCarry)) onValidPayload();
+      if (contentCarry.trim().length > 0 && flushContent(true)) onValidPayload();
+      if (streamedContent.trim().length > 0) {
+        const fenced = /\x60\x60\x60(?:json)?\s*([\s\S]*?)\x60\x60\x60/i.exec(streamedContent)?.[1]?.trim();
+        const whole = tryParseLooseObject(fenced !== undefined && fenced.length > 0 ? fenced : streamedContent);
+        if (whole !== undefined) {
+          const before = objects.length;
+          emitParsedObject(whole, (candidate) => {
+            const key = JSON.stringify(candidate);
+            if (objects.some((existing) => JSON.stringify(existing) === key)) return;
+            emit(candidate);
+          });
+          if (objects.length > before) onValidPayload();
+        }
       }
+      if (isSignalAborted(externalSignal)) throw abortError();
     }
-    if (isSignalAborted(externalSignal)) throw abortError();
   } catch (error) {
     if (externalSignal?.aborted === true) {
       cancelReader();
       throw abortError();
     }
-    if (objects.length >= 1) {
+    if (triggeredTimeoutMs !== null) {
+      /* salvage fully parsed objects below */
+    } else if (objects.length >= 1) {
       partialDisconnect = true;
     } else {
       throw error;
     }
   } finally {
-    externalSignal?.removeEventListener("abort", cancelReader);
+    clearTimers();
+    requestSignal.removeEventListener("abort", onRequestAbort);
     registration?.dispose();
     try { reader.releaseLock(); } catch { /* already released */ }
   }
+  if (triggeredTimeoutMs !== null) {
+    if (objects.length >= 1) return { objects, rawText, partialDisconnect: true };
+    throw new LLMTimeoutError(triggeredTimeoutMs);
+  }
+  if (controller.signal.aborted) {
+    throw abortError();
+  }
   return { objects, rawText, partialDisconnect };
+}
+
+interface StreamingPipelineBaseArgs {
+  slot: ModelSlotConfig;
+  messages: readonly ChatMessage[];
+  opts: StreamingNdjsonOptions;
+  fetchImpl: typeof fetch;
+  governed: boolean;
+  timeouts: ThreeTierTimeouts;
+}
+
+interface StreamingPipelineArgs extends StreamingPipelineBaseArgs {
+  controller: AbortController;
+  gate: EmitGate | undefined;
+  onFirstPayload: (() => void) | undefined;
+}
+
+async function runStreamingPipeline(args: StreamingPipelineArgs): Promise<StreamingNdjsonResult> {
+  const { slot, messages, opts, fetchImpl, governed, timeouts, controller } = args;
+  const url = slot.baseUrl.replace(/\/+$/, "") + "/chat/completions";
+  const temperature = opts.temperature ?? 0.1;
+  const externalSignal = opts.signal;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer " + slot.apiKey,
+  };
+  let thinkingMode: ThinkingMode | undefined = opts.thinkingMode;
+  let useStream = opts.stream !== false;
+  let includeStreamUsage = true;
+  let response: Response | undefined;
+  let attemptStartedAt = Date.now();
+  const auth403Enabled = (opts.maxRetries ?? 1) > 0;
+  const auth403CooldownMs = opts.auth403CooldownMs ?? 10_000;
+
+  for (let guard = 0; guard < 6; guard += 1) {
+    if (externalSignal?.aborted === true) throw abortError();
+    if (controller.signal.aborted) throw abortError();
+    const plan = resolveThinkingFields(slot, thinkingMode);
+    const body: Record<string, unknown> = { model: slot.model, messages };
+    if (plan === null || !plan.omitTemperature) body["temperature"] = temperature;
+    if (useStream) {
+      body["stream"] = true;
+      if (includeStreamUsage) body["stream_options"] = { include_usage: true };
+    }
+    if (plan !== null) Object.assign(body, plan.fields);
+    attemptStartedAt = Date.now();
+    const requestSignal = externalSignal === undefined
+      ? controller.signal
+      : AbortSignal.any([externalSignal, controller.signal]);
+    const requestInit: RequestInit = {
+      method: "POST",
+      headers,
+      signal: requestSignal,
+      body: JSON.stringify(body),
+    };
+    let headerTimer: ReturnType<typeof setTimeout> | null = null;
+    let headerTimedOut = false;
+    if (!governed) {
+      headerTimer = setTimeout(() => {
+        headerTimedOut = true;
+        try { controller.abort("TTFT_TIMEOUT"); } catch { /* already aborted */ }
+      }, Math.max(1, Math.min(timeouts.ttftMs, timeouts.hardMs)));
+    }
+    let current: Response;
+    try {
+      current = await fetchImpl(
+        url,
+        governed
+          ? withNetworkTimeoutMs(requestInit, Math.max(1, Math.min(timeouts.ttftMs, timeouts.hardMs)))
+          : requestInit,
+      );
+    } catch (error) {
+      if (externalSignal?.aborted) throw abortError();
+      if (headerTimedOut || isTimeoutError(error)) throw new LLMTimeoutError(timeouts.ttftMs);
+      throw error;
+    } finally {
+      if (headerTimer !== null) clearTimeout(headerTimer);
+    }
+    if ((current.status === 400 || current.status === 422) && plan !== null) {
+      markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
+      thinkingMode = undefined;
+      continue;
+    }
+    if ((current.status === 400 || current.status === 422) && useStream && includeStreamUsage) {
+      includeStreamUsage = false;
+      continue;
+    }
+    if ((current.status === 400 || current.status === 422) && useStream) {
+      useStream = false;
+      continue;
+    }
+    if (!governed) {
+      if (current.status === 401 || current.status === 402) {
+        throw new LLMHttpError(current.status, "LLM HTTP " + String(current.status));
+      }
+      if (current.status === 403 && auth403Enabled) {
+        const streak = noteAuth403Streak(slot.baseUrl, slot.model);
+        if (streak <= 2) {
+          await waitWithSignal(auth403CooldownMs, externalSignal);
+          continue;
+        }
+        throw new LLMHttpError(403, "LLM HTTP 403");
+      }
+    }
+    if (current.ok) clearAuth403Streak(slot.baseUrl, slot.model);
+    response = current;
+    break;
+  }
+
+  if (response === undefined) throw new Error("LLM request failed");
+  if (!response.ok) throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
+
+  const contentType = readContentType(response);
+  const bodyStream = response.body;
+  const canStream = bodyStream !== null && bodyStream !== undefined
+    && (contentType.includes("text/event-stream") || contentType.includes("application/x-ndjson"));
+  const requestSignal = externalSignal === undefined
+    ? controller.signal
+    : AbortSignal.any([externalSignal, controller.signal]);
+  const now = Date.now();
+  const ttftRemaining = governed ? timeouts.ttftMs : Math.max(1, timeouts.ttftMs - (now - attemptStartedAt));
+  const hardRemaining = governed ? timeouts.hardMs : Math.max(1, timeouts.hardMs - (now - attemptStartedAt));
+  if (canStream) {
+    return readStreamingNdjson(
+      response,
+      contentType,
+      controller,
+      requestSignal,
+      externalSignal,
+      opts.epoch,
+      opts.onObject,
+      opts.onHeartbeat,
+      {
+        ttftMs: ttftRemaining,
+        idleMs: timeouts.idleMs,
+        hardMs: hardRemaining,
+        attemptStartedAt,
+        baseUrl: slot.baseUrl,
+        model: slot.model,
+        thinkingEnabled: opts.thinkingMode === "enabled",
+      },
+      args.gate,
+      args.onFirstPayload,
+    );
+  }
+
+  let bodyTimedOut = false;
+  const bodyTimer = setTimeout(() => {
+    bodyTimedOut = true;
+    try { controller.abort("HARD_TIMEOUT"); } catch { /* already aborted */ }
+  }, Math.max(1, hardRemaining));
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (externalSignal?.aborted) throw abortError();
+    if (bodyTimedOut) throw new LLMTimeoutError(timeouts.hardMs);
+    throw error;
+  } finally {
+    clearTimeout(bodyTimer);
+  }
+  recordEndpointTtftSample(slot.baseUrl, slot.model, Date.now() - attemptStartedAt);
+  const objects: unknown[] = [];
+  let lineIndex = 0;
+  const emit = (obj: unknown): void => {
+    objects.push(obj);
+    deliverObject(args.gate, opts.onObject, obj, lineIndex);
+    lineIndex += 1;
+  };
+  const envelope = tryParseLooseObject(text);
+  const content = extractAssistantContent(envelope) ?? text;
+  const parsedContent = tryParseLooseObject(content);
+  const emitted = emitParsedObject(parsedContent, emit);
+  if (!emitted) {
+    for (const line of content.split(/\r?\n/)) {
+      if (line.trim().length === 0) continue;
+      const parsedLine = parseNdjsonObjectLine(line);
+      if (parsedLine !== undefined) emitParsedObject(parsedLine, emit);
+    }
+  }
+  if (objects.length > 0 || text.trim().length > 0) {
+    if (args.onFirstPayload !== undefined) {
+      try { args.onFirstPayload(); } catch { /* hedge settlement must never break parsing */ }
+    }
+  }
+  return { objects, rawText: text, partialDisconnect: false };
+}
+
+async function runThinkingStreamingWithDegrade(args: StreamingPipelineBaseArgs): Promise<StreamingNdjsonResult> {
+  const controller = new AbortController();
+  const degradeMs = args.opts.degradeThinkingAfterMs;
+  let degradeTriggered = false;
+  const degradeTimer = degradeMs !== undefined && degradeMs > 0
+    ? setTimeout(() => {
+        degradeTriggered = true;
+        try { controller.abort("DEGRADE_THINKING"); } catch { /* already aborted */ }
+      }, degradeMs)
+    : null;
+  try {
+    return await runStreamingPipeline({ ...args, controller, gate: undefined, onFirstPayload: undefined });
+  } catch (error) {
+    const canDegrade = (degradeTriggered || error instanceof LLMTimeoutError)
+      && args.opts.signal?.aborted !== true;
+    if (!canDegrade) throw error;
+    const retryOpts: StreamingNdjsonOptions = {
+      ...args.opts,
+      thinkingMode: "disabled",
+      degradeThinkingAfterMs: undefined,
+    };
+    const retryController = new AbortController();
+    return runStreamingPipeline({
+      ...args,
+      opts: retryOpts,
+      timeouts: resolveThreeTierTimeouts(retryOpts),
+      controller: retryController,
+      gate: undefined,
+      onFirstPayload: undefined,
+    });
+  } finally {
+    if (degradeTimer !== null) clearTimeout(degradeTimer);
+  }
+}
+
+async function runHedgedStreamingPipeline(args: StreamingPipelineBaseArgs): Promise<StreamingNdjsonResult> {
+  const budget = args.opts.hedgeBudget;
+  if (budget === undefined) {
+    return runStreamingPipeline({
+      ...args,
+      controller: new AbortController(),
+      gate: undefined,
+      onFirstPayload: undefined,
+    });
+  }
+  budget.recordPrimary();
+  const externalSignal = args.opts.signal;
+  if (externalSignal?.aborted === true) throw abortError();
+
+  const primaryController = new AbortController();
+  const hedgeController = new AbortController();
+  const primaryGate = createEmitGate();
+  const hedgeGate = createEmitGate();
+  const hedgeDelayMs = args.opts.hedgeTriggerMs
+    ?? Math.max(14_000, Math.round(2.5 * getEndpointEwmaTtftMs(args.slot.baseUrl, args.slot.model)));
+
+  let winner: "primary" | "hedge" | null = null;
+  let hedgeStarted = false;
+  let finished = false;
+  let primarySettled = false;
+  let hedgeSettled = false;
+  let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+  let primaryOutcome: { ok: true; result: StreamingNdjsonResult } | { ok: false; error: unknown } | null = null;
+  let hedgeOutcome: { ok: true; result: StreamingNdjsonResult } | { ok: false; error: unknown } | null = null;
+  let resolveOuter: (result: StreamingNdjsonResult) => void = () => undefined;
+  let rejectOuter: (error: unknown) => void = () => undefined;
+  const outer = new Promise<StreamingNdjsonResult>((resolve, reject) => {
+    resolveOuter = resolve;
+    rejectOuter = reject;
+  });
+
+  const abortLane = (controller: AbortController): void => {
+    try { controller.abort("HEDGE_SETTLED"); } catch { /* already aborted */ }
+  };
+  const onExternalAbort = (): void => {
+    abortLane(primaryController);
+    abortLane(hedgeController);
+    if (finished) return;
+    finished = true;
+    if (hedgeTimer !== null) clearTimeout(hedgeTimer);
+    rejectOuter(abortError());
+  };
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
+  const finalize = (outcome: { ok: true; result: StreamingNdjsonResult } | { ok: false; error: unknown }): void => {
+    if (finished) return;
+    finished = true;
+    if (hedgeTimer !== null) clearTimeout(hedgeTimer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+    abortLane(primaryController);
+    abortLane(hedgeController);
+    if (outcome.ok) resolveOuter(outcome.result);
+    else rejectOuter(outcome.error);
+  };
+
+  const maybeResolve = (): void => {
+    if (finished) return;
+    if (winner === "primary" && primaryOutcome !== null) { finalize(primaryOutcome); return; }
+    if (winner === "hedge" && hedgeOutcome !== null) { finalize(hedgeOutcome); return; }
+    if (winner !== null) return;
+    if (!hedgeStarted) {
+      if (primaryOutcome !== null) finalize(primaryOutcome);
+      return;
+    }
+    if (primaryOutcome?.ok === true && primaryOutcome.result.objects.length > 0) {
+      winner = "primary";
+      finalize(primaryOutcome);
+      return;
+    }
+    if (hedgeOutcome?.ok === true && hedgeOutcome.result.objects.length > 0) {
+      winner = "hedge";
+      finalize(hedgeOutcome);
+      return;
+    }
+    if (primarySettled && hedgeSettled) {
+      if (primaryOutcome?.ok === true) { finalize(primaryOutcome); return; }
+      if (hedgeOutcome !== null) { finalize(hedgeOutcome); return; }
+      if (primaryOutcome !== null) finalize(primaryOutcome);
+    }
+  };
+
+  const settleLane = (
+    key: "primary" | "hedge",
+    outcome: { ok: true; result: StreamingNdjsonResult } | { ok: false; error: unknown },
+  ): void => {
+    if (key === "primary") { primarySettled = true; primaryOutcome = outcome; }
+    else { hedgeSettled = true; hedgeOutcome = outcome; }
+    maybeResolve();
+  };
+
+  const markFirstPayload = (key: "primary" | "hedge"): void => {
+    if (finished || winner !== null) return;
+    winner = key;
+    const gate = key === "primary" ? primaryGate : hedgeGate;
+    openEmitGate(gate, args.opts.onObject);
+    const loser = key === "primary" ? hedgeController : primaryController;
+    if (key === "hedge" || hedgeStarted) abortLane(loser);
+    maybeResolve();
+  };
+
+  void runStreamingPipeline({
+    ...args,
+    controller: primaryController,
+    gate: primaryGate,
+    onFirstPayload: () => markFirstPayload("primary"),
+  }).then((result) => settleLane("primary", { ok: true, result }))
+    .catch((error: unknown) => settleLane("primary", { ok: false, error }));
+
+  hedgeTimer = setTimeout(() => {
+    if (finished || winner !== null || primarySettled) return;
+    if (externalSignal?.aborted === true) return;
+    if (!budget.tryAcquireHedge()) return;
+    hedgeStarted = true;
+    void runStreamingPipeline({
+      ...args,
+      controller: hedgeController,
+      gate: hedgeGate,
+      onFirstPayload: () => markFirstPayload("hedge"),
+    }).then((result) => settleLane("hedge", { ok: true, result }))
+      .catch((error: unknown) => settleLane("hedge", { ok: false, error }));
+  }, Math.max(1, hedgeDelayMs));
+
+  return outer;
 }
 
 /**
@@ -626,101 +1274,25 @@ export async function callStreamingNdjsonLLM(
   opts?: StreamingNdjsonOptions,
 ): Promise<StreamingNdjsonResult> {
   const fetchImpl = opts?.fetchImpl ?? fetch;
-  const url = `${slot.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const timeoutMs = Math.max(1, opts?.timeoutMs ?? 60_000);
-  const temperature = opts?.temperature ?? 0.1;
-  const externalSignal = opts?.signal;
-  const governed = isGovernedFetch(fetchImpl);
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${slot.apiKey}`,
+  const effective: StreamingNdjsonOptions = opts ?? {};
+  const args: StreamingPipelineBaseArgs = {
+    slot,
+    messages,
+    opts: effective,
+    fetchImpl,
+    governed: isGovernedFetch(fetchImpl),
+    timeouts: resolveThreeTierTimeouts(effective),
   };
-  let thinkingMode: ThinkingMode | undefined = opts?.thinkingMode;
-  let useStream = opts?.stream !== false;
-  let includeStreamUsage = true;
-  let response: Response | undefined;
-  const timeoutSignal = governed ? undefined : AbortSignal.timeout(timeoutMs);
-  const requestSignal = governed
-    ? externalSignal
-    : externalSignal === undefined
-      ? timeoutSignal
-      : AbortSignal.any([externalSignal, timeoutSignal as AbortSignal]);
-
-  for (let guard = 0; guard < 6; guard += 1) {
-    const plan = resolveThinkingFields(slot, thinkingMode);
-    const body: Record<string, unknown> = { model: slot.model, messages };
-    if (plan === null || !plan.omitTemperature) body["temperature"] = temperature;
-    if (useStream) {
-      body["stream"] = true;
-      if (includeStreamUsage) body["stream_options"] = { include_usage: true };
-    }
-    if (plan !== null) Object.assign(body, plan.fields);
-    const requestInit: RequestInit = {
-      method: "POST",
-      headers,
-      ...(requestSignal === undefined ? {} : { signal: requestSignal }),
-      body: JSON.stringify(body),
-    };
-    let current: Response;
-    try {
-      current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, timeoutMs) : requestInit);
-    } catch (error) {
-      if (externalSignal?.aborted) throw abortError();
-      if (timeoutSignal?.aborted === true || isTimeoutError(error)) throw new LLMTimeoutError(timeoutMs);
-      throw error;
-    }
-    if ((current.status === 400 || current.status === 422) && plan !== null) {
-      markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
-      thinkingMode = undefined;
-      continue;
-    }
-    if ((current.status === 400 || current.status === 422) && useStream && includeStreamUsage) {
-      includeStreamUsage = false;
-      continue;
-    }
-    if ((current.status === 400 || current.status === 422) && useStream) {
-      useStream = false;
-      continue;
-    }
-    response = current;
-    break;
+  if (effective.thinkingMode === "enabled") {
+    return runThinkingStreamingWithDegrade(args);
   }
-
-  if (response === undefined) throw new Error("LLM request failed");
-  if (!response.ok) throw new LLMHttpError(response.status, `LLM HTTP ${response.status}`);
-
-  const contentType = readContentType(response);
-  const bodyStream = response.body;
-  const canStream = bodyStream !== null && bodyStream !== undefined
-    && (contentType.includes("text/event-stream") || contentType.includes("application/x-ndjson"));
-  if (canStream) {
-    return readStreamingNdjson(response, contentType, requestSignal, externalSignal, opts?.epoch, opts?.onObject, opts?.onHeartbeat);
+  if (effective.hedgeBudget !== undefined && effective.signal?.aborted !== true) {
+    return runHedgedStreamingPipeline(args);
   }
-
-  const text = await response.text().catch((error: unknown) => {
-    if (externalSignal?.aborted) throw abortError();
-    if (timeoutSignal?.aborted === true) throw new LLMTimeoutError(timeoutMs);
-    throw error;
+  return runStreamingPipeline({
+    ...args,
+    controller: new AbortController(),
+    gate: undefined,
+    onFirstPayload: undefined,
   });
-  const objects: unknown[] = [];
-  let lineIndex = 0;
-  const emit = (obj: unknown): void => {
-    objects.push(obj);
-    if (opts?.onObject !== undefined) {
-      try { opts.onObject(obj, lineIndex); } catch { /* consumer callback must never break parsing */ }
-    }
-    lineIndex += 1;
-  };
-  const envelope = tryParseLooseObject(text);
-  const content = extractAssistantContent(envelope) ?? text;
-  const parsedContent = tryParseLooseObject(content);
-  const emitted = emitParsedObject(parsedContent, emit);
-  if (!emitted) {
-    for (const line of content.split(/\r?\n/)) {
-      if (line.trim().length === 0) continue;
-      const parsedLine = parseNdjsonObjectLine(line);
-      if (parsedLine !== undefined) emitParsedObject(parsedLine, emit);
-    }
-  }
-  return { objects, rawText: text, partialDisconnect: false };
 }

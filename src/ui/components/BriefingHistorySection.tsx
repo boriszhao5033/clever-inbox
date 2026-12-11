@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type StoredReport, type UiKey } from "../../index";
 import { clearSavedReportCheckpointTs, saveReportCheckpointTs } from "../services/runtimeSupport";
-import { queries, store } from "../services/runtime";
+import { store } from "../services/runtime";
 import { downloadTextFile } from "../services/workspaceBackup";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { createBriefingTagResolver } from "./briefingTagColorResolver";
 import { useProjectState } from "../state/projectStore";
 import { resolveIsDarkTheme, useUiState } from "../state/uiStore";
+import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
 
 export interface BriefingHistorySectionProps {
   locale: LocaleCode;
@@ -48,9 +48,10 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
   const [clearCheckpoint, setClearCheckpoint] = useState(false);
   const [pending, setPending] = useState<readonly StoredReport[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const liveItems = useLiveQuery(() => queries.listItems({ filters: { excludeIgnored: false } }), []);
-  const liveConfig = useLiveQuery(() => queries.getConfig(), []);
-  const liveChains = useLiveQuery(() => store.event_chains.toArray(), []);
+  const workspace = useWorkspaceLiveData();
+  const liveItems = workspace?.items;
+  const liveConfig = workspace?.config;
+  const liveChains = workspace?.eventChains;
   const projects = useProjectState();
   const uiState = useUiState();
   const isDark = resolveIsDarkTheme(uiState.theme);

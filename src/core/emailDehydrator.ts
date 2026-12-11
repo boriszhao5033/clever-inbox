@@ -36,6 +36,24 @@ export function fnv1aHash(input: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+const CJK_CHAR = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+/**
+ * Bilingual prompt-token estimator. CJK ideographs/kana/fullwidth glyphs encode
+ * far denser than latin ASCII, so they are weighted at 1.15 tokens per char while
+ * all other characters (latin, digits, punctuation, whitespace) are cheap at 0.28.
+ */
+export function estimatePromptTokens(text: string): number {
+  if (text.length === 0) return 0;
+  let cjkChars = 0;
+  let otherChars = 0;
+  for (const char of text) {
+    if (CJK_CHAR.test(char)) cjkChars += 1;
+    else otherChars += 1;
+  }
+  return Math.ceil(cjkChars * 1.15 + otherChars * 0.28);
+}
+
 const REPLY_MARKERS: readonly RegExp[] = [
   /^\s*On\s.+\bwrote:\s*$/i,
   /^\s*-{2,}\s*Original Message\s*-{2,}\s*$/i,
@@ -118,7 +136,13 @@ interface CachedDehydration {
   result: DehydratedEmail;
 }
 
+export const MAX_DEHYDRATED_CACHE_ENTRIES = 256;
+
 const dehydratedEmailCache = new Map<string, CachedDehydration>();
+
+export function getDehydratedEmailCacheSize(): number {
+  return dehydratedEmailCache.size;
+}
 
 function cacheFingerprint(markdown: string): { sourceLength: number; sourceHead: string; sourceTail: string } {
   return {
@@ -128,11 +152,21 @@ function cacheFingerprint(markdown: string): { sourceLength: number; sourceHead:
   };
 }
 
+function evictOverflow(): void {
+  while (dehydratedEmailCache.size > MAX_DEHYDRATED_CACHE_ENTRIES) {
+    const oldest = dehydratedEmailCache.keys().next().value;
+    if (oldest === undefined) break;
+    dehydratedEmailCache.delete(oldest);
+  }
+}
+
 /**
- * Run-scoped single-pass dehydration cache. Every pipeline stage that needs the
- * same email body (broadcast de-duplication, batch clustering, bridge enrichment)
- * reuses the result so the regex dehydration runs exactly once per unique body.
- * The light fingerprint (length + head/tail + subject + sender) guards against a
+ * Run-scoped, LRU-bounded single-pass dehydration cache (max 256 entries). Every
+ * pipeline stage that needs the same email body (broadcast de-duplication, batch
+ * clustering, bridge enrichment) reuses the result so the regex dehydration runs
+ * exactly once per unique body. A cache hit promotes the entry to most-recently
+ * used; a cache write evicts the oldest entries once the bound is exceeded. The
+ * light fingerprint (length + head/tail + subject + sender) guards against a
  * stale read if the source projection changed between stages.
  */
 export function getCachedDehydratedEmail(
@@ -149,10 +183,14 @@ export function getCachedDehydratedEmail(
     && existing.sourceTail === fingerprint.sourceTail
     && existing.subject === subject
     && existing.sender === sender) {
+    dehydratedEmailCache.delete(emailId);
+    dehydratedEmailCache.set(emailId, existing);
     return existing.result;
   }
   const result = dehydrateEmailMarkdown(markdown, subject, sender);
+  if (dehydratedEmailCache.has(emailId)) dehydratedEmailCache.delete(emailId);
   dehydratedEmailCache.set(emailId, { ...fingerprint, subject, sender, result });
+  evictOverflow();
   return result;
 }
 
@@ -240,7 +278,12 @@ export function groupIdenticalBroadcastEmails(emails: readonly StoredEmail[]): B
   return result;
 }
 
-export interface AsyncDedupeOptions {
+export interface Stage1PackOptions {
+  http11ProxyClamped?: boolean;
+  maxBatchInputTokens?: number;
+}
+
+export interface AsyncDedupeOptions extends Stage1PackOptions {
   signal?: AbortSignal;
   epoch?: number;
   timeBudgetMs?: number;
@@ -301,12 +344,196 @@ function subjectSkeleton(subject: string): string {
     .slice(0, 80);
 }
 
+const STAGE1_ENVELOPE_RESERVE_TOKENS = 1_100;
+const STAGE1_DEFAULT_MAX_BATCH_INPUT_TOKENS = 6_500;
+const STAGE1_LIGHT_MAX_BATCH_SIZE = 14;
+const STAGE1_LIGHT_MAX_BATCH_SIZE_HTTP11 = 16;
+const STAGE1_HEAVY_MAX_BATCH_SIZE = 6;
+const STAGE1_HEAVY_CHAR_THRESHOLD = 3_200;
+const STAGE1_HEAVY_ITEM_TOKEN_THRESHOLD = 900;
+const STAGE1_SINGLE_EMAIL_TOKEN_THRESHOLD = 3_800;
+const STAGE1_BLOCK_ESTIMATE_CHARS = 2_800;
+const STAGE1_ORPHAN_MERGE_TOKEN_SLACK = 400;
+
+function resolveEmailTokenBudget(opts?: Stage1PackOptions): number {
+  const maxInputTokens = opts?.maxBatchInputTokens ?? STAGE1_DEFAULT_MAX_BATCH_INPUT_TOKENS;
+  return Math.max(2_000, maxInputTokens - STAGE1_ENVELOPE_RESERVE_TOKENS);
+}
+
+function estimateStage1ItemTokens(email: StoredEmail): number {
+  return estimatePromptTokens(email.cleanMarkdown.slice(0, STAGE1_BLOCK_ESTIMATE_CHARS))
+    + estimatePromptTokens(email.subject)
+    + estimatePromptTokens(email.sender)
+    + 45;
+}
+
+interface Stage1PackerState {
+  light: StoredEmail[][];
+  heavy: StoredEmail[][];
+  currentLight: StoredEmail[];
+  currentLightTokens: number;
+  currentHeavy: StoredEmail[];
+  currentHeavyTokens: number;
+}
+
+function createStage1PackerState(): Stage1PackerState {
+  return {
+    light: [],
+    heavy: [],
+    currentLight: [],
+    currentLightTokens: 0,
+    currentHeavy: [],
+    currentHeavyTokens: 0,
+  };
+}
+
+function flushStage1Light(state: Stage1PackerState): void {
+  if (state.currentLight.length === 0) return;
+  state.light.push(state.currentLight);
+  state.currentLight = [];
+  state.currentLightTokens = 0;
+}
+
+function flushStage1Heavy(state: Stage1PackerState): void {
+  if (state.currentHeavy.length === 0) return;
+  state.heavy.push(state.currentHeavy);
+  state.currentHeavy = [];
+  state.currentHeavyTokens = 0;
+}
+
+function pushStage1Email(
+  state: Stage1PackerState,
+  email: StoredEmail,
+  opts: Stage1PackOptions | undefined,
+  emailTokenBudget: number,
+): void {
+  const size = email.cleanMarkdown.length;
+  const itemTokens = estimateStage1ItemTokens(email);
+  if (itemTokens > STAGE1_SINGLE_EMAIL_TOKEN_THRESHOLD) {
+    flushStage1Light(state);
+    flushStage1Heavy(state);
+    state.heavy.push([email]);
+    return;
+  }
+  const heavy = size > STAGE1_HEAVY_CHAR_THRESHOLD
+    || itemTokens > STAGE1_HEAVY_ITEM_TOKEN_THRESHOLD
+    || detectHighComplexityEmail(email);
+  if (heavy) {
+    const countExceeded = state.currentHeavy.length >= STAGE1_HEAVY_MAX_BATCH_SIZE;
+    const tokenExceeded = state.currentHeavy.length > 0 && state.currentHeavyTokens + itemTokens > emailTokenBudget;
+    if (countExceeded || tokenExceeded) flushStage1Heavy(state);
+    state.currentHeavy.push(email);
+    state.currentHeavyTokens += itemTokens;
+    return;
+  }
+  const lightCap = opts?.http11ProxyClamped === true
+    ? STAGE1_LIGHT_MAX_BATCH_SIZE_HTTP11
+    : STAGE1_LIGHT_MAX_BATCH_SIZE;
+  const countExceeded = state.currentLight.length >= lightCap;
+  const tokenExceeded = state.currentLight.length > 0 && state.currentLightTokens + itemTokens > emailTokenBudget;
+  if (countExceeded || tokenExceeded) flushStage1Light(state);
+  state.currentLight.push(email);
+  state.currentLightTokens += itemTokens;
+}
+
+function stage1BatchTokens(batch: readonly StoredEmail[]): number {
+  let tokens = 0;
+  for (const email of batch) tokens += estimateStage1ItemTokens(email);
+  return tokens;
+}
+
 /**
- * Cluster-aware stage-1 packing: group by sender domain + normalized subject
- * skeleton, then pack simple short mail at 14-18 per batch and shrink complex /
- * very long mail to 5-6 (single-email batch above 12,000 chars).
+ * Merges a trailing single-email fragment batch into the previous batch of the
+ * SAME queue when the merged tokens stay within the per-batch budget plus a
+ * small slack. This removes the 1-email micro-batches that cluster boundaries
+ * otherwise produce without ever mixing the light and heavy lanes, which must
+ * stay decoupled so the light fast lane can dispatch ahead of slow heavy work.
  */
-export function clusterAndPackStage1Batches(emails: readonly StoredEmail[]): StoredEmail[][] {
+function mergeStage1QueueOrphanTail(batches: StoredEmail[][], cap: number, tokenCeiling: number): void {
+  const tail = batches[batches.length - 1];
+  if (tail === undefined || tail.length !== 1) return;
+  const orphan = tail[0];
+  if (orphan === undefined) return;
+  const previous = batches[batches.length - 2];
+  if (previous === undefined || previous.length >= cap) return;
+  const orphanTokens = estimateStage1ItemTokens(orphan);
+  if (stage1BatchTokens(previous) + orphanTokens > tokenCeiling) return;
+  previous.push(orphan);
+  batches.pop();
+}
+
+function mergeStage1OrphanTails(
+  state: Stage1PackerState,
+  totalEmails: number,
+  emailTokenBudget: number,
+  lightCap: number,
+): void {
+  if (totalEmails <= 1) return;
+  const ceiling = emailTokenBudget + STAGE1_ORPHAN_MERGE_TOKEN_SLACK;
+  mergeStage1QueueOrphanTail(state.light, lightCap, ceiling);
+  mergeStage1QueueOrphanTail(state.heavy, STAGE1_HEAVY_MAX_BATCH_SIZE, ceiling);
+}
+
+function finalizeStage1Packing(
+  state: Stage1PackerState,
+  totalEmails: number,
+  emailTokenBudget: number,
+  opts: Stage1PackOptions | undefined,
+): StoredEmail[][] {
+  flushStage1Light(state);
+  flushStage1Heavy(state);
+  const lightCap = opts?.http11ProxyClamped === true
+    ? STAGE1_LIGHT_MAX_BATCH_SIZE_HTTP11
+    : STAGE1_LIGHT_MAX_BATCH_SIZE;
+  mergeStage1OrphanTails(state, totalEmails, emailTokenBudget, lightCap);
+  return interleaveStage1BatchesWrr(state.light, state.heavy);
+}
+
+/**
+ * Global Weighted Round-Robin interleave: strictly 3 light (simple/routine)
+ * batches to 1 heavy (complex/long/oversized) batch, appending whichever queue
+ * remains once the other is drained. This prevents consecutive heavy batches from
+ * occupying every concurrent slot at the same instant.
+ */
+export function interleaveStage1BatchesWrr(
+  lightBatches: readonly StoredEmail[][],
+  heavyBatches: readonly StoredEmail[][],
+): StoredEmail[][] {
+  const out: StoredEmail[][] = [];
+  let lightIndex = 0;
+  let heavyIndex = 0;
+  while (lightIndex < lightBatches.length || heavyIndex < heavyBatches.length) {
+    for (let slot = 0; slot < 3 && lightIndex < lightBatches.length; slot += 1) {
+      const batch = lightBatches[lightIndex];
+      lightIndex += 1;
+      if (batch !== undefined) out.push(batch);
+    }
+    if (heavyIndex < heavyBatches.length) {
+      const batch = heavyBatches[heavyIndex];
+      heavyIndex += 1;
+      if (batch !== undefined) out.push(batch);
+    }
+  }
+  return out;
+}
+
+/**
+ * Cluster-aware smart Stage-1 packing. Groups by sender domain + normalized
+ * subject skeleton, then packs simple/routine mail at 14 (16 on HTTP/1.1-clamped
+ * local proxies) and complex/long mail at 4-6 per batch using independent light
+ * and heavy accumulators, so alternating simple/complex mail no longer fragments
+ * batches. Every batch stays bounded by the per-batch input token budget (default
+ * 6,500 total including the 1,100-token system-prompt/envelope reserve). Only an
+ * extreme single email above ~3,800 block tokens becomes its own heavy batch;
+ * long mail that still fits the budget streams at 4-6 per batch. A trailing
+ * 1-email fragment is merged into an adjacent batch when it stays within budget.
+ * Batches are finally interleaved with a global 3:1 light:heavy weighted
+ * round-robin.
+ */
+export function clusterAndPackStage1Batches(
+  emails: readonly StoredEmail[],
+  opts?: Stage1PackOptions,
+): StoredEmail[][] {
   const clusters = new Map<string, StoredEmail[]>();
   const order: string[] = [];
   for (const email of emails) {
@@ -315,41 +542,17 @@ export function clusterAndPackStage1Batches(emails: readonly StoredEmail[]): Sto
     if (bucket === undefined) { clusters.set(key, [email]); order.push(key); }
     else bucket.push(email);
   }
-  const ordered: StoredEmail[] = [];
+  const emailTokenBudget = resolveEmailTokenBudget(opts);
+  const state = createStage1PackerState();
   for (const key of order) {
     const bucket = clusters.get(key) ?? [];
     bucket.sort((left, right) => right.receivedAt - left.receivedAt);
-    ordered.push(...bucket);
+    for (const email of bucket) pushStage1Email(state, email, opts, emailTokenBudget);
   }
-  const batches: StoredEmail[][] = [];
-  let current: StoredEmail[] = [];
-  let currentComplex = false;
-  let currentChars = 0;
-  const flush = (): void => {
-    if (current.length > 0) { batches.push(current); current = []; currentChars = 0; currentComplex = false; }
-  };
-  for (const email of ordered) {
-    const size = email.cleanMarkdown.length;
-    if (size > 12_000) { flush(); batches.push([email]); continue; }
-    const complex = size > 3_500 || detectHighComplexityEmail(email);
-    if (current.length === 0) {
-      currentComplex = complex;
-    } else if (currentComplex !== complex) {
-      flush();
-      currentComplex = complex;
-    } else {
-      const maxCount = currentComplex ? 6 : 16;
-      if (current.length >= maxCount) flush();
-    }
-    current.push(email);
-    currentChars += size;
-    if (!currentComplex && currentChars > 48_000) flush();
-  }
-  flush();
-  return batches;
+  return finalizeStage1Packing(state, emails.length, emailTokenBudget, opts);
 }
 
-/** Time-sliced variant of the cluster packer for large candidate sets. */
+/** Time-sliced variant of the smart cluster packer for large candidate sets. */
 export async function clusterAndPackStage1BatchesAsync(
   emails: readonly StoredEmail[],
   opts?: AsyncDedupeOptions,
@@ -372,66 +575,97 @@ export async function clusterAndPackStage1BatchesAsync(
       if (opts?.signal?.aborted) throw abortError();
     }
   }
-  const ordered: StoredEmail[] = [];
+  const emailTokenBudget = resolveEmailTokenBudget(opts);
+  const state = createStage1PackerState();
   for (const key of order) {
     const bucket = clusters.get(key) ?? [];
     bucket.sort((left, right) => right.receivedAt - left.receivedAt);
-    ordered.push(...bucket);
-  }
-  const batches: StoredEmail[][] = [];
-  let current: StoredEmail[] = [];
-  let currentComplex = false;
-  let currentChars = 0;
-  const flush = (): void => {
-    if (current.length > 0) { batches.push(current); current = []; currentChars = 0; currentComplex = false; }
-  };
-  for (let index = 0; index < ordered.length; index += 1) {
-    if (opts?.signal?.aborted === true) throw abortError();
-    const email = ordered[index];
-    if (email === undefined) continue;
-    const size = email.cleanMarkdown.length;
-    if (size > 12_000) { flush(); batches.push([email]); continue; }
-    const complex = size > 3_500 || detectHighComplexityEmail(email);
-    if (current.length === 0) {
-      currentComplex = complex;
-    } else if (currentComplex !== complex) {
-      flush();
-      currentComplex = complex;
-    } else {
-      const maxCount = currentComplex ? 6 : 16;
-      if (current.length >= maxCount) flush();
-    }
-    current.push(email);
-    currentChars += size;
-    if (!currentComplex && currentChars > 48_000) flush();
-    if (Date.now() - sliceStart >= budget) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      sliceStart = Date.now();
+    for (let index = 0; index < bucket.length; index += 1) {
+      if (opts?.signal?.aborted === true) throw abortError();
+      const email = bucket[index];
+      if (email !== undefined) pushStage1Email(state, email, opts, emailTokenBudget);
+      if (Date.now() - sliceStart >= budget) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        sliceStart = Date.now();
+        if (opts?.signal?.aborted) throw abortError();
+      }
     }
   }
-  flush();
-  return batches;
+  return finalizeStage1Packing(state, emails.length, emailTokenBudget, opts);
 }
 
-/** Stage-2 dynamic packing: 4-6 tasks per batch, never splitting one email. */
+const STAGE2_MAX_EMAILS_PER_BATCH = 6;
+const STAGE2_MAX_TASKS_PER_BATCH = 8;
+const STAGE2_MAX_EVENTS_PER_EMAIL = 6;
+const STAGE2_MAX_BATCH_INPUT_TOKENS = 6_500;
+const STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD = 8_000;
+const STAGE2_SINGLE_EMAIL_TOKEN_THRESHOLD = 3_800;
+const STAGE2_BLOCK_ESTIMATE_CHARS = 4_800;
+const STAGE2_TASK_TOKENS_RESERVE = 60;
+
+interface Stage2EmailBucket {
+  tasks: Stage2BatchTask[];
+  tokens: number;
+  standalone: boolean;
+}
+
+/**
+ * Stage-2 dynamic packing keyed by `email.id`: every event of one email travels
+ * in the same request, so the 4,800-char body is counted and sent only once per
+ * email id. Batches target 4-6 distinct emails (max 6 emails, max 8 tasks) within
+ * the 6,500-token input budget. Oversized single emails (above 8,000 chars or
+ * ~3,800 body tokens) keep their whole event group in one standalone request.
+ * Only an extreme single email with more than 6 events is chunked by 6.
+ */
 export function packStage2DynamicBatches(tasks: readonly Stage2BatchTask[]): Stage2BatchTask[][] {
-  const ordered = [...tasks].sort((left, right) =>
-    left.email.receivedAt - right.email.receivedAt
-    || left.itemKey.localeCompare(right.itemKey));
+  const groups = new Map<string, Stage2BatchTask[]>();
+  for (const task of tasks) {
+    const bucket = groups.get(task.email.id);
+    if (bucket === undefined) groups.set(task.email.id, [task]);
+    else bucket.push(task);
+  }
+  const orderedGroups = [...groups.values()];
+  orderedGroups.sort((left, right) => {
+    const leftHead = left[0];
+    const rightHead = right[0];
+    if (leftHead === undefined || rightHead === undefined) return 0;
+    return (leftHead.email.receivedAt - rightHead.email.receivedAt) || leftHead.email.id.localeCompare(rightHead.email.id);
+  });
+  const buckets: Stage2EmailBucket[] = [];
+  for (const group of orderedGroups) {
+    group.sort((left, right) => left.eventIndex - right.eventIndex || left.itemKey.localeCompare(right.itemKey));
+    const head = group[0];
+    if (head === undefined) continue;
+    const email = head.email;
+    const bodyTokens = estimatePromptTokens(email.cleanMarkdown.slice(0, STAGE2_BLOCK_ESTIMATE_CHARS));
+    const standalone = email.cleanMarkdown.length > STAGE2_SINGLE_EMAIL_CHAR_THRESHOLD
+      || bodyTokens > STAGE2_SINGLE_EMAIL_TOKEN_THRESHOLD;
+    for (let offset = 0; offset < group.length; offset += STAGE2_MAX_EVENTS_PER_EMAIL) {
+      const chunk = group.slice(offset, offset + STAGE2_MAX_EVENTS_PER_EMAIL);
+      const excerptTokens = chunk.reduce((sum, task) => sum + estimatePromptTokens(task.event.excerpt) + STAGE2_TASK_TOKENS_RESERVE, 0);
+      buckets.push({ tasks: chunk, tokens: bodyTokens + excerptTokens, standalone });
+    }
+  }
   const batches: Stage2BatchTask[][] = [];
   let current: Stage2BatchTask[] = [];
-  let currentChars = 0;
+  let currentEmails = 0;
+  let currentTokens = 0;
   const flush = (): void => {
-    if (current.length > 0) { batches.push(current); current = []; currentChars = 0; }
+    if (current.length > 0) { batches.push(current); current = []; currentEmails = 0; currentTokens = 0; }
   };
-  for (const task of ordered) {
-    const size = task.email.cleanMarkdown.length + task.event.excerpt.length + 300;
-    if (size > 8_000) { flush(); batches.push([task]); continue; }
-    if (current.length >= 6) flush();
-    else if (current.some((existing) => existing.email.id === task.email.id)) flush();
-    else if (currentChars + size > 28_000 && current.length > 0) flush();
-    current.push(task);
-    currentChars += size;
+  for (const bucket of buckets) {
+    if (bucket.standalone) {
+      flush();
+      batches.push(bucket.tasks);
+      continue;
+    }
+    const exceedsEmails = currentEmails + 1 > STAGE2_MAX_EMAILS_PER_BATCH;
+    const exceedsTasks = current.length + bucket.tasks.length > STAGE2_MAX_TASKS_PER_BATCH;
+    const exceedsTokens = current.length > 0 && currentTokens + bucket.tokens > STAGE2_MAX_BATCH_INPUT_TOKENS;
+    if (current.length > 0 && (exceedsEmails || exceedsTasks || exceedsTokens)) flush();
+    current.push(...bucket.tasks);
+    currentEmails += 1;
+    currentTokens += bucket.tokens;
   }
   flush();
   return batches;

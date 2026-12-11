@@ -1,5 +1,7 @@
 import type { ModelSlotConfig } from "../types/config";
 
+export type TaskPriority = 0 | 1 | 2;
+
 export interface BbrPoolOptions {
   initialConcurrency?: number;
   minConcurrency?: number;
@@ -10,11 +12,22 @@ export interface BbrPoolOptions {
   ttftHealthyRatio?: number;
 }
 
+interface LatencySample {
+  at: number;
+  normalizedMs: number;
+}
+
+const LATENCY_WINDOW_MS = 60_000;
+const LATENCY_SAMPLE_CAP = 128;
+
 /**
  * BBR-inspired adaptive concurrency pool. Starts at a configured width, measures
- * throughput and median latency per evaluation window, ramps up while latency
- * stays healthy, and backs off to a safe floor when latency explodes or the
- * endpoint rate-limits.
+ * normalized latency samples in a rolling window, ramps up while latency stays
+ * healthy (Vegas-AIMD), and backs off to a safe floor when latency explodes or
+ * the endpoint rate-limits.
+ *
+ * Tasks queue in three FIFO lanes: P0 (highest), P1, P2 (lowest). The release
+ * path strictly drains P0 -> P1 -> P2 while `active < limit`.
  */
 export class BbrConcurrencyPool {
   private readonly minConcurrency: number;
@@ -25,18 +38,19 @@ export class BbrConcurrencyPool {
   private readonly ttftHealthyRatio: number;
   private limit: number;
   private active = 0;
-  private readonly queue: (() => void)[] = [];
-  private readonly latencies: number[] = [];
+  private readonly queueP0: (() => void)[] = [];
+  private readonly queueP1: (() => void)[] = [];
+  private readonly queueP2: (() => void)[] = [];
+  private readonly samples: LatencySample[] = [];
   private completedInWindow = 0;
   private windowStart = Date.now();
-  private baselineLatency: number | null = null;
   private cooldownUntil = 0;
 
   constructor(opts?: BbrPoolOptions) {
     this.minConcurrency = Math.max(1, opts?.minConcurrency ?? 4);
     this.maxConcurrency = Math.max(this.minConcurrency, opts?.maxConcurrency ?? 40);
     this.limit = Math.min(this.maxConcurrency, Math.max(this.minConcurrency, opts?.initialConcurrency ?? 12));
-    this.evalWindowMs = Math.max(500, opts?.evalWindowMs ?? 3_000);
+    this.evalWindowMs = Math.max(500, opts?.evalWindowMs ?? 2_500);
     this.rampStep = Math.max(1, opts?.rampStep ?? 4);
     this.ttftCollapseRatio = opts?.ttftCollapseRatio ?? 1.8;
     this.ttftHealthyRatio = opts?.ttftHealthyRatio ?? 1.4;
@@ -51,42 +65,64 @@ export class BbrConcurrencyPool {
   }
 
   get queued(): number {
-    return this.queue.length;
+    return this.queueP0.length + this.queueP1.length + this.queueP2.length;
   }
 
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    await this.acquire();
+  async run<T>(
+    task: () => Promise<T>,
+    opts?: { priority?: TaskPriority; weightUnits?: number } | TaskPriority,
+  ): Promise<T> {
+    const priority: TaskPriority = typeof opts === "number" ? opts : (opts?.priority ?? 2);
+    const weightUnits = typeof opts === "number" ? 1 : (opts?.weightUnits ?? 1);
+    await this.acquire(priority);
     const startedAt = Date.now();
     try {
       return await task();
     } finally {
-      this.recordLatency(Date.now() - startedAt);
+      this.recordLatency(Date.now() - startedAt, weightUnits);
       this.release();
     }
   }
 
-  recordLatency(latencyMs: number): void {
+  recordLatency(latencyMs: number, weightUnits = 1): void {
     if (!Number.isFinite(latencyMs) || latencyMs < 0) return;
-    this.latencies.push(latencyMs);
-    while (this.latencies.length > 200) this.latencies.shift();
+    // LLM batch latency is dominated by a fixed network TTFT plus sub-linear
+    // generation time, so normalize by a damped coefficient instead of dividing
+    // by the raw item count (which unfairly penalizes 13-email batches).
+    const clampedWeight = Math.max(1, Math.min(16, weightUnits));
+    const scale = 1 + 0.15 * (clampedWeight - 1);
+    const normalizedMs = latencyMs / scale;
+    const now = Date.now();
+    this.samples.push({ at: now, normalizedMs });
+    this.pruneSamples(now);
   }
 
   reportRateLimit(): void {
-    this.limit = Math.max(this.minConcurrency, Math.floor(this.limit / 2));
+    this.limit = Math.max(this.minConcurrency, Math.floor(this.limit * 0.7));
     this.cooldownUntil = Date.now() + this.evalWindowMs;
   }
 
-  private acquire(): Promise<void> {
+  private queueFor(priority: TaskPriority): (() => void)[] {
+    if (priority === 0) return this.queueP0;
+    if (priority === 1) return this.queueP1;
+    return this.queueP2;
+  }
+
+  private acquire(priority: TaskPriority): Promise<void> {
     if (this.active < this.limit) {
       this.active += 1;
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {
-      this.queue.push(() => {
+      this.queueFor(priority).push(() => {
         this.active += 1;
         resolve();
       });
     });
+  }
+
+  private dequeue(): (() => void) | undefined {
+    return this.queueP0.shift() ?? this.queueP1.shift() ?? this.queueP2.shift();
   }
 
   private release(): void {
@@ -94,34 +130,55 @@ export class BbrConcurrencyPool {
     this.completedInWindow += 1;
     this.maybeEvaluate();
     // Only refill as many slots as the current (possibly just-shrunk) limit allows.
-    while (this.active < this.limit && this.queue.length > 0) {
-      const next = this.queue.shift();
+    while (this.active < this.limit) {
+      const next = this.dequeue();
       if (next === undefined) break;
       next();
     }
   }
 
-  private medianLatency(): number {
-    if (this.latencies.length === 0) return 0;
-    const sorted = [...this.latencies].sort((left, right) => left - right);
-    const mid = Math.floor(sorted.length / 2);
-    const value = sorted[mid];
-    return value === undefined ? 0 : value;
+  private pruneSamples(now: number): void {
+    const cutoff = now - LATENCY_WINDOW_MS;
+    while (this.samples.length > 0 && (this.samples[0]?.at ?? now) < cutoff) this.samples.shift();
+    while (this.samples.length > LATENCY_SAMPLE_CAP) this.samples.shift();
+  }
+
+  private windowLatencies(now: number): number[] {
+    this.pruneSamples(now);
+    const cutoff = now - LATENCY_WINDOW_MS;
+    const values: number[] = [];
+    for (const sample of this.samples) {
+      if (sample.at < cutoff) continue;
+      if (!Number.isFinite(sample.normalizedMs) || sample.normalizedMs <= 0) continue;
+      values.push(sample.normalizedMs);
+    }
+    return values;
   }
 
   private maybeEvaluate(): void {
     const now = Date.now();
     if (now < this.cooldownUntil) return;
     if (now - this.windowStart < this.evalWindowMs) return;
-    const median = this.medianLatency();
     const throughput = this.completedInWindow;
-    if (this.baselineLatency === null && median > 0) this.baselineLatency = median;
-    const baseline = this.baselineLatency;
-    if (baseline !== null && median > 0) {
-      if (median > baseline * this.ttftCollapseRatio && throughput < Math.max(1, this.active)) {
-        this.limit = Math.max(this.minConcurrency, this.limit - this.rampStep);
-      } else if (median <= baseline * this.ttftHealthyRatio) {
-        this.limit = Math.min(this.maxConcurrency, this.limit + this.rampStep);
+    const values = this.windowLatencies(now);
+    if (values.length > 0) {
+      const sorted = [...values].sort((left, right) => left - right);
+      // P15 baseline instead of the single extreme minimum sample, so one lucky
+      // fast packet cannot pin an unrealistically low RTT floor and freeze the
+      // window it should be expanding through.
+      const baseRtt = sorted[Math.floor(sorted.length * 0.15)] ?? sorted[0] ?? 0;
+      const mid = Math.floor(sorted.length / 2);
+      const medianRtt = sorted[mid] ?? 0;
+      if (baseRtt > 0 && medianRtt > 0) {
+        const diff = this.limit * (1 - baseRtt / medianRtt);
+        const enoughLoad = this.queued > 0
+          || throughput >= Math.max(2, Math.floor(this.limit * 0.5))
+          || values.length >= Math.max(4, this.limit);
+        if (diff < 3 && medianRtt <= baseRtt * this.ttftHealthyRatio && enoughLoad) {
+          this.limit = Math.min(this.maxConcurrency, this.limit + this.rampStep);
+        } else if (diff > 6 || (medianRtt > baseRtt * this.ttftCollapseRatio && throughput < Math.max(1, this.active))) {
+          this.limit = Math.max(this.minConcurrency, Math.floor(this.limit * 0.85));
+        }
       }
     }
     this.completedInWindow = 0;
@@ -140,14 +197,14 @@ export interface EndpointHealth {
   healthy: boolean;
   fatal: boolean;
   cooldownUntil: number;
+  auth403Streak: number;
 }
-
-const FATAL_STATUSES = new Set<number>([401, 402, 403]);
 
 /**
  * Multi-endpoint weighted dispatcher. Routes each task to the endpoint with the
  * smallest expected completion `EWMA latency * (inFlight + 1)` and auto-ejects a
- * non-primary accelerator endpoint on a fatal auth error.
+ * non-primary accelerator endpoint on a fatal auth error. Repeated 403s enter a
+ * short half-open cooldown before the endpoint is treated as fatal.
  */
 export class EndpointPoolDispatcher {
   private readonly endpoints: EndpointHealth[];
@@ -161,6 +218,7 @@ export class EndpointPoolDispatcher {
       healthy: true,
       fatal: false,
       cooldownUntil: 0,
+      auth403Streak: 0,
     }));
   }
 
@@ -192,17 +250,31 @@ export class EndpointPoolDispatcher {
       endpoint.ewmaLatencyMs = endpoint.ewmaLatencyMs * 0.7 + latencyMs * 0.3;
     }
     endpoint.healthy = true;
+    endpoint.auth403Streak = 0;
   }
 
   reportError(slot: ModelSlotConfig, status: number): void {
     const endpoint = this.find(slot);
     if (endpoint === undefined) return;
     endpoint.inFlight = Math.max(0, endpoint.inFlight - 1);
-    if (FATAL_STATUSES.has(status)) {
+    if (status === 401 || status === 402) {
       endpoint.healthy = false;
       endpoint.fatal = true;
       endpoint.inFlight = 0;
-    } else if (status === 429 || status === 503) {
+      return;
+    }
+    if (status === 403) {
+      endpoint.auth403Streak += 1;
+      if (endpoint.auth403Streak >= 3) {
+        endpoint.healthy = false;
+        endpoint.fatal = true;
+        endpoint.inFlight = 0;
+      } else {
+        endpoint.cooldownUntil = Date.now() + 10_000;
+      }
+      return;
+    }
+    if (status === 429 || status === 503) {
       endpoint.cooldownUntil = Date.now() + 3_000;
     }
   }
