@@ -1,5 +1,5 @@
-﻿import type { CleverInboxStore, EventChainRecord } from "../../index";
-import { getProjectsSnapshot, projectActions, type TrackedProject } from "../state/projectStore";
+import type { CleverInboxStore, EventChainRecord } from "../../index";
+import { didProjectsHydrationFail, getProjectsSnapshot, projectActions, type TrackedProject } from "../state/projectStore";
 import { getDismissedRadarIds, replaceDismissedRadarIds } from "../state/radarStore";
 import { pruneOrphanOverrides } from "../state/manualOverrideStore";
 
@@ -46,7 +46,9 @@ export async function healWorkspaceOrphanReferences(
 
   const knownProjects = opts?.knownProjects ?? (isRuntimeStore ? getProjectsSnapshot() : undefined);
   const validProjectIds = knownProjects === undefined ? null : new Set(knownProjects.map((project) => project.id));
-  await healOrphanChainProjectIds(store, validProjectIds);
+  if (!didProjectsHydrationFail()) {
+    await healOrphanChainProjectIds(store, validProjectIds);
+  }
 
   if (!isRuntimeStore) return;
 

@@ -1,4 +1,4 @@
-﻿import { useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { RotateCcw } from "lucide-react";
 import { uiT } from "../../index";
 import type { LocaleCode } from "../../index";
@@ -8,7 +8,7 @@ import {
   rollbackChatToBeforeTurn,
   type ChatRollbackPreview,
 } from "../services/chatDeltaService";
-import { formatChatTimestamp, type ChatSession, type CopilotStage } from "../state/chatStore";
+import { formatChatTimestamp, type ChatSession, type ChatTurnError, type CopilotStage } from "../state/chatStore";
 import { uiActions } from "../state/uiStore";
 import { sanitizeCopilotDisplayReply } from "./copilotReplySanitizer";
 import { ToolConfirmCard } from "./ToolConfirmCard";
@@ -34,8 +34,12 @@ function stageText(stage: CopilotStage | undefined, locale: LocaleCode): string 
   return uiT(locale, "copilot.stageThinking");
 }
 
-function needsSettings(code: string | undefined): boolean {
-  return code === "HTTP_AUTH" || code === "HTTP_QUOTA" || code === "HTTP_NOT_FOUND";
+function needsSettings(error: ChatTurnError | undefined): boolean {
+  if (error === undefined) return false;
+  if (error.canOpenSettings === true) return true;
+  const code = error.code;
+  if (code === "HTTP_MODEL_NOT_FOUND" || code === "HTTP_BAD_REQUEST" || code === "HTTP_AUTH" || code === "HTTP_QUOTA" || code === "HTTP_NOT_FOUND") return true;
+  return error.status === 400 || error.status === 401 || error.status === 402 || error.status === 403 || error.status === 404;
 }
 
 function StageSpinner(): JSX.Element {
@@ -90,7 +94,7 @@ export function CopilotMessageList({ locale, session, busy, stage, contentRef, o
 
   if (!hasContent) {
     return (
-      <div ref={contentRef} className="rounded border border-[var(--ci-border-default)] p-3">
+      <div ref={contentRef} data-testid="copilot-message-content" className="rounded border border-[var(--ci-border-default)] p-3">
         {rollbackNotice === null ? null : (
           <p className="mb-1 text-[11px] leading-5 text-[var(--ci-text-secondary)]">{rollbackNotice}</p>
         )}
@@ -101,7 +105,7 @@ export function CopilotMessageList({ locale, session, busy, stage, contentRef, o
   }
 
   return (
-    <div ref={contentRef} className="flex flex-col gap-2">
+    <div ref={contentRef} data-testid="copilot-message-content" className="flex flex-col gap-2">
       {rollbackNotice === null ? null : (
         <p className="text-[11px] leading-5 text-[var(--ci-text-secondary)]">{rollbackNotice}</p>
       )}
@@ -135,13 +139,18 @@ export function CopilotMessageList({ locale, session, busy, stage, contentRef, o
                     {error.suggestion}
                   </span>
                 ) : null}
+                {error.slotLabel !== undefined || error.modelName !== undefined ? (
+                  <span data-testid="copilot-error-slot-line" className="text-[10px] font-medium leading-4 text-[var(--ci-text-primary)]">
+                    {uiT(locale, "copilot.errorSlotLine", { slot: error.slotLabel ?? "-", model: error.modelName ?? "-" })}
+                  </span>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-1">
-                  <button type="button" disabled={busy} onClick={() => onRetry(error.retryPrompt)}
+                  <button type="button" data-testid="copilot-error-retry" disabled={busy} onClick={() => onRetry(error.retryPrompt)}
                     className="ci-btn ci-btn-danger ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50">
                     {uiT(locale, "copilot.retry")}
                   </button>
-                  {needsSettings(error.code) ? (
-                    <button type="button" onClick={() => uiActions.setActivePage("settings")} className="ci-btn ci-btn-xs">
+                  {needsSettings(error) ? (
+                    <button type="button" data-testid="copilot-error-open-settings" onClick={() => uiActions.setActivePage("settings")} className="ci-btn ci-btn-xs">
                       {uiT(locale, "copilot.errorOpenSettings")}
                     </button>
                   ) : null}

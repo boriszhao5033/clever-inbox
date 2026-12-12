@@ -173,6 +173,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
         ) : null}
         <p className="ci-text-secondary">{uiT(locale, "checkpoint.memoryChanged", { before: data.memoriesCountBefore, target: data.memoriesCountTarget })}</p>
         <p className="ci-text-secondary">{uiT(locale, "checkpoint.projectsChanged", { before: data.projectsCountBefore, target: data.projectsCountTarget })}</p>
+        {data.manualOverridesChanged ? <p className="ci-text-secondary">{uiT(locale, "checkpoint.overridesChanged", { before: data.manualOverridesCountBefore, target: data.manualOverridesCountTarget })}</p> : null}
         {data.accountDatesChanged ? <p className="ci-text-secondary">{uiT(locale, "checkpoint.datesChanged")}</p> : null}
       </div>
     );

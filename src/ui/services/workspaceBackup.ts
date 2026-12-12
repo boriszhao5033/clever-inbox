@@ -1,7 +1,7 @@
-﻿import { isStockFactoryDirective, PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
+import { isStockFactoryDirective, PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
 import { getMemorySnapshot, memoryActions } from "../state/memoryStore";
-import { getOverridesSnapshot, replaceAllOverrides, type ManualOverrideMap } from "../state/manualOverrideStore";
-import { getProjectsSnapshot, projectActions } from "../state/projectStore";
+import { flushOverridePersistence, getOverridesSnapshot, replaceAllOverrides, type ManualOverrideMap } from "../state/manualOverrideStore";
+import { flushProjectPersistence, getProjectsSnapshot, projectActions } from "../state/projectStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
 import { engine, queries, store, stopAndDrainActiveJob } from "./runtime";
@@ -115,6 +115,7 @@ export async function importWorkspaceProfileJson(rawText: string): Promise<void>
   if (Array.isArray(memories)) memoryActions.replaceAll(memories);
   const projects = parsed["projects"];
   if (Array.isArray(projects)) projectActions.replaceAllProjects(projects);
+  await Promise.all([flushProjectPersistence(), flushOverridePersistence()]);
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
     window.dispatchEvent(new Event(IMPORT_EVENT));
     window.dispatchEvent(new Event("ci:prompt-policy-updated"));

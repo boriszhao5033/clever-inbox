@@ -397,7 +397,7 @@ describe("Phase 5.6 Milestone 3 Copilot event chain tools", () => {
     expect((flat.proposal?.payload["operations"] as unknown[]).length).toBe(1);
     const array = await executeToolCall({
       tool: "propose_event_chain_update",
-      args: { operations: [{ action: "create_chain", title: "New" }, { action: "rename_chain", chainId: "x", title: "Y" }] },
+      args: { operations: [{ action: "create_chain", title: "New" }, { action: "rename_chain", chainId: readChain.chain.id, title: "Y" }] },
     }, "en-US");
     expect((array.proposal?.payload["operations"] as unknown[]).length).toBe(2);
   });

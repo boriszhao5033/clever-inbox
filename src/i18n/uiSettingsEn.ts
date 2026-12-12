@@ -332,6 +332,7 @@ export const uiSettingsEn = {
   "checkpoint.prefsChanged": "Global preferences changed: {count}",
   "checkpoint.memoryChanged": "Memory notes: {before} → {target}",
   "checkpoint.projectsChanged": "Tracked projects: {before} → {target}",
+  "checkpoint.overridesChanged": "Locked modifications: {before} → {target} messages",
   "checkpoint.datesChanged": "Mailbox date ranges changed.",
   "checkpoint.pin": "Pin",
   "checkpoint.unpin": "Unpin",

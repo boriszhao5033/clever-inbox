@@ -183,11 +183,14 @@ export async function runLocalEmailSearchTool(args: Record<string, unknown>, loc
     },
   };
   const summaryLine = "Summary: " + JSON.stringify(summary);
-  if (results.length === 0) return { content: `${summaryLine}\n${uiT(locale, "tool.searchEmailsEmpty")}`, count: 0 };
+  const truncationWarning = summary.hasMore
+    ? "\nWARNING: Preview truncated. For bulk cleanup/governance/repair, NEVER pass preview emailIds; pass filter parameters directly!"
+    : "";
+  if (results.length === 0) return { content: `${summaryLine}${truncationWarning}\n${uiT(locale, "tool.searchEmailsEmpty")}`, count: 0 };
   const lines = results.map((email, index) => {
     const primary = (itemsByEmail.get(email.id) ?? [])[0];
     const excerpt = safeExcerpt(primary?.summary || primary?.reason || email.cleanMarkdown || email.rawPlainText);
     return `${index + 1}. ${neutralizeFenceMarkers(email.subject)} — ${neutralizeFenceMarkers(email.sender)} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${neutralizeFenceMarkers(excerpt)}`;
   });
-  return { content: `${summaryLine}\n${uiT(locale, "tool.searchEmailsHeader", { count: results.length })}\n${wrapUntrustedEmail(lines.join("\n"))}`, count: results.length };
+  return { content: `${summaryLine}${truncationWarning}\n${uiT(locale, "tool.searchEmailsHeader", { count: results.length })}\n${wrapUntrustedEmail(lines.join("\n"))}`, count: results.length };
 }

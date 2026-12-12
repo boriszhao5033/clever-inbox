@@ -176,6 +176,7 @@ const MAX_PROJECT_ROWS = 300;
 const LISTENERS = new Set<ProjectListener>();
 let counter = 0;
 let projects: TrackedProject[] = readProjects(STORAGE_KEY);
+let projectsHydrationState: "uninitialized" | "ok" | "failed" = "uninitialized";
 let persistenceStore: CleverInboxStore | null = null;
 let pendingTasks: Array<(store: CleverInboxStore) => Promise<void>> = [];
 let drainPromise: Promise<void> = Promise.resolve();
@@ -379,6 +380,7 @@ function normalizeProjectList(nextProjects: readonly unknown[]): TrackedProject[
 }
 function replaceAllProjects(nextProjects: readonly unknown[]): void {
   const normalized = normalizeProjectList(nextProjects);
+  projectsHydrationState = "ok";
   projects = normalized;
   emit();
   const rows = normalized.map(toProjectRow);
@@ -731,8 +733,12 @@ export const projectActions = Object.freeze({
 export function useProjectState(): readonly TrackedProject[] {
   return useSyncExternalStore(subscribe, getProjectsSnapshot, getProjectsSnapshot);
 }
-export async function hydrateProjectsFromDb(targetStore?: CleverInboxStore): Promise<void> {
-  const store = targetStore ?? await resolvePersistenceStore();
+export async function hydrateProjectsFromDb(targetStore?: CleverInboxStore): Promise<{ ok: boolean }> {
+  if (targetStore === undefined) {
+    projectsHydrationState = "ok";
+    return { ok: true };
+  }
+  const store = targetStore;
   if (readRawStorage(STORAGE_KEY) !== null) {
     const legacy = readProjects(STORAGE_KEY);
     if (legacy.length > 0) {
@@ -747,12 +753,24 @@ export async function hydrateProjectsFromDb(targetStore?: CleverInboxStore): Pro
   let rows: StoredTrackedProjectRow[];
   try {
     rows = await store.listTrackedProjectRows();
-  } catch {
-    return;
+  } catch (error) {
+    projectsHydrationState = "failed";
+    console.warn("[CleverInbox] hydrateProjectsFromDb failed:", error);
+    return { ok: false };
   }
-  if (rows.length === 0) return;
+  projectsHydrationState = "ok";
+  if (rows.length === 0) return { ok: true };
   projects = rows.map(trackedProjectFromRow);
   emit();
+  return { ok: true };
+}
+
+export function areProjectsHydratedOk(): boolean {
+  return projectsHydrationState === "ok";
+}
+
+export function didProjectsHydrationFail(): boolean {
+  return projectsHydrationState === "failed";
 }
 export function reloadProjectsFromStorage(): void {
   projects = readProjects(STORAGE_KEY);

@@ -399,7 +399,7 @@ export async function releaseEmailLockedModification(
   }
   unlockEmailOverride(emailId);
 }
-export async function hydrateManualOverridesFromDb(targetStore?: CleverInboxStore): Promise<void> {
+export async function hydrateManualOverridesFromDb(targetStore?: CleverInboxStore): Promise<{ ok: boolean }> {
   const store = targetStore ?? await resolvePersistenceStore();
   if (readRawStorage(STORAGE_KEY) !== null) {
     const legacy = readOverrides();
@@ -416,10 +416,11 @@ export async function hydrateManualOverridesFromDb(targetStore?: CleverInboxStor
   let rows: StoredManualOverrideRow[];
   try {
     rows = await store.listManualOverrideRows();
-  } catch {
-    return;
+  } catch (error) {
+    console.warn("[CleverInbox] hydrateManualOverridesFromDb failed:", error);
+    return { ok: false };
   }
-  if (rows.length === 0) return;
+  if (rows.length === 0) return { ok: true };
   const next: ManualOverrideMap = {};
   for (const row of rows) {
     const override = fromOverrideRow(row);
@@ -428,6 +429,7 @@ export async function hydrateManualOverridesFromDb(targetStore?: CleverInboxStor
   }
   overrides = next;
   emit();
+  return { ok: true };
 }
 export function reloadEmailOverrides(): void {
   overrides = readOverrides();

@@ -1,4 +1,4 @@
-﻿import { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, MockAdapter, ThunderbirdAdapter,
   abortActiveEpoch, beginEpochAbortScope, callCopilotLLM, callTextLLM, createCoreEngine, createCoreQueries,
@@ -6,7 +6,7 @@ import {
 } from "../../index";
 import type {
   ChatMessage, CopilotChatMessage, CopilotLLMResult, CoreEngineAPI, FinalizingStage, GenerateReportParams, GlobalConfig, LLMClientOptions,
-  MailAccountInfo, MailAdapter, ModelSlotConfig, OpenAiToolDef, RulesConfig, SlotName, StoredReport, SyncProgressEvent, UiKey,
+  MailAccountInfo, MailAdapter, ModelSlotConfig, OpenAiToolDef, RulesConfig, SlotName, StoredEmail, StoredReport, SyncProgressEvent, UiKey,
 } from "../../index";
 import { getTokenSnapshot, tokenActions } from "../state/tokenStore";
 import { buildScopedBackgroundMemory } from "../state/memoryStore";
@@ -502,8 +502,51 @@ async function runReportJobBody(params: GenerateReportParams): Promise<StoredRep
     if (activeController === controller) { activeController = null; clearJobTimeout(); clearProgressFlush(); }
   }
 }
+interface AccountFallbackEntry {
+  accountId: string;
+  accountName: string;
+}
+
+export interface AccountListDiagnostics {
+  accounts: MailAccountInfo[];
+  error: string | null;
+}
+
+async function readFallbackAccountEntries(): Promise<AccountFallbackEntry[]> {
+  const rawKeys = await store.emails.orderBy("accountId").uniqueKeys();
+  const accountIds = [...new Set(rawKeys.filter((key): key is string => typeof key === "string" && key.length > 0))];
+  return Promise.all(accountIds.map(async (accountId) => {
+    const sample = await store.emails.where("accountId").equals(accountId).first();
+    return { accountId, accountName: sample?.accountName ?? accountId };
+  }));
+}
+
+export async function listAvailableAccountsWithDiagnostics(): Promise<AccountListDiagnostics> {
+  let adapterError: string | null = null;
+  let adapterAccounts: MailAccountInfo[] = [];
+  try {
+    adapterAccounts = await windowedAdapter.listAccounts();
+  } catch (error) {
+    adapterError = error instanceof Error ? error.message : String(error);
+    adapterAccounts = [];
+  }
+  if (adapterAccounts.length === 0 && adapterError === null && baseAdapter instanceof ThunderbirdAdapter) {
+    const lastError = baseAdapter.getLastAccountReadError();
+    if (lastError !== null && lastError.length > 0) adapterError = lastError;
+  }
+  let fallbackEntries: AccountFallbackEntry[] = [];
+  try {
+    fallbackEntries = await readFallbackAccountEntries();
+  } catch (error) {
+    if (adapterError === null) adapterError = error instanceof Error ? error.message : String(error);
+  }
+  const accounts = collectAvailableAccounts(adapterAccounts, fallbackEntries as unknown as readonly StoredEmail[]);
+  return { accounts, error: adapterError };
+}
+
 export async function listAvailableAccounts(): Promise<MailAccountInfo[]> {
-  return collectAvailableAccounts(await windowedAdapter.listAccounts(), await store.emails.toArray());
+  const result = await listAvailableAccountsWithDiagnostics();
+  return result.accounts;
 }
 export async function openEmailInClient(platformMessageId: string | undefined): Promise<boolean> {
   try { await adapter.openInClient(platformMessageId ?? ""); return true; } catch { return false; }

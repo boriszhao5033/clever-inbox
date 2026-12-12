@@ -98,6 +98,8 @@ export const uiShellEn = {
   "sync.scope.clearAll": "Clear All",
   "sync.scope.noAccounts": "No mailbox is selected. Choose at least one to continue.",
   "sync.scope.noAccountsAvailable": "No mailboxes found. Connect a mail account first.",
+  "sync.scope.loadingAccounts": "Reading mail accounts…",
+  "sync.scope.loadError": "Could not read mail accounts: {detail}",
   "sync.scope.timeRange": "Time range to import",
   "sync.scope.byYears": "Recent years",
   "sync.scope.byDate": "From a start date",

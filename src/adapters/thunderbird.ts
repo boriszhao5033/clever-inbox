@@ -2,7 +2,7 @@ import type { EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail } f
 import { computeEmailId } from "../core/cleaner";
 import { extractFullMimeData } from "./mimeExtractor";
 import {
-  asArray, collectFolders, isAbortError, matchesFolder, primaryFolderType, throwIfAborted,
+  asArray, isAbortError, matchesFolder, primaryFolderType, throwIfAborted,
   type TbAccount, type TbFolder, type TbMessageHeader, type TbMessagePage,
   type ThunderbirdAdapterOptions, type ThunderbirdMessenger,
 } from "./thunderbirdSupport";
@@ -23,8 +23,48 @@ const DEFAULT_FOLDER_TYPES: readonly string[] = ["inbox"];
 const MAX_FOLDER_PAGES = 10_000;
 const MAX_ID_CACHE_ENTRIES = 12_000;
 
+interface TbAccountsApi {
+  list(includeSubFolders?: boolean): Promise<(TbAccount | null)[] | null>;
+}
+
+type TbFolderCompat = TbFolder & {
+  path?: string | null;
+  folders?: (TbFolder | null)[] | null;
+};
+
 function globalMessenger(): ThunderbirdMessenger | undefined {
-  return (globalThis as unknown as { messenger?: ThunderbirdMessenger }).messenger;
+  const scope = globalThis as unknown as {
+    messenger?: ThunderbirdMessenger;
+    browser?: ThunderbirdMessenger;
+  };
+  return scope.messenger ?? scope.browser;
+}
+
+function folderKey(folder: TbFolder): string | undefined {
+  const id = typeof folder.id === "string" && folder.id.length > 0 ? folder.id : undefined;
+  if (id !== undefined) return id;
+  const path = (folder as TbFolderCompat).path;
+  if (typeof path === "string" && path.length > 0) return path;
+  const name = typeof folder.name === "string" && folder.name.length > 0 ? folder.name : undefined;
+  return name === undefined ? undefined : `name:${name}`;
+}
+
+function walkFolders(folders: readonly (TbFolder | null | undefined)[] | null | undefined): TbFolder[] {
+  const collected: TbFolder[] = [];
+  const seen = new Set<string>();
+  const visit = (folder: TbFolder | null | undefined): void => {
+    if (folder == null) return;
+    const key = folderKey(folder);
+    if (key !== undefined) {
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    collected.push(folder);
+    for (const child of asArray(folder.subFolders)) visit(child);
+    for (const child of asArray((folder as TbFolderCompat).folders)) visit(child);
+  };
+  for (const folder of asArray(folders)) visit(folder);
+  return collected;
 }
 
 export class ThunderbirdAdapter implements MailAdapter {
@@ -32,6 +72,7 @@ export class ThunderbirdAdapter implements MailAdapter {
   private readonly options: ThunderbirdAdapterOptions;
   private readonly idCache = new Map<string, number>();
   private readonly accountNames = new Map<string, string>();
+  private lastAccountReadError: string | null = null;
 
   constructor(options: ThunderbirdAdapterOptions = {}) {
     const messenger = options.messenger ?? globalMessenger();
@@ -40,16 +81,41 @@ export class ThunderbirdAdapter implements MailAdapter {
     this.options = options;
   }
 
+  getLastAccountReadError(): string | null {
+    return this.lastAccountReadError;
+  }
+
   async listAccounts(): Promise<MailAccountInfo[]> {
-    const result: MailAccountInfo[] = [];
-    for (const account of asArray(await this.messenger.accounts.list())) {
-      const id = typeof account.id === "string" ? account.id : "";
-      if (id.length === 0) continue;
-      const name = typeof account.name === "string" ? account.name : "";
-      this.accountNames.set(id, name);
-      result.push({ id, name: name || id });
+    this.lastAccountReadError = null;
+    try {
+      const accountsApi: TbAccountsApi | undefined = this.messenger?.accounts;
+      if (accountsApi === undefined || typeof accountsApi.list !== "function") {
+        const detail = "accounts.list is unavailable in this runtime";
+        this.lastAccountReadError = detail;
+        console.warn("[CleverInbox][ThunderbirdAdapter] listAccounts unavailable:", detail);
+        return [];
+      }
+      let raw: readonly (TbAccount | null)[] | null | undefined;
+      try {
+        raw = await accountsApi.list(false);
+      } catch {
+        raw = await accountsApi.list();
+      }
+      const result: MailAccountInfo[] = [];
+      for (const account of asArray(raw)) {
+        const id = typeof account.id === "string" ? account.id : "";
+        if (id.length === 0) continue;
+        const name = typeof account.name === "string" ? account.name : "";
+        this.accountNames.set(id, name);
+        result.push({ id, name: name || id });
+      }
+      return result;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.lastAccountReadError = detail;
+      console.warn("[CleverInbox][ThunderbirdAdapter] listAccounts failed:", detail);
+      return [];
     }
-    return result;
   }
 
   async listNew(cursors: EmailCursor[], limitPerAccount?: number): Promise<EmailMeta[]> {
@@ -75,7 +141,8 @@ export class ThunderbirdAdapter implements MailAdapter {
     const includedAccounts = this.options.getIncludedAccountIds ? await this.options.getIncludedAccountIds() : undefined;
     const includedSet = includedAccounts == null ? null : new Set(includedAccounts);
     const result: EmailMeta[] = [];
-    for (const account of asArray(await this.messenger.accounts.list())) {
+    const accounts = await this.fetchAccounts(this.messenger.folders?.query === undefined);
+    for (const account of accounts) {
       throwIfAborted(signal);
       const accountId = account.id ?? "";
       if (includedSet !== null && !includedSet.has(accountId)) continue;
@@ -160,19 +227,86 @@ export class ThunderbirdAdapter implements MailAdapter {
     await this.messenger.messageDisplay.open({ messageId: numericId, active: true });
   }
 
+  private async fetchAccounts(preferFullTree: boolean): Promise<readonly TbAccount[]> {
+    const accountsApi: TbAccountsApi | undefined = this.messenger?.accounts;
+    if (accountsApi === undefined || typeof accountsApi.list !== "function") return [];
+    if (preferFullTree) {
+      try {
+        return asArray(await accountsApi.list());
+      } catch {
+        try {
+          return asArray(await accountsApi.list(false));
+        } catch {
+          return [];
+        }
+      }
+    }
+    try {
+      return asArray(await accountsApi.list(false));
+    } catch {
+      try {
+        return asArray(await accountsApi.list());
+      } catch {
+        return [];
+      }
+    }
+  }
+
+  private async accountFoldersOf(account: TbAccount): Promise<readonly TbFolder[]> {
+    const merged = [...asArray(account.folders), ...asArray(account.rootFolder?.subFolders)];
+    const walked = walkFolders(merged);
+    if (walked.length > 0) return walked;
+    const rootId = typeof account.rootFolder?.id === "string" && account.rootFolder.id.length > 0 ? account.rootFolder.id : undefined;
+    if (rootId !== undefined) {
+      try {
+        const fetched = await this.messenger.folders?.getSubFolders?.(rootId, true);
+        const fetchedWalked = walkFolders(fetched);
+        if (fetchedWalked.length > 0) return fetchedWalked;
+      } catch {
+      }
+    }
+    return [];
+  }
+
+  private async reloadAccountFolders(account: TbAccount): Promise<readonly TbFolder[]> {
+    const accountId = typeof account.id === "string" ? account.id : "";
+    const accountsApi: TbAccountsApi | undefined = this.messenger?.accounts;
+    if (accountsApi === undefined || typeof accountsApi.list !== "function") return [];
+    const attempts: Array<() => Promise<(TbAccount | null)[] | null>> = [
+      () => accountsApi.list(true),
+      () => accountsApi.list(),
+    ];
+    for (const attempt of attempts) {
+      try {
+        const refreshed = asArray(await attempt());
+        const match = refreshed.find((candidate) => (typeof candidate.id === "string" ? candidate.id : "") === accountId);
+        if (match === undefined) continue;
+        const folders = await this.accountFoldersOf(match);
+        if (folders.length > 0) return folders;
+      } catch {
+      }
+    }
+    return [];
+  }
+
   private async findFolders(account: TbAccount, types: readonly string[]): Promise<readonly TbFolder[]> {
     if (types.length === 0) return [];
-    const queried = await this.messenger.folders?.query?.({ accountId: account.id ?? "", specialUse: types }).catch(() => undefined);
-    const queriedFolders = asArray(queried);
-    if (queriedFolders.length > 0) return queriedFolders;
-    const root = account.rootFolder;
-    const nested = collectFolders(root?.subFolders);
-    if (nested.length > 0) return nested;
-    const rootId = typeof root?.id === "string" && root.id.length > 0 ? root.id : undefined;
-    const fetched = rootId === undefined ? undefined : await this.messenger.folders?.getSubFolders?.(rootId, true).catch(() => undefined);
-    const fetchedFolders = asArray(fetched);
-    if (fetchedFolders.length > 0) return collectFolders(fetchedFolders);
-    return asArray(account.folders);
+    const query = this.messenger.folders?.query;
+    if (query !== undefined) {
+      let queried: TbFolder[] = [];
+      try {
+        queried = walkFolders(asArray(await query({ accountId: account.id ?? "", specialUse: types })));
+      } catch {
+        queried = [];
+      }
+      if (queried.length > 0) return queried;
+      const localQueried = await this.accountFoldersOf(account);
+      if (localQueried.length > 0) return localQueried;
+      return await this.reloadAccountFolders(account);
+    }
+    const local = await this.accountFoldersOf(account);
+    if (local.length > 0) return local;
+    return await this.reloadAccountFolders(account);
   }
 
   private async scanFolder(

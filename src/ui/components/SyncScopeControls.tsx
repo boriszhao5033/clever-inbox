@@ -1,3 +1,4 @@
+import { Loader } from "lucide-react";
 import { uiT, type LocaleCode, type MailAccountInfo } from "../../index";
 
 export type SyncScopeMode = "years" | "date";
@@ -81,6 +82,8 @@ export interface SyncScopeControlsProps {
   onChange(next: SyncScopeValue): void;
   tier: ScopeWarningTier;
   showFirstImportNotice: boolean;
+  loading?: boolean;
+  loadError?: string | null;
 }
 
 const YEARS_PRESETS = [1, 2, 5, 10] as const;
@@ -91,8 +94,9 @@ const inputClass = "w-24 rounded-sm border border-[var(--ci-border-default)] bg-
 const labelClass = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 export function SyncScopeControls(props: SyncScopeControlsProps) {
-  const { locale, accounts, selectedAccountIds, onToggleAccount, onSelectAll, onClearAll, value, onChange, tier, showFirstImportNotice } = props;
+  const { locale, accounts, selectedAccountIds, onToggleAccount, onSelectAll, onClearAll, value, onChange, tier, showFirstImportNotice, loading, loadError } = props;
   const bounds = dateInputBounds();
+  const isLoading = loading === true;
 
   return (
     <div className="space-y-3">
@@ -100,12 +104,24 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
         <div className="flex items-center justify-between gap-2">
           <span className={labelClass}>{uiT(locale, "sync.scope.accounts")}</span>
           <div className="flex gap-1">
-            <button type="button" onClick={onSelectAll} className={`${chipBase} ${chipIdle}`}>{uiT(locale, "sync.scope.selectAll")}</button>
-            <button type="button" onClick={onClearAll} className={`${chipBase} ${chipIdle}`}>{uiT(locale, "sync.scope.clearAll")}</button>
+            <button type="button" disabled={isLoading} onClick={onSelectAll} className={`${chipBase} ${chipIdle} disabled:cursor-not-allowed disabled:opacity-50`}>{uiT(locale, "sync.scope.selectAll")}</button>
+            <button type="button" disabled={isLoading} onClick={onClearAll} className={`${chipBase} ${chipIdle} disabled:cursor-not-allowed disabled:opacity-50`}>{uiT(locale, "sync.scope.clearAll")}</button>
           </div>
         </div>
-        {accounts.length === 0 ? (
-          <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "sync.scope.noAccountsAvailable")}</p>
+        {isLoading ? (
+          <p data-testid="sync-scope-loading" className="mt-1 flex items-center gap-1 text-[11px] text-[var(--ci-text-muted)]">
+            <Loader size={12} className="animate-spin" />
+            <span>{uiT(locale, "sync.scope.loadingAccounts")}</span>
+          </p>
+        ) : accounts.length === 0 ? (
+          loadError !== undefined && loadError !== null && loadError.length > 0 ? (
+            <div data-testid="sync-scope-error" className="mt-1 space-y-0.5 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-2 py-1 text-[11px] text-[var(--ci-danger-text)]">
+              <p>{uiT(locale, "sync.scope.noAccountsAvailable")}</p>
+              <p>{uiT(locale, "sync.scope.loadError", { detail: loadError })}</p>
+            </div>
+          ) : (
+            <p className="mt-1 text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "sync.scope.noAccountsAvailable")}</p>
+          )
         ) : (
           <ul className="mt-1 max-h-36 space-y-0.5 overflow-y-auto pr-1">
             {accounts.map((account) => (
@@ -118,7 +134,7 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
             ))}
           </ul>
         )}
-        {selectedAccountIds.length === 0 ? (
+        {!isLoading && accounts.length > 0 && selectedAccountIds.length === 0 ? (
           <p className="mt-1 text-[11px] text-[var(--ci-warn-text)] ">{uiT(locale, "sync.scope.noAccounts")}</p>
         ) : null}
       </div>

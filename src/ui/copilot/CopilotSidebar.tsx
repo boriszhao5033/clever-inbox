@@ -1,18 +1,18 @@
-﻿import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent, UIEvent as ReactUIEvent, WheelEvent as ReactWheelEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent, UIEvent as ReactUIEvent, WheelEvent as ReactWheelEvent } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { BookOpen, CircleStop, PanelRightClose, Plus, Send } from "lucide-react";
 import { uiT } from "../../index";
 import type { LocaleCode, StoredEmail, UiKey } from "../../index";
 import { deleteChatSessionWithDeltas } from "../services/chatDeltaService";
-import { classifyCopilotError, COPILOT_WATCHDOG_MS, withCopilotWatchdog } from "../services/copilotRuntime";
+import { classifyCopilotError, COPILOT_WATCHDOG_MS, withCopilotWatchdog, type CopilotErrorClassification } from "../services/copilotRuntime";
 import { store } from "../services/runtime";
-import { canCompressSession, chatActions, computeSessionContextBreakdown, createTurn, findSession, useChatState } from "../state/chatStore";
+import { canCompressSession, chatActions, computeSessionContextBreakdown, createTurn, findSession, useChatState, type CopilotTurnError } from "../state/chatStore";
 import { uiActions, useUiState } from "../state/uiStore";
 import { CopilotMessageList } from "./CopilotMessageList";
 import { MemoryNotepadModal } from "./MemoryNotepadModal";
 import { buildViewportBadge, MAX_SELECTED_BODY_CHARS } from "./copilotContext";
-import { COPILOT_TIMEOUT_MS, compressCopilotSession, runCopilotTurn } from "./copilotTools";
+import { COPILOT_TIMEOUT_MS, compressCopilotSession, resolveCopilotSlotModelName, runCopilotTurn } from "./copilotTools";
 export interface CopilotSidebarProps {
   locale: LocaleCode;
   onCollapse?: () => void;
@@ -35,18 +35,36 @@ const PRIMARY = "ci-btn ci-btn-primary ci-btn-sm disabled:cursor-not-allowed dis
 const STOP = "ci-btn ci-btn-danger ci-btn-sm";
 const CHIP = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
 const FIELD = "ci-input w-full resize-none";
+function toTurnError(classification: CopilotErrorClassification, retryPrompt: string): CopilotTurnError {
+  return {
+    code: classification.code,
+    title: classification.title,
+    summary: classification.summary,
+    suggestion: classification.suggestion,
+    retryPrompt,
+    ...(classification.canOpenSettings === undefined ? {} : { canOpenSettings: classification.canOpenSettings }),
+    ...(classification.retryable === undefined ? {} : { retryable: classification.retryable }),
+    ...(classification.slotName === undefined ? {} : { slotName: classification.slotName }),
+    ...(classification.slotLabel === undefined ? {} : { slotLabel: classification.slotLabel }),
+    ...(classification.modelName === undefined ? {} : { modelName: classification.modelName }),
+    ...(classification.status === undefined ? {} : { status: classification.status }),
+  };
+}
 export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHDOG_MS }: CopilotSidebarProps) {
   const chat = useChatState();
   const uiState = useUiState();
   const [input, setInput] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [isPinnedToBottom, setIsPinnedToBottom] = useState(true);
-  const [hasNewReplyBelow, setHasNewReplyBelow] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [hasUnreadWhileUnpinned, setHasUnreadWhileUnpinned] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const isPinnedRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-  const lastTouchYRef = useRef<number | null>(null);
+  const isPinnedToBottomRef = useRef(true);
+  const touchStartYRef = useRef<number | null>(null);
+  const scrollbarDragStartYRef = useRef<number | null>(null);
+  const scrollbarGestureCleanupRef = useRef<(() => void) | null>(null);
+  const lastContentHeightRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const userStoppedRef = useRef(false);
   const runIdRef = useRef(0);
@@ -55,63 +73,118 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
   const submitRef = useRef<(prompt: string) => void>(() => undefined);
   const session = chat.sessions.find((entry) => entry.id === chat.activeSessionId) ?? chat.sessions[0];
   const busy = chat.isSending || chat.isCompacting;
-  function pinToBottom(): void {
-    isPinnedRef.current = true;
-    setIsPinnedToBottom(true);
-    setHasNewReplyBelow(false);
+  const activeSessionId = chat.activeSessionId ?? session?.id ?? "";
+  const turns = session?.turns ?? [];
+  const turnsCount = turns.length;
+  const lastTurnContentLength = turns[turns.length - 1]?.content.length ?? 0;
+  let proposalSignature = "";
+  let tracesCount = 0;
+  let hasError = false;
+  for (const turn of turns) {
+    if (turn.error !== undefined) hasError = true;
+    tracesCount += turn.traces?.length ?? 0;
+    for (const proposal of turn.proposals ?? []) proposalSignature += `${proposal.id}:${proposal.status};`;
+  }
+  function setPinnedState(pinned: boolean): void {
+    if (isPinnedToBottomRef.current === pinned) return;
+    isPinnedToBottomRef.current = pinned;
+    setIsPinnedToBottom(pinned);
+  }
+  function syncScrollToBottom(): void {
+    setPinnedState(true);
+    setShowScrollToBottom(false);
+    setHasUnreadWhileUnpinned(false);
     const container = scrollRef.current;
     if (container === null) return;
     container.scrollTop = container.scrollHeight;
-    lastScrollTopRef.current = container.scrollTop;
+    lastContentHeightRef.current = container.scrollHeight;
   }
-  function unpinFromBottom(): void {
-    if (!isPinnedRef.current) return;
-    isPinnedRef.current = false;
+  function unpinFromUserGesture(): void {
+    if (!isPinnedToBottomRef.current) return;
+    isPinnedToBottomRef.current = false;
     setIsPinnedToBottom(false);
+    setShowScrollToBottom(true);
+  }
+  function detachScrollbarGesture(): void {
+    scrollbarGestureCleanupRef.current?.();
+    scrollbarGestureCleanupRef.current = null;
+    scrollbarDragStartYRef.current = null;
+  }
+  function beginScrollbarGesture(clientY: number): void {
+    detachScrollbarGesture();
+    scrollbarDragStartYRef.current = clientY;
+    const handleMove = (moveEvent: MouseEvent | PointerEvent): void => {
+      const startY = scrollbarDragStartYRef.current;
+      const container = scrollRef.current;
+      if (startY === null || container === null) return;
+      const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
+      if (moveEvent.clientY < startY - 2 || distance > 48) unpinFromUserGesture();
+    };
+    const handleUp = (): void => { detachScrollbarGesture(); };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("mouseup", handleUp);
+    scrollbarGestureCleanupRef.current = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }
+  function isScrollbarHit(target: EventTarget | null, container: HTMLDivElement, clientX: number): boolean {
+    const rect = container.getBoundingClientRect();
+    const nativeOverflow = container.offsetWidth > container.clientWidth && clientX >= rect.left + container.clientWidth;
+    const edgeHit = rect.width > 0 && clientX >= rect.right - 18 && target === container;
+    return nativeOverflow || edgeHit;
   }
   function scrollToBottomSmooth(): void {
     const container = scrollRef.current;
-    if (container === null) return;
-    const top = container.scrollHeight;
-    if (typeof container.scrollTo === "function") {
-      try { container.scrollTo({ top, behavior: "smooth" }); } catch { container.scrollTop = top; }
+    if (container !== null) {
+      const top = container.scrollHeight;
+      if (typeof container.scrollTo === "function") {
+        try { container.scrollTo({ top, behavior: "smooth" }); } catch { container.scrollTop = top; }
+      }
+      container.scrollTop = top;
     }
-    container.scrollTop = top;
-    pinToBottom();
+    syncScrollToBottom();
   }
   function handleScroll(event: ReactUIEvent<HTMLDivElement>): void {
     const container = event.currentTarget;
     const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
     if (distance <= 48) {
-      if (!isPinnedRef.current) {
-        isPinnedRef.current = true;
-        setIsPinnedToBottom(true);
-        setHasNewReplyBelow(false);
-      }
-    } else if (container.scrollTop < lastScrollTopRef.current - 2) {
-      unpinFromBottom();
+      setPinnedState(true);
+      setShowScrollToBottom(false);
+      setHasUnreadWhileUnpinned(false);
+      lastContentHeightRef.current = container.scrollHeight;
     }
-    lastScrollTopRef.current = container.scrollTop;
   }
   function handleWheel(event: ReactWheelEvent<HTMLDivElement>): void {
-    if (event.deltaY < 0) unpinFromBottom();
+    if (event.deltaY < 0) unpinFromUserGesture();
   }
   function handleTouchStart(event: ReactTouchEvent<HTMLDivElement>): void {
-    lastTouchYRef.current = event.touches[0]?.clientY ?? null;
+    touchStartYRef.current = event.touches[0]?.clientY ?? null;
   }
   function handleTouchMove(event: ReactTouchEvent<HTMLDivElement>): void {
-    const currentY = event.touches[0]?.clientY ?? null;
-    if (currentY !== null && lastTouchYRef.current !== null && currentY > lastTouchYRef.current) unpinFromBottom();
-    lastTouchYRef.current = currentY;
+    const currentY = event.touches[0]?.clientY;
+    const startY = touchStartYRef.current;
+    if (currentY === undefined || startY === null) return;
+    if (currentY - startY > 6) unpinFromUserGesture();
   }
   function handleScrollKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
-    if (event.key === "PageUp" || event.key === "ArrowUp" || event.key === "Home") unpinFromBottom();
+    if (event.key !== "ArrowUp" && event.key !== "PageUp" && event.key !== "Home") return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    unpinFromUserGesture();
   }
-  function handleScrollPointerDown(_event: ReactPointerEvent<HTMLDivElement>): void {
-    lastScrollTopRef.current = scrollRef.current?.scrollTop ?? lastScrollTopRef.current;
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (isScrollbarHit(event.target, event.currentTarget, event.clientX)) beginScrollbarGesture(event.clientY);
+  }
+  function handleMouseDown(event: ReactMouseEvent<HTMLDivElement>): void {
+    if (isScrollbarHit(event.target, event.currentTarget, event.clientX)) beginScrollbarGesture(event.clientY);
   }
   function switchToSession(id: string): void {
-    pinToBottom();
+    syncScrollToBottom();
     chatActions.switchSession(id);
   }
   const selectedEmailId = uiState.viewportContext.selected_email_id;
@@ -140,27 +213,57 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
     window.addEventListener("ci:copilot-prefill", handlePrefill);
     return () => window.removeEventListener("ci:copilot-prefill", handlePrefill);
   }, []);
+  const previousSessionIdRef = useRef(activeSessionId);
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (container === null) return;
+    if (previousSessionIdRef.current !== activeSessionId) {
+      previousSessionIdRef.current = activeSessionId;
+      isPinnedToBottomRef.current = true;
+      setIsPinnedToBottom(true);
+      setShowScrollToBottom(false);
+      setHasUnreadWhileUnpinned(false);
+      lastContentHeightRef.current = 0;
+    }
+    if (isPinnedToBottomRef.current) {
+      container.scrollTop = container.scrollHeight;
+      lastContentHeightRef.current = container.scrollHeight;
+      return;
+    }
+    const height = container.scrollHeight;
+    if (height > lastContentHeightRef.current) {
+      setShowScrollToBottom(true);
+      setHasUnreadWhileUnpinned(true);
+    }
+    lastContentHeightRef.current = height;
+  }, [activeSessionId, turnsCount, lastTurnContentLength, proposalSignature, tracesCount, hasError, chat.copilotStage]);
   useEffect(() => {
     const container = scrollRef.current;
     if (container === null) return undefined;
-    const check = (): void => {
-      const node = scrollRef.current;
-      if (node === null) return;
-      if (isPinnedRef.current) {
-        node.scrollTop = node.scrollHeight;
-        lastScrollTopRef.current = node.scrollTop;
-      } else {
-        setHasNewReplyBelow(true);
+    const settle = (): void => {
+      const element = scrollRef.current;
+      if (element === null) return;
+      if (isPinnedToBottomRef.current) {
+        element.scrollTop = element.scrollHeight;
+        lastContentHeightRef.current = element.scrollHeight;
+        return;
       }
+      const height = element.scrollHeight;
+      if (height > lastContentHeightRef.current) {
+        setShowScrollToBottom(true);
+        setHasUnreadWhileUnpinned(true);
+      }
+      lastContentHeightRef.current = height;
     };
-    check();
+    settle();
     if (typeof ResizeObserver === "undefined") return undefined;
     const target = contentRef.current;
     if (target === null) return undefined;
-    const observer = new ResizeObserver(() => { check(); });
+    const observer = new ResizeObserver(() => { settle(); });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [chat.activeSessionId, chat.sessions, chat.isSending, chat.copilotStage, chat.isCompacting]);  async function submit(prompt: string, clearInput = true): Promise<void> {
+  }, [activeSessionId]);
+  useEffect(() => () => { detachScrollbarGesture(); }, []);  async function submit(prompt: string, clearInput = true): Promise<void> {
     if (session === undefined || busy || prompt.trim().length === 0) return;
     const trimmedPrompt = prompt.trim();
     const runId = runIdRef.current + 1;
@@ -170,7 +273,7 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
     userStoppedRef.current = false;
     chatActions.setSending(true);
     if (clearInput) setInput("");
-    pinToBottom();
+    syncScrollToBottom();
     const timer = setTimeout(() => controller.abort(), COPILOT_TIMEOUT_MS);
     timerRef.current = timer;
     try {
@@ -187,16 +290,11 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
       const alreadyReported = last !== undefined && last.error !== undefined && last.content.trim().length === 0 && last.error.retryPrompt === trimmedPrompt && last.createdAt >= lastUserAt;
       if (!alreadyReported) {
         console.error("[CleverInbox Copilot]", err);
-        const classification = classifyCopilotError(err, locale);
+        const modelName = await resolveCopilotSlotModelName("chat");
+        const classification = classifyCopilotError(err, locale, { slotName: "chat", ...(modelName === undefined ? {} : { modelName }) });
         chatActions.appendTurn(session.id, createTurn("assistant", "", {
           createdAt: Date.now(),
-          error: {
-            code: classification.code,
-            title: classification.title,
-            summary: classification.summary,
-            suggestion: classification.suggestion,
-            retryPrompt: trimmedPrompt,
-          },
+          error: toTurnError(classification, trimmedPrompt),
         }));
       }
     } finally {
@@ -217,11 +315,18 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
     const controller = new AbortController();
     controllerRef.current = controller;
     chatActions.setCompacting(true);
+    chatActions.setCompactionError(null);
     const timer = setTimeout(() => controller.abort(), COPILOT_TIMEOUT_MS);
     timerRef.current = timer;
     try {
-      await compressCopilotSession(session.id, locale, controller.signal);
-    } catch { return; } finally {
+      await withCopilotWatchdog(() => compressCopilotSession(session.id, locale, controller.signal), watchdogMs, () => controller.abort());
+    } catch (err) {
+      if (runIdRef.current !== runId || userStoppedRef.current) return;
+      console.error("[CleverInbox Copilot]", err);
+      const modelName = await resolveCopilotSlotModelName("config_optimize");
+      const classification = classifyCopilotError(err, locale, { slotName: "config_optimize", ...(modelName === undefined ? {} : { modelName }) });
+      chatActions.setCompactionError(toTurnError(classification, ""));
+    } finally {
       clearTimeout(timer);
       if (timerRef.current === timer) timerRef.current = null;
       if (runIdRef.current === runId) {
@@ -303,25 +408,58 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
           <div
             ref={scrollRef}
             data-testid="copilot-message-scroll"
+            data-pinned={isPinnedToBottom ? "true" : "false"}
             onScroll={handleScroll}
             onWheel={handleWheel}
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onKeyDown={handleScrollKeyDown}
-            onPointerDown={handleScrollPointerDown}
+            onPointerDown={handlePointerDown}
+            onMouseDown={handleMouseDown}
             tabIndex={0}
             className="h-full overflow-y-auto ci-scroll p-3"
           >
             <CopilotMessageList locale={locale} session={session} busy={busy} stage={chat.copilotStage} contentRef={contentRef} onRetry={(retryPrompt) => { void submit(retryPrompt, false); }} />
           </div>
-          {!isPinnedToBottom && (hasNewReplyBelow || busy) ? (
-            <button type="button" data-testid="copilot-scroll-to-bottom-btn" onClick={scrollToBottomSmooth} className="ci-scroll-pill absolute bottom-2 left-1/2 -translate-x-1/2">
-              {hasNewReplyBelow ? uiT(locale, "copilot.scrollToBottomNew") : uiT(locale, "copilot.scrollToBottom")}
+          {!isPinnedToBottom && showScrollToBottom ? (
+            <button type="button" data-testid="copilot-scroll-to-bottom" onClick={scrollToBottomSmooth} className="ci-scroll-pill absolute bottom-2 left-1/2 -translate-x-1/2">
+              {hasUnreadWhileUnpinned ? uiT(locale, "copilot.scrollToBottomNew") : uiT(locale, "copilot.scrollToBottom")}
             </button>
           ) : null}
         </div>
-        <div className="flex shrink-0 flex-wrap gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
-          {QUICK_ACTIONS.map((action) => (
+        {chat.sessionCompactionError !== null ? (
+          <div data-testid="copilot-compaction-error-card" className="shrink-0 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
+            <div className="rounded border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] p-2 text-[11px] leading-4 text-[var(--ci-danger-text)]">
+              <p className="font-semibold">{chat.sessionCompactionError.title !== undefined && chat.sessionCompactionError.title.length > 0 ? chat.sessionCompactionError.title : uiT(locale, "copilot.compactionErrorTitle")}</p>
+              <p className="mt-0.5 whitespace-pre-wrap">{chat.sessionCompactionError.summary}</p>
+              {chat.sessionCompactionError.suggestion !== undefined && chat.sessionCompactionError.suggestion.length > 0 ? (
+                <p className="mt-0.5 text-[var(--ci-text-secondary)]">
+                  <span className="font-medium">{uiT(locale, "copilot.compactionErrorSuggestionLabel")}: </span>
+                  {chat.sessionCompactionError.suggestion}
+                </p>
+              ) : null}
+              {chat.sessionCompactionError.slotLabel !== undefined || chat.sessionCompactionError.modelName !== undefined ? (
+                <p className="mt-1 font-medium">
+                  {uiT(locale, "copilot.errorSlotLine", { slot: chat.sessionCompactionError.slotLabel ?? "-", model: chat.sessionCompactionError.modelName ?? "-" })}
+                </p>
+              ) : null}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              <button type="button" data-testid="copilot-compaction-retry" disabled={busy} onClick={() => { void compress(); }} className={BUTTON}>
+                {uiT(locale, "copilot.compactionErrorRetry")}
+              </button>
+              {chat.sessionCompactionError.canOpenSettings === true ? (
+                <button type="button" data-testid="copilot-compaction-open-settings" onClick={() => uiActions.setActivePage("settings")} className={BUTTON}>
+                  {uiT(locale, "copilot.errorOpenSettings")}
+                </button>
+              ) : null}
+              <button type="button" data-testid="copilot-compaction-close" onClick={() => chatActions.setCompactionError(null)} className={BUTTON}>
+                {uiT(locale, "copilot.compactionErrorClose")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        <div className="flex shrink-0 flex-wrap gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">          {QUICK_ACTIONS.map((action) => (
             <button key={action.key} type="button" disabled={busy} onClick={() => { void submit(action.prompt); }} className={CHIP}>{uiT(locale, action.key)}</button>
           ))}
         </div>

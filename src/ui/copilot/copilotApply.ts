@@ -1,10 +1,12 @@
 import { MAX_EVENT_CHAIN_NODES, PROMPT_STAGE_IDS, computeScopedEventChainInverseDelta, inspectAndCleanStoreTags, isCanonicalEventStage, isEventChainNodeLimitError, normalizeTopicKey, sanitizeEditableDirective, sanitizeEmailTags, uiT } from "../../index";
-import type { CanonicalEventStage, EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, ExtractedItem, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig, ScopedEventChainInverseDelta } from "../../index";
+import type { CanonicalEventStage, CleanupTombstoneRecord, EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, ExtractedItem, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig, ScopedEventChainInverseDelta, SlotName } from "../../index";
+import type { DeletedEventChainsSnapshot } from "../services/eventChainService";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, readLastReportTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store, writeLastReportTs } from "../services/runtime";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "../services/runtimeSupport";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
-import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
+import { chatActions, findSession, type CopilotTurnError, type ToolProposal } from "../state/chatStore";
+import { classifyCopilotError, COPILOT_ACTION_WATCHDOG_MS, CopilotWatchdogTimeoutError } from "../services/copilotRuntime";
 import { applyEmailLockedModification, getEmailOverride, getOverridesSnapshot, pruneOrphanOverrides, releaseEmailLockedModification, type EmailLockedModificationChanges } from "../state/manualOverrideStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { acknowledgeRadarEntries, getDismissedRadarIds, restoreRadarEntries } from "../state/radarStore";
@@ -19,6 +21,107 @@ const inFlightProposalIds = new Set<string>();
 
 export const LARGE_BATCH_WARNING_THRESHOLD = 50;
 export const BATCH_APPLY_CHUNK_SIZE = 80;
+export const DELETE_CHAINS_CHUNK_SIZE = 80;
+
+export function runWithHeartbeatWatchdog<T>(
+  work: (heartbeat: () => void) => Promise<T>,
+  timeoutMs: number = COPILOT_ACTION_WATCHDOG_MS,
+): Promise<T> {
+  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : COPILOT_ACTION_WATCHDOG_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let settled = false;
+  let rejectTimeout: ((reason: unknown) => void) | null = null;
+  const arm = (): void => {
+    if (settled) return;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      rejectTimeout?.(new CopilotWatchdogTimeoutError(effectiveTimeout));
+    }, effectiveTimeout);
+  };
+  const timeoutPromise = new Promise<T>((_resolve, reject) => {
+    rejectTimeout = reject;
+  });
+  arm();
+  return Promise.race([work(arm), timeoutPromise]).finally(() => {
+    settled = true;
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
+function mergeDeletedSnapshots(
+  previous: DeletedEventChainsSnapshot | null,
+  next: DeletedEventChainsSnapshot,
+): DeletedEventChainsSnapshot {
+  if (previous === null) return next;
+  return {
+    deletedChains: [...previous.deletedChains, ...next.deletedChains],
+    deletedNodes: [...previous.deletedNodes, ...next.deletedNodes],
+    previousSuppressions: [...previous.previousSuppressions, ...next.previousSuppressions],
+    addedSuppressionIds: [...new Set([...previous.addedSuppressionIds, ...next.addedSuppressionIds])],
+    affectedItemFlags: [...previous.affectedItemFlags, ...next.affectedItemFlags],
+  };
+}
+
+async function reportChunkedProgress(options: BatchApplyOptions, total: number): Promise<void> {
+  if (total <= DELETE_CHAINS_CHUNK_SIZE) return;
+  for (let done = DELETE_CHAINS_CHUNK_SIZE; done < total; done += DELETE_CHAINS_CHUNK_SIZE) {
+    options.onProgress?.(Math.min(done, total), total);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+function proposalChainOperationCount(proposal: ToolProposal): number {
+  const operations = proposal.payload["operations"];
+  if (!Array.isArray(operations)) return 0;
+  let total = 0;
+  for (const operation of operations) {
+    if (!isRecord(operation) || asString(operation["action"]) !== "delete_chains") continue;
+    total += Math.max(stringList(operation["resolvedChainIds"]).length, stringList(operation["chainIds"]).length);
+  }
+  return total;
+}
+
+function proposalSlotName(proposal: ToolProposal): SlotName | undefined {
+  if (proposal.tool === "generate_custom_report") return "tier3";
+  if (proposal.tool === "propose_data_repair") return "data_repair";
+  if (proposal.tool === "organize_project_table") return "table_organize";
+  if (proposal.tool === "propose_rule_patch") return "rule_plan";
+  if (proposal.tool === "propose_prompt_update") return "config_optimize";
+  return undefined;
+}
+
+function diagnosticOf(error: unknown, locale: LocaleCode, proposal: ToolProposal): CopilotTurnError {
+  const slotName = proposalSlotName(proposal);
+  const classified = classifyCopilotError(error, locale, slotName === undefined ? undefined : { slotName });
+  return {
+    code: classified.code,
+    title: classified.title,
+    summary: classified.summary,
+    suggestion: classified.suggestion,
+    retryPrompt: proposal.summary,
+    ...(classified.canOpenSettings === undefined ? {} : { canOpenSettings: classified.canOpenSettings }),
+    ...(classified.retryable === undefined ? {} : { retryable: classified.retryable }),
+    ...(classified.slotName === undefined ? {} : { slotName: classified.slotName }),
+    ...(classified.slotLabel === undefined ? {} : { slotLabel: classified.slotLabel }),
+    ...(classified.modelName === undefined ? {} : { modelName: classified.modelName }),
+    ...(classified.status === undefined ? {} : { status: classified.status }),
+  };
+}
+
+function projectComparable(project: TrackedProject): string {
+  return JSON.stringify({
+    name: project.name,
+    setName: project.setName ?? null,
+    description: project.description ?? null,
+    keywordFilters: project.keywordFilters,
+    linkedRuleIds: project.linkedRuleIds,
+    color: project.color ?? null,
+    manualStage: project.manualStage ?? null,
+    manualStatusLabel: project.manualStatusLabel ?? null,
+  });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -312,7 +415,27 @@ async function applyCleanup(
     });
   }
   if (deltaId !== null) await store.putCleanupRecycleSnapshot({ ...recycle, deltaId });
-  const result = await executeLocalCleanup({ filter, explicitEmailIds, mode, source: "ai" });
+  const total = targetIds.length;
+  options.onProgress?.(0, total);
+  const aggregate = { deletedEmails: 0, deletedItems: 0, tombstonesWritten: 0 };
+  if (targetIds.length > 200) {
+    for (let index = 0; index < targetIds.length; index += 200) {
+      const chunk = targetIds.slice(index, index + 200);
+      const partial = await executeLocalCleanup({ filter, explicitEmailIds: chunk, mode, source: "ai", stopRunningJobs: index === 0 });
+      aggregate.deletedEmails += partial.deletedEmails;
+      aggregate.deletedItems += partial.deletedItems;
+      aggregate.tombstonesWritten += partial.tombstonesWritten;
+      options.onProgress?.(Math.min(index + chunk.length, total), total);
+      if (index + chunk.length < targetIds.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } else {
+    const partial = await executeLocalCleanup({ filter, explicitEmailIds, mode, source: "ai" });
+    aggregate.deletedEmails = partial.deletedEmails;
+    aggregate.deletedItems = partial.deletedItems;
+    aggregate.tombstonesWritten = partial.tombstonesWritten;
+    options.onProgress?.(total, total);
+  }
+  const result = aggregate;
   deleteProposalSnapshot(proposal.id);
   const resultNote = result.deletedEmails === 0
     ? uiT(locale, "tool.cleanupAppliedZero")
@@ -346,6 +469,7 @@ export interface ApplyProposalOptions {
 export interface BatchApplyOptions {
   onProgress?: (done: number, total: number) => void;
   watchdogMs?: number;
+  locale?: LocaleCode;
 }
 
 async function recordProposalDelta(input: RecordChatTurnDeltaInput): Promise<string | null> {
@@ -425,6 +549,9 @@ export function estimateProposalAffectedCount(proposal: ToolProposal): number {
       const action = asString(operation["action"]);
       if (action === "delete_chains") total += Math.max(stringList(operation["resolvedChainIds"]).length, stringList(operation["chainIds"]).length, 1);
       else if (action === "batch_remove_nodes") total += Math.max(stringList(operation["nodeIds"]).length, 1);
+      else if (action === "bind_emails" || action === "unbind_emails") total += Math.max(stringList(operation["emailIds"]).length, 1);
+      else if (action === "clean_junk_chains") total += Math.max(asNumber(operation["junkCount"]) ?? 0, 1);
+      else if (action === "merge_chains") total += Math.max(stringList(operation["sourceChainIds"]).length + 1, 1);
       else total += 1;
     }
     return Math.max(1, total);
@@ -438,8 +565,34 @@ export function estimateProposalAffectedCount(proposal: ToolProposal): number {
     return Math.max(1, total);
   }
   if (proposal.tool === "propose_locked_edits" && Array.isArray(payload["operations"])) return Math.max(1, payload["operations"].length);
-  if (proposal.tool === "propose_local_cleanup") return Math.max(1, stringList(payload["snapshotEmailIds"]).length);
-  if (proposal.tool === "propose_workspace_maintenance") return Math.max(1, stringList(payload["emailIds"]).length, stringList(payload["reportIds"]).length);
+  if (proposal.tool === "propose_local_cleanup") return Math.max(1, asNumber(payload["emailCount"]) ?? 0);
+  if (proposal.tool === "propose_project_manage") {
+    const operationCount = Array.isArray(payload["operations"]) ? payload["operations"].length : 0;
+    return Math.max(1, operationCount, asNumber(payload["affectedEmailCount"]) ?? 0, operationCount + (asNumber(payload["detachedChainCount"]) ?? 0));
+  }
+  if (proposal.tool === "propose_data_repair") {
+    const mode = proposal.mode;
+    if (mode === "config_checkpoint_only") {
+      return Math.max(1, Array.isArray(payload["accountDateChanges"]) ? payload["accountDateChanges"].length : 0);
+    }
+    if (mode === "clean_tags_only") {
+      const removableTags = asNumber(payload["removableTagCount"]) ?? asNumber(payload["removedTags"]) ?? 0;
+      const orphanOverrides = asNumber(payload["orphanOverrideCount"]) ?? asNumber(payload["orphanOverrides"]) ?? 0;
+      return Math.max(1, removableTags + orphanOverrides);
+    }
+    return Math.max(1, asNumber(payload["candidateCount"]) ?? proposal.candidateCount ?? 0);
+  }
+  if (proposal.tool === "propose_workspace_maintenance") {
+    const action = asString(payload["action"]);
+    if (action === "remove_blocked_reimport" || action === "clear_all_blocked_reimport") return Math.max(1, asNumber(payload["tombstoneCount"]) ?? 0);
+    if (action === "delete_briefings") return Math.max(1, asNumber(payload["reportCount"]) ?? 0);
+    return 1;
+  }
+  if (proposal.tool === "propose_rule_patch") {
+    const selected = numberArray(payload["selectedOpIndices"]).length;
+    const diffs = Array.isArray(payload["diffs"]) ? payload["diffs"].length : 0;
+    return Math.max(1, selected || diffs || 1);
+  }
   if (proposal.tool === "organize_project_table") {
     const sum = stringList(payload["deleteRowIds"]).length + stringList(payload["deleteColumnKeys"]).length;
     const cells = Array.isArray(payload["updateCells"]) ? payload["updateCells"].length : 0;
@@ -448,8 +601,6 @@ export function estimateProposalAffectedCount(proposal: ToolProposal): number {
   }
   return 1;
 }
-
-
 
 function optionalProjectId(operation: Record<string, unknown>, key: string): string | null | undefined {
   const value = operation[key];
@@ -497,6 +648,13 @@ async function applyEventChainUpdate(
   const service = await import("../services/eventChainService");
   const config: RulesConfig = { ...previousConfig, global: { ...previousConfig.global } };
   const language = config.global.output_language;
+  const progressTotal = Math.max(1, estimateProposalAffectedCount(proposal));
+  let progressDone = 0;
+  let deletedSnapshot: DeletedEventChainsSnapshot | null = null;
+  const reportProgress = (delta: number): void => {
+    progressDone += delta;
+    options.onProgress?.(Math.min(progressDone, progressTotal), progressTotal);
+  };
   let applied = 0;
   let atomicError: unknown = null;
   try {
@@ -510,6 +668,7 @@ async function applyEventChainUpdate(
     if (action === "set_chain_mode") {
       const rawMode = asString(operation["mode"]).trim();
       if (rawMode !== "auto" && rawMode !== "update_only") continue;
+      if (config.global.event_chain_mode === rawMode) continue;
       config.global.event_chain_mode = rawMode;
       await store.config.put({ key: "active", config, updatedAt: Date.now() });
       applied += 1;
@@ -620,19 +779,27 @@ async function applyEventChainUpdate(
       const chainId = await resolveChainId(operation);
       const title = asString(operation["title"]).trim();
       if (chainId === null) continue;
-      if (title.length > 0) await service.renameEventChain(store, chainId, title);
-      if (typeof operation["color"] === "string") {
+      const currentChain = await store.event_chains.get(chainId);
+      const titleChanged = title.length > 0 && currentChain?.title !== title;
+      const colorChanged = typeof operation["color"] === "string" && currentChain?.color !== operation["color"];
+      if (!titleChanged && !colorChanged) continue;
+      if (titleChanged) await service.renameEventChain(store, chainId, title);
+      if (colorChanged && typeof operation["color"] === "string") {
         await service.updateEventChainMeta(store, chainId, { color: operation["color"], outputLanguage: language });
       }
-      if (title.length === 0 && typeof operation["color"] !== "string") continue;
       applied += 1;
+      reportProgress(1);
       continue;
     }
     if (action === "archive_chain") {
       const chainId = await resolveChainId(operation);
       if (chainId === null) continue;
-      await service.archiveEventChain(store, chainId, operation["archived"] !== false);
+      const archiveTarget = operation["archived"] !== false;
+      const currentChain = await store.event_chains.get(chainId);
+      if (currentChain !== undefined && (currentChain.isArchived === true) === archiveTarget) continue;
+      await service.archiveEventChain(store, chainId, archiveTarget);
       applied += 1;
+      reportProgress(1);
       continue;
     }
     if (action === "merge_chains") {
@@ -711,8 +878,13 @@ async function applyEventChainUpdate(
     if (action === "delete_chains") {
       const chainIds = stringList(operation["resolvedChainIds"]);
       if (chainIds.length === 0) continue;
-      await service.deleteEventChains(store, chainIds);
-      applied += chainIds.length;
+      for (let index = 0; index < chainIds.length; index += DELETE_CHAINS_CHUNK_SIZE) {
+        const chunk = chainIds.slice(index, index + DELETE_CHAINS_CHUNK_SIZE);
+        const snapshot = await service.deleteEventChains(store, chunk);
+        deletedSnapshot = mergeDeletedSnapshots(deletedSnapshot, snapshot);
+        applied += snapshot.deletedChains.length;
+        reportProgress(chunk.length);
+      }
       continue;
     }
     if (action === "batch_remove_nodes") {
@@ -723,13 +895,20 @@ async function applyEventChainUpdate(
       if (chain !== undefined) {
         const chainNodeIds = new Set((await store.listEventNodes(targetChainId)).map((node) => node.id));
         if (nodeIds.every((nodeId) => chainNodeIds.has(nodeId))) {
-          await service.batchRemoveNodesFromChain(store, targetChainId, nodeIds);
-          applied += 1;
+          const result = await service.batchRemoveNodesFromChain(store, targetChainId, nodeIds);
+          if (result.deletedSnapshot !== undefined) deletedSnapshot = mergeDeletedSnapshots(deletedSnapshot, result.deletedSnapshot);
+          applied += result.removedNodeCount;
+          reportProgress(result.removedNodeCount);
           continue;
         }
       }
-      for (const nodeId of nodeIds) await service.removeNodeFromChain(store, nodeId);
-      applied += 1;
+      let removedCount = 0;
+      for (const nodeId of nodeIds) {
+        await service.removeNodeFromChain(store, nodeId);
+        removedCount += 1;
+      }
+      applied += removedCount;
+      reportProgress(removedCount);
       continue;
     }
     if (action === "split_chain") {
@@ -762,11 +941,13 @@ async function applyEventChainUpdate(
     }
     if (action === "clean_junk_chains") {
       const chainIds = stringList(operation["chainIds"]);
-      await service.cleanJunkEventChains(store, chainIds.length > 0 ? chainIds : undefined);
-      applied += 1;
+      const result = await service.cleanJunkEventChains(store, chainIds.length > 0 ? chainIds : undefined);
+      applied += result.removedChainCount;
+      reportProgress(result.removedChainCount);
     }
     }
   }
+      options.onProgress?.(progressTotal, progressTotal);
       },
     );
   } catch (error) {
@@ -821,6 +1002,7 @@ async function applyEventChainUpdate(
       previousSuppressedItemSnapshots,
       previousProjects,
       previousRulesConfig: previousConfig,
+      ...(deletedSnapshot !== null ? { deletedEventChainsSnapshot: deletedSnapshot } : {}),
       scopedEventChainDelta,
     },
     resultNote: uiT(locale, "tool.eventChainOps", { count: applied }),
@@ -943,6 +1125,12 @@ async function applyProjectManage(
   const previousEventChains = await store.event_chains.toArray();
   const previousNodes = await store.event_nodes.toArray();
   const previousSuppressions = await store.listEventChainSuppressions();
+  const progressTotal = Math.max(1, estimateProposalAffectedCount(proposal));
+  let progressDone = 0;
+  const reportProgress = (delta: number): void => {
+    progressDone += delta;
+    options.onProgress?.(Math.min(progressDone, progressTotal), progressTotal);
+  };
   let applied = 0;
   for (const operation of operations) {
     const action = asString(operation["action"]);
@@ -950,7 +1138,7 @@ async function applyProjectManage(
       const manualStageRaw = operation["manualStage"];
       const manualStage = manualStageRaw === undefined ? undefined : (isCanonicalEventStage(manualStageRaw) ? manualStageRaw : null);
       const color = asString(operation["color"]).trim();
-      projectActions.createProject({
+      const created = projectActions.createProject({
         name: asString(operation["name"], "Project"),
         description: asString(operation["description"]),
         setName: asString(operation["setName"]),
@@ -960,12 +1148,18 @@ async function applyProjectManage(
         ...(manualStage !== undefined ? { manualStage } : {}),
         ...(asString(operation["manualStatusLabel"]).trim().length > 0 ? { manualStatusLabel: asString(operation["manualStatusLabel"]) } : {}),
       });
-      applied += 1;
+      const createdProject = getProjectsSnapshot().find((project) => project.id === created.id);
+      if (createdProject !== undefined && createdProject.name.trim().length > 0) applied += 1;
+      reportProgress(1);
       continue;
     }
     const projectId = asString(operation["projectId"]).trim();
-    if (projectId.length === 0) continue;
+    if (projectId.length === 0) {
+      reportProgress(1);
+      continue;
+    }
     if (action === "update_project") {
+      const beforeProject = getProjectsSnapshot().find((project) => project.id === projectId);
       const changes: Partial<Omit<TrackedProject, "id">> = {};
       const name = asString(operation["name"]).trim();
       if (name.length > 0) changes.name = name;
@@ -983,15 +1177,25 @@ async function applyProjectManage(
       }
       if (operation["manualStatusLabel"] !== undefined) changes.manualStatusLabel = asString(operation["manualStatusLabel"]);
       projectActions.updateProject(projectId, changes);
-      applied += 1;
+      const afterProject = getProjectsSnapshot().find((project) => project.id === projectId);
+      if (beforeProject !== undefined && afterProject !== undefined && projectComparable(beforeProject) !== projectComparable(afterProject)) applied += 1;
+      reportProgress(1);
       continue;
     }
     if (action === "set_project_ignored") {
-      projectActions.setProjectIgnored(projectId, operation["ignored"] !== false);
-      applied += 1;
+      const beforeProject = getProjectsSnapshot().find((project) => project.id === projectId);
+      const targetIgnored = operation["ignored"] !== false;
+      projectActions.setProjectIgnored(projectId, targetIgnored);
+      if (beforeProject !== undefined && beforeProject.isIgnored !== targetIgnored) applied += 1;
+      reportProgress(1);
       continue;
     }
     if (action === "delete_project") {
+      const beforeProject = getProjectsSnapshot().find((project) => project.id === projectId);
+      if (beforeProject === undefined) {
+        reportProgress(1);
+        continue;
+      }
       const chains = await store.event_chains.toArray();
       const detached = chains
         .filter((chain) => chain.projectId === projectId)
@@ -999,16 +1203,32 @@ async function applyProjectManage(
       if (detached.length > 0) await store.event_chains.bulkPut(detached);
       projectActions.deleteProject(projectId);
       applied += 1;
+      reportProgress(1);
       continue;
     }
     if (action === "bind_or_exclude_emails") {
+      const beforeProject = getProjectsSnapshot().find((project) => project.id === projectId);
+      const beforeIncluded = new Set(beforeProject?.includedEmailIds ?? []);
+      const beforeExcluded = new Set(beforeProject?.excludedEmailIds ?? []);
       for (const emailId of stringList(operation["includeEmailIds"])) projectActions.includeEmail(projectId, emailId);
       for (const emailId of stringList(operation["removeIncludedEmailIds"])) projectActions.removeIncludedEmail(projectId, emailId);
       for (const emailId of stringList(operation["excludeEmailIds"])) projectActions.excludeEmail(projectId, emailId);
       for (const emailId of stringList(operation["removeExcludedEmailIds"])) projectActions.removeExcludedEmail(projectId, emailId);
-      applied += 1;
+      const afterProject = getProjectsSnapshot().find((project) => project.id === projectId);
+      const afterIncluded = new Set(afterProject?.includedEmailIds ?? []);
+      const afterExcluded = new Set(afterProject?.excludedEmailIds ?? []);
+      const symmetricDifference = (left: Set<string>, right: Set<string>): number => {
+        let count = 0;
+        for (const id of left) if (!right.has(id)) count += 1;
+        for (const id of right) if (!left.has(id)) count += 1;
+        return count;
+      };
+      const changedCount = symmetricDifference(beforeIncluded, afterIncluded) + symmetricDifference(beforeExcluded, afterExcluded);
+      if (changedCount > 0) applied += 1;
+      reportProgress(1);
     }
   }
+  if (progressDone < progressTotal) options.onProgress?.(progressTotal, progressTotal);
   const afterProjects = getProjectsSnapshot();
   const createdProjectIds = afterProjects.filter((project) => !previousProjectIds.has(project.id)).map((project) => project.id);
   const involvedProjectIds = new Set<string>(createdProjectIds);
@@ -1164,11 +1384,21 @@ async function applyWorkspaceMaintenance(
         captureSyncRewinds: true,
       });
     }
-    const removed = await store.deleteTombstones(emailIds);
+    const allTombstones = await store.listTombstones();
+    const wanted = new Set(emailIds);
+    const matchedTombstones = allTombstones.filter((record) => wanted.has(record.emailId));
+    let removed = 0;
+    const total = matchedTombstones.length;
+    for (let index = 0; index < matchedTombstones.length; index += BATCH_APPLY_CHUNK_SIZE) {
+      const chunk = matchedTombstones.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
+      removed += await store.deleteTombstones(chunk.map((record) => record.emailId));
+      options.onProgress?.(Math.min(index + chunk.length, total), total);
+      if (index + chunk.length < matchedTombstones.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
     if (removed === 0) return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
     return {
       status: "applied",
-      undoData: { ...(deltaId !== null ? { deltaId } : {}), removed },
+      undoData: { ...(deltaId !== null ? { deltaId } : {}), removed, removedTombstones: matchedTombstones },
       resultNote: uiT(locale, "tool.maintenanceRemoved", { count: removed }),
     };
   }
@@ -1183,13 +1413,20 @@ async function applyWorkspaceMaintenance(
         captureSyncRewinds: true,
       });
     }
-    const before = await store.tombstones.count();
-    await store.clearAllTombstones();
-    if (before === 0) return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
+    const tombstones = await store.listTombstones();
+    const before = tombstones.length;
+    let removed = 0;
+    for (let index = 0; index < tombstones.length; index += BATCH_APPLY_CHUNK_SIZE) {
+      const chunk = tombstones.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
+      removed += await store.deleteTombstones(chunk.map((record) => record.emailId));
+      options.onProgress?.(Math.min(index + chunk.length, before), before);
+      if (index + chunk.length < tombstones.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (removed === 0) return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
     return {
       status: "applied",
-      undoData: { ...(deltaId !== null ? { deltaId } : {}), removed: before },
-      resultNote: uiT(locale, "tool.maintenanceCleared", { count: before }),
+      undoData: { ...(deltaId !== null ? { deltaId } : {}), removed, removedTombstones: tombstones },
+      resultNote: uiT(locale, "tool.maintenanceCleared", { count: removed }),
     };
   }
   if (action === "set_checkpoint_pinned") {
@@ -1568,11 +1805,19 @@ async function applyLockedEdits(
         if (result !== null) applied += 1;
         continue;
       }
+      const targetProject = getProjectsSnapshot().find((project) => project.id === item.projectId);
+      const targetRow = targetProject?.rows.find((row) => row.id === item.rowId);
+      const beforeValue = targetRow?.cells[item.colKey] ?? "";
+      const wasLocked = (targetRow?.manuallyEditedCells ?? []).includes(item.colKey);
       if (item.mode === "unlock") {
+        if (!wasLocked) continue;
         projectActions.unlockCell(item.projectId, item.rowId, item.colKey);
-      } else {
-        projectActions.lockCell(item.projectId, item.rowId, item.colKey, item.value);
+        applied += 1;
+        continue;
       }
+      const afterValue = item.value ?? beforeValue;
+      if (wasLocked && afterValue === beforeValue) continue;
+      projectActions.lockCell(item.projectId, item.rowId, item.colKey, item.value);
       applied += 1;
     }
     done += chunk.length;
@@ -1601,7 +1846,13 @@ export async function applyProposal(
     if (sessionId !== undefined && turnId !== undefined) chatActions.updateProposal(sessionId, turnId, proposal.id, next);
   };
   const canRecord = options.recordDelta !== false && sessionId !== undefined && turnId !== undefined;
+  const originalOnProgress = options.onProgress;
   try {
+    await runWithHeartbeatWatchdog(async (heartbeat) => {
+      options.onProgress = (done, total) => {
+        heartbeat();
+        originalOnProgress?.(done, total);
+      };
     const limitNote = enforceWriteLimits(proposal, locale);
     if (limitNote !== null) {
       patch({ resultNote: limitNote });
@@ -1716,10 +1967,16 @@ export async function applyProposal(
     } else if (proposal.tool === "propose_local_cleanup") {
       patch(await applyCleanup(proposal, locale, options));
     }
+    }, options.watchdogMs !== undefined && options.watchdogMs > 0 ? options.watchdogMs : COPILOT_ACTION_WATCHDOG_MS);
   } catch (error) {
-    const { formatCoreError } = await import("../services/runtime");
-    patch({ resultNote: formatCoreError(error, locale) });
+    if (sessionId !== undefined && turnId !== undefined) {
+      chatActions.setProposalError(sessionId, turnId, proposal.id, "apply", diagnosticOf(error, locale, proposal));
+    } else {
+      const { formatCoreError } = await import("../services/runtime");
+      patch({ resultNote: formatCoreError(error, locale) });
+    }
   } finally {
+    options.onProgress = originalOnProgress;
     inFlightProposalIds.delete(proposal.id);
   }
 }
@@ -1748,7 +2005,15 @@ export async function applyToolProposal(
 export async function undoToolProposal(sessionId: string, turnId: string, proposalId: string, opts?: BatchApplyOptions): Promise<void> {
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "applied") return;
+  const locale: LocaleCode = opts?.locale ?? "en-US";
+  const progressOptions: BatchApplyOptions = opts === undefined ? {} : opts;
+  const originalOnProgress = progressOptions.onProgress;
   try {
+    await runWithHeartbeatWatchdog(async (heartbeat) => {
+    progressOptions.onProgress = (done, total) => {
+      heartbeat();
+      originalOnProgress?.(done, total);
+    };
     await stopAndDrainActiveJob();
     if (proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update") {
       const previous = proposal.undoData?.["previousPolicies"];
@@ -1762,6 +2027,7 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       }
       if (typeof window !== "undefined") window.dispatchEvent(new Event("ci:prompt-policy-updated"));
     } else if (proposal.kind === "event_chain_update" || proposal.tool === "propose_event_chain_update") {
+      await reportChunkedProgress(progressOptions, proposalChainOperationCount(proposal));
       const chainsJson = asString(proposal.undoData?.["previousEventChainsJson"]);
       const nodesJson = asString(proposal.undoData?.["previousEventNodesJson"]);
       const suppressionsJson = asString(proposal.undoData?.["previousEventChainSuppressionsJson"]);
@@ -1857,6 +2123,8 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
         if (checkpointId.length > 0 && typeof previousPinned === "boolean") {
           await store.setCheckpointPinned(checkpointId, previousPinned);
         }
+        const removedTombstones = proposal.undoData?.["removedTombstones"];
+        if (Array.isArray(removedTombstones)) await store.putTombstones(removedTombstones as CleanupTombstoneRecord[]);
       }
       if (proposal.undoData?.["clearedLastReportCheckpoint"] === true) {
         const previousLastReportTs = proposal.undoData?.["previousLastReportTs"];
@@ -1923,14 +2191,16 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
     }
     patchProposal(sessionId, turnId, proposalId, { status: "undone" });
     const total = estimateProposalAffectedCount(proposal);
-    opts?.onProgress?.(total, total);
-  } catch {
-    return;
+    progressOptions.onProgress?.(total, total);
+    }, progressOptions.watchdogMs !== undefined && progressOptions.watchdogMs > 0 ? progressOptions.watchdogMs : COPILOT_ACTION_WATCHDOG_MS);
+  } catch (error) {
+    chatActions.setProposalError(sessionId, turnId, proposalId, "undo", diagnosticOf(error, locale, proposal));
   }
 }
 export function dismissToolProposal(sessionId: string, turnId: string, proposalId: string): void {
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "pending") return;
+  deleteProposalSnapshot(proposalId);
   patchProposal(sessionId, turnId, proposalId, { status: "dismissed" });
 }
 export async function continueDependentProposals(

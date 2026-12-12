@@ -1,6 +1,6 @@
 import { extractDirtyJson, uiT } from "../../index";
 import type {
-  CopilotChatMessage, CopilotToolCallWire, EventChainRecord, EventNodeRecord, ExtractedItem, LocaleCode, RulesConfig, StoredEmail,
+  CopilotChatMessage, CopilotToolCallWire, EventChainRecord, EventNodeRecord, ExtractedItem, LocaleCode, RulesConfig, SlotName, StoredEmail,
 } from "../../index";
 import {
   COPILOT_WATCHDOG_MS, callSlotCopilot, callSlotText, classifyCopilotError, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
@@ -642,14 +642,22 @@ export async function runCopilotTurn(params: {
     const alreadyReported = last !== undefined && last.error !== undefined && last.content.trim().length === 0
       && last.error.retryPrompt === trimmedPrompt && last.createdAt >= userTurn.createdAt;
     if (!alreadyReported) {
+      const modelName = await resolveCopilotSlotModelName("chat");
+      const classification = classifyCopilotError(err, locale, { slotName: "chat", ...(modelName === undefined ? {} : { modelName }) });
       chatActions.appendTurn(sessionId, createTurn("assistant", "", {
         createdAt: Date.now(),
         error: {
           summary: summarizeCopilotError(err, locale),
           retryPrompt: trimmedPrompt,
-          code: classifyCopilotError(err, locale).code,
-          title: classifyCopilotError(err, locale).title,
-          suggestion: classifyCopilotError(err, locale).suggestion,
+          code: classification.code,
+          title: classification.title,
+          suggestion: classification.suggestion,
+          ...(classification.canOpenSettings === undefined ? {} : { canOpenSettings: classification.canOpenSettings }),
+          ...(classification.retryable === undefined ? {} : { retryable: classification.retryable }),
+          ...(classification.slotName === undefined ? {} : { slotName: classification.slotName }),
+          ...(classification.slotLabel === undefined ? {} : { slotLabel: classification.slotLabel }),
+          ...(classification.modelName === undefined ? {} : { modelName: classification.modelName }),
+          ...(classification.status === undefined ? {} : { status: classification.status }),
         },
       }));
     }
@@ -658,6 +666,22 @@ export async function runCopilotTurn(params: {
   }
 }
 
+
+export async function resolveCopilotSlotModelName(slot: SlotName): Promise<string | undefined> {
+  try {
+    const rows = await store.listMaskedSlots();
+    const row = rows.find((entry) => entry.slot === slot);
+    if (row === undefined) return undefined;
+    if (row.usePrimarySlot && slot !== "tier1") {
+      const primaryModel = rows.find((entry) => entry.slot === "tier1")?.model.trim();
+      return primaryModel !== undefined && primaryModel.length > 0 ? primaryModel : undefined;
+    }
+    const model = row.model.trim();
+    return model.length > 0 ? model : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function compressCopilotSession(sessionId: string, locale: LocaleCode, signal: AbortSignal): Promise<void> {
   try {

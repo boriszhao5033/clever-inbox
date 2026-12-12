@@ -98,6 +98,8 @@ export const uiShellZh = {
   "sync.scope.clearAll": "全不选",
   "sync.scope.noAccounts": "尚未选择任何邮箱账户，请至少选择一个再继续。",
   "sync.scope.noAccountsAvailable": "未发现可用邮箱账户，请先连接邮箱账户。",
+  "sync.scope.loadingAccounts": "正在读取邮箱账户…",
+  "sync.scope.loadError": "读取邮箱账户时遇到问题：{detail}",
   "sync.scope.timeRange": "导入时间范围",
   "sync.scope.byYears": "最近若干年",
   "sync.scope.byDate": "从指定日期开始",

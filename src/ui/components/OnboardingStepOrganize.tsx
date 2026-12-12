@@ -4,7 +4,7 @@ import { CircleStop, Loader } from "lucide-react";
 import { getBootstrapPrompt, uiT, type LocaleCode, type MailAccountInfo, type RulesConfig } from "../../index";
 import { estimateHistoryScope, type HistoryEstimateResult } from "../services/historyEstimator";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
-import { adapter, listAvailableAccounts, runSyncJob, stopActiveJob, store, useJobState } from "../services/runtime";
+import { adapter, listAvailableAccountsWithDiagnostics, runSyncJob, stopActiveJob, store, useJobState } from "../services/runtime";
 import { uiActions, useUiState } from "../state/uiStore";
 import { SyncScopeControls } from "./SyncScopeControls";
 import type { SyncScopeValue } from "./SyncScopeControls";
@@ -25,6 +25,8 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
   const emailCount = useLiveQuery(() => store.emails.count(), []);
   const [prompt, setPrompt] = useState(uiState.bootstrapPrompt || getBootstrapPrompt(locale));
   const [accounts, setAccounts] = useState<MailAccountInfo[]>([]);
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [scope, setScope] = useState<SyncScopeValue>(defaultSyncScopeValue);
   const [estimate, setEstimate] = useState<HistoryEstimateResult | null>(null);
@@ -34,9 +36,21 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
 
   useEffect(() => {
     let active = true;
-    void listAvailableAccounts()
-      .then((rows) => { if (active) setAccounts(rows); })
-      .catch(() => { if (active) setAccounts([]); });
+    setAccountsLoading(true);
+    setAccountsError(null);
+    void listAvailableAccountsWithDiagnostics()
+      .then((result) => {
+        if (!active) return;
+        setAccounts(result.accounts);
+        setAccountsError(result.accounts.length === 0 ? result.error : null);
+        setAccountsLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setAccounts([]);
+        setAccountsError(error instanceof Error ? error.message : String(error));
+        setAccountsLoading(false);
+      });
     return () => { active = false; };
   }, []);
 
@@ -118,6 +132,8 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
           value={scope}
           onChange={changeScope}
           tier={tier}
+          loading={accountsLoading}
+          loadError={accountsError}
           showFirstImportNotice={(emailCount ?? 0) === 0}
         />
       </div>

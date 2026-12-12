@@ -9,7 +9,13 @@ import {
   type RulesConfig,
 } from "../../index";
 import { getMemorySnapshot, memoryActions } from "../state/memoryStore";
-import { getProjectsSnapshot, projectActions } from "../state/projectStore";
+import {
+  flushOverridePersistence,
+  getOverridesSnapshot,
+  replaceAllOverrides,
+  type ManualOverrideMap,
+} from "../state/manualOverrideStore";
+import { flushProjectPersistence, getProjectsSnapshot, projectActions } from "../state/projectStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import {
   computeDirectiveDiff,
@@ -47,6 +53,9 @@ export interface CheckpointDiffPreview {
   projectsCountBefore: number;
   projectsCountTarget: number;
   projectsChanged: boolean;
+  manualOverridesChanged: boolean;
+  manualOverridesCountBefore: number;
+  manualOverridesCountTarget: number;
   accountDatesChanged: boolean;
 }
 
@@ -73,6 +82,28 @@ function parseJsonArray(text: string | null | undefined): unknown[] {
   } catch {
     return [];
   }
+}
+
+function parseOverrideMap(text: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return "{" + keys.map((key) => JSON.stringify(key) + ":" + stableStringify(record[key])).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
 }
 
 function sameStringRecord(left: Readonly<Record<string, string>>, right: Readonly<Record<string, string>>): boolean {
@@ -122,6 +153,7 @@ export async function createGlobalCheckpoint(
   const rulesConfig = await store.getConfig();
   const memoriesJson = JSON.stringify(getMemorySnapshot());
   const projectsJson = JSON.stringify(getProjectsSnapshot());
+  const manualOverridesJson = JSON.stringify(getOverridesSnapshot());
   const accountAiMinDates = getAccountAiMinDates();
   const [eventChains, eventNodes] = await Promise.all([store.event_chains.toArray(), store.event_nodes.toArray()]);
   const trimmedNote = note.trim();
@@ -134,6 +166,7 @@ export async function createGlobalCheckpoint(
     rulesConfig,
     memoriesJson,
     projectsJson,
+    manualOverridesJson,
     accountAiMinDates,
     eventChainsJson: JSON.stringify(eventChains),
     eventNodesJson: JSON.stringify(eventNodes),
@@ -194,6 +227,17 @@ export async function previewCheckpointDiff(checkpointId: string, targetStore?: 
   const projectsChanged = JSON.stringify(currentProjects) !== JSON.stringify(checkpointProjects);
   if (projectsChanged) hasAnyChange = true;
 
+  const currentOverrides = getOverridesSnapshot();
+  const manualOverridesCountBefore = Object.keys(currentOverrides).length;
+  let manualOverridesCountTarget = manualOverridesCountBefore;
+  let manualOverridesChanged = false;
+  if (typeof ckpt.manualOverridesJson === "string") {
+    const targetOverrides = parseOverrideMap(ckpt.manualOverridesJson);
+    manualOverridesCountTarget = Object.keys(targetOverrides).length;
+    manualOverridesChanged = stableStringify(currentOverrides) !== stableStringify(targetOverrides);
+    if (manualOverridesChanged) hasAnyChange = true;
+  }
+
   const accountDatesChanged = !sameStringRecord(getAccountAiMinDates(), ckpt.accountAiMinDates);
   if (accountDatesChanged) hasAnyChange = true;
 
@@ -214,6 +258,9 @@ export async function previewCheckpointDiff(checkpointId: string, targetStore?: 
     projectsCountBefore: currentProjects.length,
     projectsCountTarget: checkpointProjects.length,
     projectsChanged,
+    manualOverridesChanged,
+    manualOverridesCountBefore,
+    manualOverridesCountTarget,
     accountDatesChanged,
   };
 }
@@ -233,11 +280,15 @@ export async function restoreGlobalCheckpoint(checkpointId: string, targetStore?
   await store.saveConfigWithSnapshot(restoredConfig, `Restore checkpoint: ${ckpt.note}`);
   memoryActions.replaceAllNotes(parseJsonArray(ckpt.memoriesJson));
   projectActions.replaceAllProjects(parseJsonArray(ckpt.projectsJson));
+  if (typeof ckpt.manualOverridesJson === "string") {
+    replaceAllOverrides(parseOverrideMap(ckpt.manualOverridesJson) as unknown as ManualOverrideMap);
+  }
   if (ckpt.eventChainsJson !== undefined && ckpt.eventNodesJson !== undefined) {
     const normalized = normalizeEventChainRecords(parseJsonArray(ckpt.eventChainsJson), parseJsonArray(ckpt.eventNodesJson));
     await store.replaceAllEventChainsAndNodes(normalized.chains, normalized.nodes);
   }
   replaceAccountAiMinDates(ckpt.accountAiMinDates);
+  await Promise.all([flushProjectPersistence(), flushOverridePersistence()]);
   return ckpt;
 }
 

@@ -1,6 +1,6 @@
-# 智件箱 v1.0.2｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.0.3｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v1.0.2（Phase 5.16）。
+> 适用版本：v1.0.3（Phase 5.17）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（20 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -262,6 +262,7 @@
 | `tests/phase512Milestone3AiReachability.test.tsx`（新增） | 邮件忽略/恢复与雷达消警及回滚、项目生命周期（元数据/绑定/忽略/高风险删除）、`read_pipeline_prompts` 全字段回显、工作区偏好应用与安全闸门拒绝、留痕检索与存档差异预览恢复。 |
 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx`（v1.0.2 新增） | 领域外键核对与同回合自愈、孤儿外键启动自愈、大批量删链（含 `onlyInactive14d` / `inactiveDays` 与 5000 上限）、`patch_table` 增量改表与锁定单元格保护、雷达范围切换、超 50 条确认卡明细展开、消息列表翻看历史不跳屏、专项追踪固定批量工具栏、删除确认弹窗与可暂停通知条、本地持久化与范围化逆增量撤销。 |
 | `tests/phase516LiveDeepSeekGate.test.ts`（v1.0.2 新增） | 真实模型实弹闸门：领域核对自愈、批量删链与冻结、增量改表、雷达范围、当前筛选与完整撤销恢复；测试内不写临时文件。 |
+| `tests/phase517FullWiringAndP0Fixes.test.tsx`（v1.0.3 新增） | 账户读取兜底与同步范围加载/故障状态、物理手势贴底、20 工具契约对齐、截断安全删链（真实 `deepseek-flash` 120 条精准删除 105 条）、一次请求模型不存在诊断、应用/撤销失败重试卡、项目水合熔断、锁定修改存档、默认禁用思考与外键校验候选。 |
 
 ### 5.3 关键修改文件
 
@@ -321,10 +322,27 @@
 | 打包产物 | 根目录生成 `clever-inbox-v1.0.2.xpi`，生产包零开发靶场残留、零 `U+FFFD`。 | `tests/phase5Packaging.test.ts` |
 
 ---
-# 附录：v1.0.2（Phase 5.16）版本与打包
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.2`。
-- 打包产物：`clever-inbox-v1.0.2.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+---
+
+### 5.8 v1.0.3（Phase 5.17）增量清点
+
+| 文件 / 能力 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| Thunderbird 账户读取兜底（`src/adapters/thunderbird.ts`） | `listAccounts()` 优先 `accounts.list(false)`，失败回退 `list()`，记录 `getLastAccountReadError()` 并安全返回空列表；`rootFolder.subFolders` 为空时回退 `account.folders` 与 `folders.getSubFolders`。 | `tests/phase517FullWiringAndP0Fixes.test.tsx` |
+| 同步范围加载与故障提示（`SyncScopeModal.tsx` / `SyncScopeControls.tsx` / `runtime.ts`） | 首帧显示加载态，账户接口失败时以本地历史邮件账户兜底且零 `emails.toArray()`，确实无账户时显示具体错误诊断。 | `tests/phase517FullWiringAndP0Fixes.test.tsx` |
+| 物理手势贴底（`CopilotSidebar.tsx`） | 滚轮、触摸、键盘与滚动条手势驱动解钉；内容短暂收缩与浏览器钳位不误解钉；新提案贴底跟随，悬浮「回到底部」恢复。 | `tests/phase517FullWiringAndP0Fixes.test.tsx` |
+| 截断安全删链与预览警告（`copilotToolRunner.ts` / `copilotToolSpecs.ts` / `copilotApply.ts`） | 20/50 条截断预览编号在有批量筛选时自动扩展为完整命中；`read_event_chains` 支持 `limit: 200` 并在截断时首行警告；105 条按 80 分片进度应用并可完整撤销。 | `tests/phase517FullWiringAndP0Fixes.test.tsx` |
+| 一次请求模型不存在诊断（`llmClient.ts` / `copilotRuntime.ts` / `CopilotMessageList.tsx`） | 模型不存在时 HTTP 400/404/422 一次请求即失败，携带槽位与模型名；错误卡提供打开设置与一键重试；应用/撤销失败持久化并显示重试卡。 | `tests/phase517FullWiringAndP0Fixes.test.tsx` |
+| 安全熔断与存档（`projectStore.ts` / `orphanSelfHealService.ts` / `eventChainService.ts` / `checkpointService.ts`） | 项目水合失败时熔断孤儿外键解绑；全局配置存档包含锁定修改并还原到内存与持久表；`callTextLLM` 默认注入禁用思考。 | `tests/phase517FullWiringAndP0Fixes.test.tsx` |
+| 打包产物 | 根目录生成 `clever-inbox-v1.0.3.xpi`，生产包零开发靶场残留、零 `U+FFFD`。 | `tests/phase5Packaging.test.ts` |
+
+---
+
+# 附录：v1.0.3（Phase 5.17）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.3`。
+- 打包产物：`clever-inbox-v1.0.3.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 

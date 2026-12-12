@@ -1,6 +1,14 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v1.0.2. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v1.0.3. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+
+## What's New in v1.0.3
+
+- **Mail account reading is steadier and faster.** When you open the sync scope window, it first shows a "Reading mail accounts..." loading note and then lists the mailboxes you can pick. If the mail service temporarily fails to answer, the app fills in accounts from mail it already has locally. If nothing can be read, it now shows the specific reason instead of a vague message.
+- **Reading back through assistant history keeps its place.** Scrolling up through earlier messages in the right-hand assistant no longer snaps you to the bottom, while new content still follows automatically when you are near the bottom. A floating Back to Bottom button returns you to the newest message whenever you want.
+- **More than a hundred stale event chains can be cleaned in one conditional pass.** You can clear over a hundred long-idle chains that do not match certain keywords in one everyday request. The confirm card calls out how many items are affected, changes are applied safely in batches with live progress, and the whole change can still be undone in one click.
+- **A wrong model name is explained immediately.** If the model name for a task slot does not exist, the assistant now says which task and which model are involved, and offers both Open Models & Keys Settings and a one-click Retry instead of retrying a broken request over and over.
+- **Configuration checkpoints now protect locked modifications too.** A global configuration checkpoint also records the changes you locked by hand, and restoring the checkpoint brings those locked values back with the rest of your setup.
 
 ## What's New in v1.0.2
 

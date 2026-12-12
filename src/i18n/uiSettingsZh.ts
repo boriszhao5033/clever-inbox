@@ -332,6 +332,7 @@ export const uiSettingsZh = {
   "checkpoint.prefsChanged": "全局偏好改动：{count} 项",
   "checkpoint.memoryChanged": "记忆便笺：{before} → {target} 条",
   "checkpoint.projectsChanged": "跟踪项目：{before} → {target} 个",
+  "checkpoint.overridesChanged": "锁定修改：{before} → {target} 封",
   "checkpoint.datesChanged": "邮箱日期范围有变化。",
   "checkpoint.pin": "星标锁定",
   "checkpoint.unpin": "取消星标锁定",

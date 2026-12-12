@@ -5,10 +5,14 @@ import App from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { DETECTED_BROWSER_LOCALE, isHarnessActive, queries, store } from "./services/runtime";
 import { hydrateDataRepairCheckpoint, isDataRepairRunning } from "./services/dataRepairEngine";
-import { hydrateChatStoreFromDb } from "./state/chatStore";
-import { hydrateProjectsFromDb } from "./state/projectStore";
-import { hydrateManualOverridesFromDb } from "./state/manualOverrideStore";
+import { flushChatPersistence, hydrateChatStoreFromDb } from "./state/chatStore";
+import { flushProjectPersistence, hydrateProjectsFromDb } from "./state/projectStore";
+import { flushOverridePersistence, hydrateManualOverridesFromDb } from "./state/manualOverrideStore";
 import { healWorkspaceOrphanReferences } from "./services/orphanSelfHealService";
+
+function flushAllPersistence(): void {
+  void Promise.all([flushChatPersistence(), flushProjectPersistence(), flushOverridePersistence()]);
+}
 
 function StartupError({ locale, message }: { locale: LocaleCode; message: string }): JSX.Element {
   const isZh = locale.toLowerCase().startsWith("zh");
@@ -45,26 +49,34 @@ function startupMessage(error: unknown): string {
 
 export async function mountApp(container: HTMLElement): Promise<Root> {
   const locale = DETECTED_BROWSER_LOCALE;
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flushAllPersistence);
+    window.addEventListener("beforeunload", flushAllPersistence);
+  }
   try {
     if (import.meta.env.DEV && isHarnessActive()) {
       const { hydrateDevHarnessIfRequested } = await import("./services/devHarnessClient");
       await hydrateDevHarnessIfRequested(store);
     }
+    let projectsHydrated: { ok: boolean } = { ok: false };
     try {
-      await Promise.all([
+      const [_chatHydrated, hydratedProjects, _overridesHydrated] = await Promise.all([
         hydrateChatStoreFromDb(store),
         hydrateProjectsFromDb(store),
         hydrateManualOverridesFromDb(store),
       ]);
+      projectsHydrated = hydratedProjects;
     } catch {
       /* local migration failures must never block startup */
     }
     await queries.getConfig();
     await store.migratePromptPolicies();
-    try {
-      await healWorkspaceOrphanReferences(store);
-    } catch {
-      /* orphan reference healing must never block startup */
+    if (projectsHydrated.ok === true) {
+      try {
+        await healWorkspaceOrphanReferences(store);
+      } catch {
+        /* orphan reference healing must never block startup */
+      }
     }
     if (!isDataRepairRunning()) {
       try {

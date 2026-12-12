@@ -1,8 +1,9 @@
 import { jsonrepair } from "jsonrepair";
 import type { z } from "zod";
-import type { ModelSlotConfig } from "../types/config";
+import type { ModelSlotConfig, SlotName } from "../types/config";
 import { registerStreamReaderCancel } from "./runEpoch";
 
+export const DEFAULT_COPILOT_CALL_TIMEOUT_MS = 25_000;
 export const DEFAULT_TTFT_TIMEOUT_MS = 18_000;
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 14_000;
 export const DEFAULT_HARD_TIMEOUT_MS = 65_000;
@@ -142,9 +143,54 @@ export interface LLMClientOptions {
   hedgeTriggerMs?: number;
 }
 
+export interface LLMHttpErrorMetadata {
+  readonly slotName?: SlotName;
+  readonly modelName?: string;
+  readonly baseUrl?: string;
+}
+
+const MODEL_NOT_FOUND_MARKERS: readonly string[] = [
+  "model not exist",
+  "model_not_found",
+  "model not found",
+  "unknown model",
+  "invalid model",
+  "no such model",
+  "unrecognized model",
+  "model is not supported",
+  "模型不存在",
+  "未找到模型",
+  "无效模型",
+];
+
+/**
+ * Detects a genuine model-name failure (as opposed to an unsupported request
+ * field such as thinking, tools, or response_format). Only 400/404/422
+ * responses are eligible so parameter-compatibility degradations keep working.
+ */
+export function isModelNotFoundHttpError(status: number, bodyText: string): boolean {
+  if (status !== 400 && status !== 404 && status !== 422) return false;
+  const lower = bodyText.toLowerCase();
+  for (const marker of MODEL_NOT_FOUND_MARKERS) {
+    if (lower.includes(marker)) return true;
+  }
+  if (lower.includes("does not exist") && /model|模型/.test(lower)) return true;
+  return false;
+}
+
 export class LLMHttpError extends Error {
   public readonly status: number;
-  constructor(status: number, message: string) { super(message); this.name = "LLMHttpError"; this.status = status; }
+  public readonly slotName?: SlotName;
+  public readonly modelName?: string;
+  public readonly baseUrl?: string;
+  constructor(status: number, message: string, meta?: LLMHttpErrorMetadata) {
+    super(message);
+    this.name = "LLMHttpError";
+    this.status = status;
+    if (meta?.slotName !== undefined) this.slotName = meta.slotName;
+    if (meta?.modelName !== undefined) this.modelName = meta.modelName;
+    if (meta?.baseUrl !== undefined) this.baseUrl = meta.baseUrl;
+  }
 }
 
 export class StructuredParseError extends Error {
@@ -418,8 +464,9 @@ interface ThinkingFieldPlan {
 }
 
 function resolveThinkingFields(slot: ModelSlotConfig, mode: ThinkingMode | undefined): ThinkingFieldPlan | null {
-  if (mode === undefined || mode === "default") return null;
-  const disabled = mode === "disabled";
+  const effectiveMode: ThinkingMode = mode ?? "disabled";
+  if (effectiveMode === "default") return null;
+  const disabled = effectiveMode === "disabled";
   if (disabled && getEndpointZeroThinkingSupport(slot.baseUrl, slot.model) === false) return null;
   const lowerModel = slot.model.toLowerCase();
   const lowerBase = slot.baseUrl.toLowerCase();
@@ -465,6 +512,8 @@ export async function callTextLLM(
   let lastAttemptStartedAt = Date.now();
   const governed = isGovernedFetch(fetchImpl);
   const headerTimeoutMs = Math.max(1, Math.min(ttftMs, hardMs));
+  const slotMeta: LLMHttpErrorMetadata = { slotName: slot.slot, modelName: slot.model, baseUrl: slot.baseUrl };
+  let lastErrorBody: string | undefined;
 
   while (response === undefined) {
     if (externalSignal?.aborted === true) throw abortError();
@@ -519,10 +568,15 @@ export async function callTextLLM(
       throw new Error("LLM request failed after retries: network error");
     }
 
-    if ((current.status === 400 || current.status === 422) && plan !== null) {
-      markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
-      thinkingMode = undefined;
-      continue;
+    if (!current.ok) {
+      lastErrorBody = await current.text().catch(() => "");
+      if (isModelNotFoundHttpError(current.status, lastErrorBody)) {
+        throw new LLMHttpError(
+          current.status,
+          lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(current.status),
+          slotMeta,
+        );
+      }
     }
 
     if (current.status === 400 && jsonMode) {
@@ -530,9 +584,19 @@ export async function callTextLLM(
       continue;
     }
 
+    if ((current.status === 400 || current.status === 422) && plan !== null) {
+      markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
+      thinkingMode = "default";
+      continue;
+    }
+
     if (!governed && !current.ok) {
       if (current.status === 401 || current.status === 402) {
-        throw new LLMHttpError(current.status, "LLM HTTP " + String(current.status));
+        throw new LLMHttpError(
+          current.status,
+          lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(current.status),
+          slotMeta,
+        );
       }
       if (current.status === 403 && (opts?.maxRetries ?? 1) > 0) {
         const streak = noteAuth403Streak(slot.baseUrl, slot.model);
@@ -540,7 +604,7 @@ export async function callTextLLM(
           await waitWithSignal(opts?.auth403CooldownMs ?? 10_000, externalSignal);
           continue;
         }
-        throw new LLMHttpError(403, "LLM HTTP 403");
+        throw new LLMHttpError(403, lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP 403", slotMeta);
       }
     }
     if (current.ok) clearAuth403Streak(slot.baseUrl, slot.model);
@@ -558,7 +622,11 @@ export async function callTextLLM(
     throw new Error("LLM request failed");
   }
   if (!response.ok) {
-    throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
+    throw new LLMHttpError(
+      response.status,
+      lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(response.status),
+      slotMeta,
+    );
   }
 
   const remainingHardMs = governed
@@ -711,7 +779,10 @@ export async function callCopilotLLM(
   let nativeTools = hasTools && opts?.forceJsonFallback !== true && getEndpointNativeToolsSupport(slot.baseUrl, slot.model);
   let includeResponseFormat = !nativeTools;
   let thinkingMode: ThinkingMode = opts?.thinkingMode ?? "disabled";
-  const { hardMs, ttftMs } = resolveThreeTierTimeouts(opts);
+  const { hardMs, ttftMs } = resolveThreeTierTimeouts({
+    ...opts,
+    timeoutMs: opts?.timeoutMs ?? DEFAULT_COPILOT_CALL_TIMEOUT_MS,
+  });
   const externalSignal = opts?.signal;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -719,6 +790,8 @@ export async function callCopilotLLM(
   };
   const governed = isGovernedFetch(fetchImpl);
   const headerTimeoutMs = Math.max(1, Math.min(ttftMs, hardMs));
+  const slotMeta: LLMHttpErrorMetadata = { slotName: slot.slot, modelName: slot.model, baseUrl: slot.baseUrl };
+  let lastErrorBody: string | undefined;
   let attempts = 0;
   let response: Response | undefined;
   let usedNativeTools = nativeTools;
@@ -764,6 +837,11 @@ export async function callCopilotLLM(
     }
     if (!current.ok) {
       const status = current.status;
+      const errBody = await current.text().catch(() => "");
+      lastErrorBody = errBody;
+      if (isModelNotFoundHttpError(status, errBody)) {
+        throw new LLMHttpError(status, errBody.length > 0 ? errBody : "LLM HTTP " + String(status), slotMeta);
+      }
       const nativeRejected = nativeTools && hasTools && (status === 400 || status === 422 || status === 501);
       if (nativeRejected) {
         if (status === 501) {
@@ -772,7 +850,6 @@ export async function callCopilotLLM(
           includeResponseFormat = true;
           continue;
         }
-        const errBody = await current.text().catch(() => "");
         const thinkingMismatch = plan !== null && /thinking|reasoning/i.test(errBody) && !/tool|function|role/i.test(errBody);
         if (thinkingMismatch) {
           markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
@@ -785,7 +862,6 @@ export async function callCopilotLLM(
         continue;
       }
       if ((status === 400 || status === 422) && plan !== null) {
-        const errBody = await current.text().catch(() => "");
         if (errBody.trim().length === 0 || /thinking|reasoning/i.test(errBody)) {
           markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
           thinkingMode = "default";
@@ -819,7 +895,13 @@ export async function callCopilotLLM(
   }
 
   if (response === undefined) throw new Error("LLM request failed");
-  if (!response.ok) throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
+  if (!response.ok) {
+    throw new LLMHttpError(
+      response.status,
+      lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(response.status),
+      slotMeta,
+    );
+  }
 
   let bodyTimedOut = false;
   const finalController = lastController;
@@ -1251,6 +1333,8 @@ async function runStreamingPipeline(args: StreamingPipelineArgs): Promise<Stream
   let attemptStartedAt = Date.now();
   const auth403Enabled = (opts.maxRetries ?? 1) > 0;
   const auth403CooldownMs = opts.auth403CooldownMs ?? 10_000;
+  const slotMeta: LLMHttpErrorMetadata = { slotName: slot.slot, modelName: slot.model, baseUrl: slot.baseUrl };
+  let lastErrorBody: string | undefined;
 
   for (let guard = 0; guard < 6; guard += 1) {
     if (externalSignal?.aborted === true) throw abortError();
@@ -1296,9 +1380,19 @@ async function runStreamingPipeline(args: StreamingPipelineArgs): Promise<Stream
     } finally {
       if (headerTimer !== null) clearTimeout(headerTimer);
     }
+    if (!current.ok) {
+      lastErrorBody = await current.text().catch(() => "");
+      if (isModelNotFoundHttpError(current.status, lastErrorBody)) {
+        throw new LLMHttpError(
+          current.status,
+          lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(current.status),
+          slotMeta,
+        );
+      }
+    }
     if ((current.status === 400 || current.status === 422) && plan !== null) {
       markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
-      thinkingMode = undefined;
+      thinkingMode = "default";
       continue;
     }
     if ((current.status === 400 || current.status === 422) && useStream && includeStreamUsage) {
@@ -1311,7 +1405,11 @@ async function runStreamingPipeline(args: StreamingPipelineArgs): Promise<Stream
     }
     if (!governed) {
       if (current.status === 401 || current.status === 402) {
-        throw new LLMHttpError(current.status, "LLM HTTP " + String(current.status));
+        throw new LLMHttpError(
+          current.status,
+          lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(current.status),
+          slotMeta,
+        );
       }
       if (current.status === 403 && auth403Enabled) {
         const streak = noteAuth403Streak(slot.baseUrl, slot.model);
@@ -1319,7 +1417,7 @@ async function runStreamingPipeline(args: StreamingPipelineArgs): Promise<Stream
           await waitWithSignal(auth403CooldownMs, externalSignal);
           continue;
         }
-        throw new LLMHttpError(403, "LLM HTTP 403");
+        throw new LLMHttpError(403, lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP 403", slotMeta);
       }
     }
     if (current.ok) clearAuth403Streak(slot.baseUrl, slot.model);
@@ -1328,7 +1426,13 @@ async function runStreamingPipeline(args: StreamingPipelineArgs): Promise<Stream
   }
 
   if (response === undefined) throw new Error("LLM request failed");
-  if (!response.ok) throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
+  if (!response.ok) {
+    throw new LLMHttpError(
+      response.status,
+      lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(response.status),
+      slotMeta,
+    );
+  }
 
   const contentType = readContentType(response);
   const bodyStream = response.body;
@@ -1806,6 +1910,8 @@ export async function callStreamingTextLLM(
   let attempts = 0;
   let response: Response | undefined;
   let attemptStartedAt = Date.now();
+  const slotMeta: LLMHttpErrorMetadata = { slotName: slot.slot, modelName: slot.model, baseUrl: slot.baseUrl };
+  let lastErrorBody: string | undefined;
 
   for (let guard = 0; guard < 12 && response === undefined; guard += 1) {
     if (externalSignal?.aborted === true) throw abortError();
@@ -1858,9 +1964,19 @@ export async function callStreamingTextLLM(
     } finally {
       if (headerTimer !== null) clearTimeout(headerTimer);
     }
+    if (!current.ok) {
+      lastErrorBody = await current.text().catch(() => "");
+      if (isModelNotFoundHttpError(current.status, lastErrorBody)) {
+        throw new LLMHttpError(
+          current.status,
+          lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(current.status),
+          slotMeta,
+        );
+      }
+    }
     if ((current.status === 400 || current.status === 422) && plan !== null) {
       markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
-      thinkingMode = undefined;
+      thinkingMode = "default";
       continue;
     }
     if ((current.status === 400 || current.status === 422) && useStream && includeStreamUsage) {
@@ -1873,7 +1989,11 @@ export async function callStreamingTextLLM(
     }
     if (!governed) {
       if (current.status === 401 || current.status === 402) {
-        throw new LLMHttpError(current.status, "LLM HTTP " + String(current.status));
+        throw new LLMHttpError(
+          current.status,
+          lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(current.status),
+          slotMeta,
+        );
       }
       if (current.status === 403 && (opts?.maxRetries ?? 1) > 0) {
         const streak = noteAuth403Streak(slot.baseUrl, slot.model);
@@ -1881,7 +2001,7 @@ export async function callStreamingTextLLM(
           await waitWithSignal(opts?.auth403CooldownMs ?? 10_000, externalSignal);
           continue;
         }
-        throw new LLMHttpError(403, "LLM HTTP 403");
+        throw new LLMHttpError(403, lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP 403", slotMeta);
       }
     }
     if (current.ok) clearAuth403Streak(slot.baseUrl, slot.model);
@@ -1894,7 +2014,13 @@ export async function callStreamingTextLLM(
   }
 
   if (response === undefined) throw new Error("LLM request failed");
-  if (!response.ok) throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
+  if (!response.ok) {
+    throw new LLMHttpError(
+      response.status,
+      lastErrorBody !== undefined && lastErrorBody.length > 0 ? lastErrorBody : "LLM HTTP " + String(response.status),
+      slotMeta,
+    );
+  }
 
   const contentType = readContentType(response);
   const bodyStream = response.body;

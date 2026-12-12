@@ -1,11 +1,11 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { defaultStageLabel, isCanonicalEventStage, uiT } from "../../index";
 import type { LocaleCode, PromptStageId, UiKey } from "../../index";
 import { stopActiveJob, useJobState } from "../services/runtime";
 import type { StateChangingTool, ToolProposal } from "../state/chatStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import {
-  applyProposal, dismissToolProposal, estimateProposalAffectedCount, LARGE_BATCH_WARNING_THRESHOLD,
+  applyProposal, applyToolProposal, dismissToolProposal, estimateProposalAffectedCount, LARGE_BATCH_WARNING_THRESHOLD,
   rerunSelectedEmailAfterPromptUpdate, undoToolProposal,
 } from "./copilotApply";
 import { RulePatchScopeSection } from "./RulePatchScopeSection";
@@ -64,12 +64,14 @@ const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   applied: "tool.badgeApplied",
   undone: "tool.badgeUndone",
   dismissed: "tool.badgeDismissed",
+  failed: "tool.badgeFailed",
 };
 const STATUS_CLASS: Record<ToolProposal["status"], string> = {
   pending: "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]",
   applied: "border-[var(--ci-success-border)] bg-[var(--ci-success-bg)] text-[var(--ci-success-text)]  ",
   undone: "border-[var(--ci-border-default)] text-[var(--ci-text-secondary)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-secondary)]",
   dismissed: "border-[var(--ci-border-default)] text-[var(--ci-text-muted)] dark:border-[var(--ci-border-default)] dark:text-[var(--ci-text-muted)]",
+  failed: "border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] text-[var(--ci-danger-text)]",
 };
 const BUTTON = "ci-btn ci-btn-xs";
 const PRIMARY = "ci-btn ci-btn-primary ci-btn-sm";
@@ -200,8 +202,12 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     if (!accountNameById.has(email.accountId)) accountNameById.set(email.accountId, email.accountName);
   }
   const estimatedAffectedCount = estimateProposalAffectedCount(proposal);
-  const largeBatch = estimatedAffectedCount > LARGE_BATCH_WARNING_THRESHOLD;
+  const largeBatch = estimatedAffectedCount >= LARGE_BATCH_WARNING_THRESHOLD;
   const pending = proposal.status === "pending";
+  const failure = proposal.errorDiagnostic;
+  const failed = proposal.status === "failed" || failure !== undefined;
+  const failureStatusAllowsSettings = failure?.status === 400 || failure?.status === 401 || failure?.status === 402 || failure?.status === 403 || failure?.status === 404;
+  const showFailureSettings = failure?.canOpenSettings === true || failureStatusAllowsSettings;
   const isCleanup = proposal.tool === "propose_local_cleanup";
   const isLockedEdits = proposal.tool === "propose_locked_edits";
   const isPromptUpdate = proposal.kind === "prompt_update" || proposal.tool === "propose_prompt_update";
@@ -233,7 +239,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         ...(turnId !== undefined ? { turnId } : {}),
         selectedOpIndices: selected,
         ...(rerun !== null ? { rerun } : {}),
-        onProgress: (done, total) => setBatchProgress({ done, total }),
+        onProgress: (done: number, total: number) => setBatchProgress({ done, total }),
       });
     } finally {
       setIsApplying(false);
@@ -248,7 +254,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     setBatchProgress(null);
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     try {
-      await undoToolProposal(sessionId, turnId, proposal.id, { onProgress: (done, total) => setBatchProgress({ done, total }) });
+      await undoToolProposal(sessionId, turnId, proposal.id, { onProgress: (done, total) => setBatchProgress({ done, total }), locale });
     } finally {
       setIsUndoing(false);
       setBatchProgress(null);
@@ -257,6 +263,30 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   function dismiss(): void {
     if (onDismiss !== undefined) { onDismiss(); return; }
     if (sessionId !== undefined && turnId !== undefined) dismissToolProposal(sessionId, turnId, proposal.id);
+  }
+  async function retryFailed(): Promise<void> {
+    if (sessionId === undefined || turnId === undefined || isApplying || isUndoing) return;
+    chatActions.clearProposalError(sessionId, turnId, proposal.id);
+    if (proposal.failedPhase === "undo") {
+      await undo();
+      return;
+    }
+    setIsApplying(true);
+    setBatchProgress(null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    try {
+      await applyToolProposal(sessionId, turnId, proposal.id, selected, rerun ?? undefined, locale, {
+        onProgress: (done: number, total: number) => setBatchProgress({ done, total }),
+      });
+    } finally {
+      setIsApplying(false);
+      setBatchProgress(null);
+    }
+  }
+  function cancelFailed(): void {
+    if (sessionId === undefined || turnId === undefined) return;
+    chatActions.clearProposalError(sessionId, turnId, proposal.id);
+    dismissToolProposal(sessionId, turnId, proposal.id);
   }
   function affectedDetailItems(): string[] {
     const items: string[] = [];
@@ -339,11 +369,13 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     const fallback = textOf(payload["scopeDisplayLabel"]);
     if (scope.startsWith("project:")) {
       const id = scope.slice("project:".length);
-      return uiT(locale, "memory.scopeProject", { name: projectNameById.get(id) ?? (fallback.length > 0 ? fallback : id) });
+      const resolved = projectNameById.get(id) ?? (fallback.startsWith("project:") ? "" : fallback);
+      return uiT(locale, "memory.scopeProject", { name: resolved.length > 0 ? resolved : uiT(locale, "tool.memoryScopeUnknownProject") });
     }
     if (scope.startsWith("rule:")) {
       const id = scope.slice("rule:".length);
-      return uiT(locale, "memory.scopeRule", { name: ruleNameById.get(id) ?? (fallback.length > 0 ? fallback : id) });
+      const resolved = ruleNameById.get(id) ?? (fallback.startsWith("rule:") ? "" : fallback);
+      return uiT(locale, "memory.scopeRule", { name: resolved.length > 0 ? resolved : uiT(locale, "tool.memoryScopeUnknownRule") });
     }
     if (scope === "chat_only") return uiT(locale, "memory.scopeChatOnly");
     return uiT(locale, "tool.memoryScopeGlobal");
@@ -468,7 +500,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         <span className="font-medium">{uiT(locale, MODE_KEYS[mode])}</span>
         <span>{uiT(locale, "tool.dataRepairScope", { scope: uiT(locale, RANGE_KEYS[range]) })}</span>
         {proposal.accountId !== undefined && proposal.accountId !== null && proposal.accountId.length > 0 ? (
-          <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairAccountScope", { name: accountNameById.get(proposal.accountId) ?? proposal.accountId })}</span>
+          <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairAccountScope", { name: textOf(payload["accountDisplayName"]) || (proposal.accountId !== undefined && proposal.accountId !== null ? accountNameById.get(proposal.accountId) : undefined) || uiT(locale, "tool.accountUnknown") })}</span>
         ) : null}
         {mode === "clean_tags_only" ? (
           <span>{uiT(locale, "tool.dataRepairTagSummary", {
@@ -485,7 +517,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
               <ul className="pl-4 text-[var(--ci-text-muted)]">
                 {listOf(payload["accountMinDateDiffs"]).map(recordOf).map((diff, index) => {
                   const accountId = textOf(diff["accountId"]);
-                  const name = textOf(diff["accountName"]) || accountNameById.get(accountId) || accountId;
+                  const name = textOf(diff["accountName"]) || accountNameById.get(accountId) || uiT(locale, "tool.accountUnknown");
                   const before = textOf(diff["before"]);
                   const after = textOf(diff["after"]);
                   return (
@@ -504,7 +536,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
                 {Object.entries(proposal.accountMinDates).map(([accountId, isoDate]) => (
                   <li key={`repair_date_${accountId}`} className="truncate">
                     {uiT(locale, "tool.dataRepairAccountDates", {
-                      name: accountNameById.get(accountId) ?? accountId,
+                      name: accountNameById.get(accountId) ?? uiT(locale, "tool.accountUnknown"),
                       before: uiT(locale, "tool.dataRepairDateUnset"),
                       after: isoDate,
                     })}
@@ -644,6 +676,30 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         const before = stageText(operation["beforeStage"], operation["beforeStatusLabel"]);
         const after = stageText(operation["canonicalStage"], operation["statusLabel"]);
         if (before.length > 0 || after.length > 0) detail.push(`${before.length > 0 ? before : "-"} ➔ ${after.length > 0 ? after : "-"}`);
+      } else if (action === "set_chain_mode") {
+        const beforeMode = textOf(operation["beforeMode"]);
+        const afterMode = textOf(operation["mode"]);
+        const modeLabel = (mode: string): string => uiT(locale, mode === "update_only" ? "chains.modeUpdateOnly" : "chains.modeAuto");
+        segments.push(uiT(locale, "tool.chainModeChange", { before: beforeMode.length > 0 ? modeLabel(beforeMode) : "-", after: modeLabel(afterMode) }));
+      } else if (action === "archive_chain") {
+        const chain = chainOf(operation);
+        if (chain.length > 0) segments.push(chain);
+        const beforeArchived = operation["beforeArchived"] === true;
+        const afterArchived = operation["archived"] !== false;
+        segments.push(`${uiT(locale, beforeArchived ? "tool.chainArchivedState" : "tool.chainNotArchivedState")} ➔ ${uiT(locale, afterArchived ? "tool.chainArchivedState" : "tool.chainNotArchivedState")}`);
+      } else if (action === "bind_emails" || action === "unbind_emails") {
+        const chain = chainOf(operation);
+        if (chain.length > 0) segments.push(chain);
+        const beforeCount = numberOf(operation["beforeBoundCount"]);
+        const afterCount = numberOf(operation["afterBoundCount"]);
+        const delta = numberOf(operation["deltaCount"]);
+        segments.push(uiT(locale, "tool.chainBoundCount", { before: beforeCount, after: afterCount, delta: delta > 0 ? `+${delta}` : String(delta) }));
+        const subjects = listOf(operation["emailSubjects"]).filter((entry): entry is string => typeof entry === "string");
+        if (subjects.length > 0) detail.push(subjects.join(" / "));
+      } else if (action === "clean_junk_chains") {
+        segments.push(uiT(locale, "tool.cleanJunkCount", { count: numberOf(operation["junkCount"]) }));
+        const titles = listOf(operation["junkTitles"]).filter((entry): entry is string => typeof entry === "string");
+        if (titles.length > 0) detail.push(uiT(locale, "tool.cleanJunkTitles", { titles: titles.join(" / ") }));
       } else if (action === "update_project_status") {
         const name = projectsName(operation["projectId"], operation["projectName"]);
         if (name.length > 0) segments.push(name);
@@ -842,14 +898,32 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       const action = textOf(operation["action"]);
       const lines: string[] = [];
       if (action === "update_project") {
+        const pushChange = (labelKey: UiKey, before: string, after: string): void => {
+          if (before === after) return;
+          lines.push(`${uiT(locale, labelKey)}：${before.length > 0 ? before : "-"} ➔ ${after.length > 0 ? after : "-"}`);
+        };
         const name = textOf(operation["name"]);
         const beforeName = textOf(operation["beforeName"]);
         if (name.length > 0 && beforeName.length > 0 && name !== beforeName) lines.push(`${beforeName} ➔ ${name}`);
+        if (operation["setName"] !== undefined) pushChange("tool.projectSetNameLabel", textOf(operation["beforeSetName"]), textOf(operation["setName"]));
+        if (operation["description"] !== undefined) pushChange("tool.projectDescriptionLabel", textOf(operation["beforeDescription"]), textOf(operation["description"]));
+        if (operation["keywordFilters"] !== undefined) {
+          const beforeKeywords = listOf(operation["beforeKeywordFilters"]).filter((entry): entry is string => typeof entry === "string");
+          const afterKeywords = listOf(operation["keywordFilters"]).filter((entry): entry is string => typeof entry === "string");
+          pushChange("tool.projectKeywordsLabel", beforeKeywords.join(" / "), afterKeywords.join(" / "));
+        }
         if (listOf(operation["linkedRuleIds"]).length > 0 || listOf(operation["beforeLinkedRuleIds"]).length > 0) {
           const beforeRules = beforeRuleNamesOf(operation);
           const afterRules = ruleNamesOf(operation);
           lines.push(`${uiT(locale, "tool.projectLinkedRules")}：${beforeRules.length > 0 ? beforeRules.join(" / ") : "-"} ➔ ${afterRules.length > 0 ? afterRules.join(" / ") : "-"}`);
         }
+        if (operation["color"] !== undefined) pushChange("tool.projectColorLabel", textOf(operation["beforeColor"]), textOf(operation["color"]));
+        const stageLabel = (value: unknown): string => {
+          const raw = textOf(value);
+          return isCanonicalEventStage(raw) ? defaultStageLabel(raw, locale) : raw;
+        };
+        if (operation["manualStage"] !== undefined) pushChange("tool.projectManualStageLabel", stageLabel(operation["beforeManualStage"]), stageLabel(operation["manualStage"]));
+        if (operation["manualStatusLabel"] !== undefined) pushChange("tool.projectManualStatusLabel", textOf(operation["beforeManualStatusLabel"]), textOf(operation["manualStatusLabel"]));
       } else if (action === "create_project") {
         const rules = ruleNamesOf(operation);
         if (rules.length > 0) lines.push(`${uiT(locale, "tool.projectLinkedRules")}：${rules.join(" / ")}`);
@@ -1002,6 +1076,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             <span>{uiT(locale, "tool.maintenanceCheckpointNote", { note: textOf(payload["checkpointNote"]) })}</span>
             <span className="text-[var(--ci-text-muted)]">{new Date(numberOf(payload["checkpointCreatedAt"])).toLocaleString()}</span>
             <span>{uiT(locale, payload["pinned"] === true ? "tool.maintenancePinOn" : "tool.maintenancePinOff")}</span>
+            <span className="text-[var(--ci-text-secondary)]">{uiT(locale, payload["pinned"] === true ? "tool.checkpointPinOnTransition" : "tool.checkpointPinOffTransition")}</span>
           </>
         ) : null}
         {action === "restore_checkpoint" ? (
@@ -1078,6 +1153,9 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         const upsertRows = listOf(payload["upsertRows"]).map(recordOf);
         const updateCells = listOf(payload["updateCells"]).map(recordOf);
         const deleteRows = listOf(payload["deleteRowIds"]).filter((entry): entry is string => typeof entry === "string");
+        const deleteColumnLabels = listOf(payload["deleteColumnLabels"]).filter((entry): entry is string => typeof entry === "string").map((label, index) => label.length > 0 ? label : columnLabelOf(deletedColumns[index] ?? ""));
+        const deleteRowLabels = listOf(payload["deleteRowLabels"]).filter((entry): entry is string => typeof entry === "string");
+        const emptyText = uiT(locale, "tool.projectTableEmptyValue");
         const skippedLocked = numberOf(payload["skippedLockedCells"]);
         return (
           <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
@@ -1096,6 +1174,22 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
               </span>
             ) : null}
             {skippedLocked > 0 ? <span>{uiT(locale, "tool.lockedCellsProtected", { count: skippedLocked })}</span> : null}
+            {deleteColumnLabels.length > 0 ? <span className="truncate">{uiT(locale, "tool.projectTableDeleteColumns", { names: deleteColumnLabels.join(" / ") })}</span> : null}
+            {deleteRowLabels.length > 0 ? <span className="truncate">{uiT(locale, "tool.projectTableDeleteRows", { names: deleteRowLabels.join(" / ") })}</span> : null}
+            {updateCells.length > 0 ? (
+              <ul className="list-disc pl-4">
+                {updateCells.slice(0, 20).map((cell, index) => (
+                  <li key={`pt_cell_${index}`} className="truncate">
+                    {uiT(locale, "tool.projectTableUpdateCellLine", {
+                      row: textOf(cell["rowLabel"]) || "-",
+                      col: textOf(cell["colLabel"]) || columnLabelOf(textOf(cell["colKey"])),
+                      before: textOf(cell["beforeValue"]) || emptyText,
+                      after: textOf(cell["afterValue"]) || emptyText,
+                    })}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         );
       }
@@ -1115,10 +1209,12 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     if (proposal.tool === "write_memory") {
       const isUpdate = payload["isUpdate"] === true;
       const beforeContent = textOf(payload["beforeContent"]);
+      const beforeTitle = textOf(payload["beforeTitle"]);
+      const titleText = textOf(payload["title"]);
       return (
         <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
           <span className="flex flex-wrap items-center gap-1">
-            <span className="font-medium">{textOf(payload["title"])}</span>
+            <span className="font-medium">{isUpdate && beforeTitle.length > 0 ? `${beforeTitle} ➔ ${titleText}` : titleText}</span>
             <span className="border border-[var(--ci-border-default)] px-1 text-[10px] dark:border-[var(--ci-border-default)]">{memoryScopeText()}</span>
           </span>
           {isUpdate && beforeContent.length > 0 ? (
@@ -1244,6 +1340,45 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
           {isPromptUpdate && noSelectedEmail ? (
             <span className="w-full text-[10px] text-[var(--ci-text-muted)]">{uiT(locale, "tool.promptSelectMailHint")}</span>
           ) : null}
+        </div>
+      ) : null}
+      {failed ? (
+        <div className="border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
+          <div data-testid="tool-proposal-error-card" className="rounded border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] p-2 text-[11px] leading-4 text-[var(--ci-danger-text)]">
+            <p className="font-semibold">{failure?.title !== undefined && failure.title.length > 0 ? failure.title : uiT(locale, "tool.badgeFailed")}</p>
+            <p className="mt-0.5 whitespace-pre-wrap">{failure?.summary ?? ""}</p>
+            {failure?.suggestion !== undefined && failure.suggestion.length > 0 ? (
+              <p className="mt-0.5 text-[var(--ci-text-secondary)]">
+                <span className="font-medium">{uiT(locale, "copilot.errorSuggestionLabel")}: </span>
+                {failure.suggestion}
+              </p>
+            ) : null}
+            {failure?.slotLabel !== undefined || failure?.modelName !== undefined ? (
+              <p className="mt-1 font-medium">
+                {uiT(locale, "copilot.errorSlotLine", {
+                  slot: failure?.slotLabel ?? "-",
+                  model: failure?.modelName ?? "-",
+                })}
+              </p>
+            ) : null}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {sessionId !== undefined && turnId !== undefined ? (
+              <button type="button" data-testid="tool-proposal-retry-btn" className={BUTTON} disabled={isApplying || isUndoing} onClick={() => { void retryFailed(); }}>
+                {uiT(locale, proposal.failedPhase === "undo" ? "tool.undo" : "copilot.retry")}
+              </button>
+            ) : null}
+            {showFailureSettings ? (
+              <button type="button" data-testid="tool-proposal-open-settings-btn" className={BUTTON} onClick={() => uiActions.setActivePage("settings")}>
+                {uiT(locale, "copilot.errorOpenSettings")}
+              </button>
+            ) : null}
+            {proposal.failedPhase !== "undo" && sessionId !== undefined && turnId !== undefined ? (
+              <button type="button" className={BUTTON} onClick={cancelFailed}>
+                {uiT(locale, "tool.dismiss")}
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

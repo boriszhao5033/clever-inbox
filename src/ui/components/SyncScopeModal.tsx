@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type MailAccountInfo } from "../../index";
-import { listAvailableAccounts, runSyncJob, store } from "../services/runtime";
+import { listAvailableAccountsWithDiagnostics, runSyncJob, store } from "../services/runtime";
 import { SyncScopeControls } from "./SyncScopeControls";
 import type { SyncScopeValue } from "./SyncScopeControls";
 import { computeScopeCutoff, defaultSyncScopeValue, getScopeTier } from "./SyncScopeControls";
@@ -16,26 +16,46 @@ const primaryClass = "ci-btn ci-btn-primary ci-btn-md disabled:cursor-not-allowe
 const secondaryClass = "ci-btn ci-btn-sm disabled:cursor-not-allowed disabled:opacity-50";
 
 export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
+  if (!open) return null;
+  return <SyncScopeModalContent locale={locale} onClose={onClose} />;
+}
+
+interface SyncScopeModalContentProps {
+  locale: LocaleCode;
+  onClose: () => void;
+}
+
+function SyncScopeModalContent({ locale, onClose }: SyncScopeModalContentProps) {
   const emailCount = useLiveQuery(() => store.emails.count(), []);
   const [accounts, setAccounts] = useState<MailAccountInfo[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [value, setValue] = useState<SyncScopeValue>(defaultSyncScopeValue);
   const [bypassSoftCap, setBypassSoftCap] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
     let active = true;
-    setSelectedAccountIds([]);
-    setValue(defaultSyncScopeValue());
-    setBypassSoftCap(true);
-    void listAvailableAccounts()
-      .then((rows) => { if (active) setAccounts(rows); })
-      .catch(() => { if (active) setAccounts([]); });
+    setLoading(true);
+    setLoadError(null);
+    void listAvailableAccountsWithDiagnostics()
+      .then((result) => {
+        if (!active) return;
+        setAccounts(result.accounts);
+        setSelectedAccountIds(result.accounts.map((account) => account.id));
+        setLoadError(result.accounts.length === 0 ? result.error : null);
+        setLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setAccounts([]);
+        setLoadError(error instanceof Error ? error.message : String(error));
+        setLoading(false);
+      });
     return () => { active = false; };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
     function handleKeyDown(event: KeyboardEvent): void {
       if (event.key !== "Escape") return;
       event.stopPropagation();
@@ -43,13 +63,11 @@ export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
     }
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  }, [onClose]);
 
   const cutoffTs = computeScopeCutoff(value);
   const tier = getScopeTier(cutoffTs);
-  const canStart = selectedAccountIds.length > 0;
+  const canStart = !loading && selectedAccountIds.length > 0;
 
   function toggleAccount(id: string): void {
     setSelectedAccountIds((previous) => (previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]));
@@ -78,6 +96,8 @@ export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
             value={value}
             onChange={setValue}
             tier={tier}
+            loading={loading}
+            loadError={loadError}
             showFirstImportNotice={(emailCount ?? 0) === 0}
           />
         </div>

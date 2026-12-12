@@ -29,6 +29,8 @@ export {
   StructuredParseError,
   extractDirtyJson,
   extractBatchResultsArray,
+  isModelNotFoundHttpError,
+  DEFAULT_COPILOT_CALL_TIMEOUT_MS,
   callTextLLM,
   callStructuredLLM,
   callStreamingTextLLM,
@@ -42,7 +44,7 @@ export {
   getEndpointNativeToolsSupport,
   markEndpointNativeToolsUnsupported,
 } from "./core/llmClient";
-export type { ChatMessage, ChatContentPart, LLMClientOptions, StreamingTextOptions, OpenAiToolFunctionDef, OpenAiToolDef, CopilotToolCallWire, CopilotChatMessage, CopilotParsedToolCall, CopilotLLMOptions, CopilotLLMResult } from "./core/llmClient";
+export type { ChatMessage, ChatContentPart, LLMClientOptions, StreamingTextOptions, OpenAiToolFunctionDef, OpenAiToolDef, CopilotToolCallWire, CopilotChatMessage, CopilotParsedToolCall, CopilotLLMOptions, CopilotLLMResult, LLMHttpErrorMetadata } from "./core/llmClient";
 
 export { getRunEpoch, bumpRunEpoch } from "./core/runEpoch";
 export { computeRepairPromptSignature } from "./core/repairSignature";

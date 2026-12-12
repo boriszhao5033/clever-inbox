@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import type { I18nKey, I18nParams } from "./i18n";
 import type { EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, StoredReport } from "./email";
 
@@ -141,6 +141,7 @@ export interface GlobalCheckpointRecord {
   rulesConfig: RulesConfig;
   memoriesJson: string;
   projectsJson: string;
+  manualOverridesJson?: string;
   accountAiMinDates: Record<string, string>;
   eventChainsJson?: string;
   eventNodesJson?: string;

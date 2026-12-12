@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import type { CleverInboxStore, PromptStageId, StoredChatSessionRow } from "../../index";
+import { SlotNameSchema } from "../../index";
+import type { CleverInboxStore, PromptStageId, SlotName, StoredChatSessionRow } from "../../index";
 import { sanitizeCopilotDisplayReply } from "../copilot/copilotReplySanitizer";
 
 export type PromptStageUpdateMode = "replace_section" | "replace_all" | "append" | "reset_default";
@@ -59,10 +60,12 @@ export interface ReadToolTrace {
   detail: string;
 }
 
+export type ProposalStatus = "pending" | "applied" | "undone" | "dismissed" | "failed";
+
 export interface ToolProposal {
   id: string;
   tool: StateChangingTool;
-  status: "pending" | "applied" | "undone" | "dismissed";
+  status: ProposalStatus;
   summary: string;
   payload: Record<string, unknown>;
   undoData?: Record<string, unknown>;
@@ -89,6 +92,8 @@ export interface ToolProposal {
   autoContinueOnPrerequisiteConfirm?: boolean;
   hasDownstreamDependency?: boolean;
   noOpWarning?: boolean;
+  errorDiagnostic?: CopilotTurnError;
+  failedPhase?: "apply" | "undo";
 }
 
 export interface ChatTurnError {
@@ -97,7 +102,15 @@ export interface ChatTurnError {
   summary: string;
   suggestion?: string;
   retryPrompt: string;
+  canOpenSettings?: boolean;
+  retryable?: boolean;
+  slotName?: SlotName;
+  slotLabel?: string;
+  modelName?: string;
+  status?: number;
 }
+
+export type CopilotTurnError = ChatTurnError;
 
 export interface ChatTurn {
   id: string;
@@ -127,6 +140,7 @@ export interface ChatSnapshot {
   isCompacting: boolean;
   copilotPhase: CopilotPhase;
   copilotStage: CopilotStage;
+  sessionCompactionError: CopilotTurnError | null;
 }
 
 export const CHAT_STORAGE_KEY = "ci.chatSessions";
@@ -204,13 +218,28 @@ function stringRecord(value: unknown): Record<string, string> {
 function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
+function normalizeTurnError(value: unknown): CopilotTurnError | null {
+  if (!isRecord(value) || typeof value["summary"] !== "string" || typeof value["retryPrompt"] !== "string") return null;
+  const error: CopilotTurnError = { summary: value["summary"], retryPrompt: value["retryPrompt"] };
+  if (typeof value["code"] === "string") error.code = value["code"];
+  if (typeof value["title"] === "string") error.title = value["title"];
+  if (typeof value["suggestion"] === "string") error.suggestion = value["suggestion"];
+  if (typeof value["canOpenSettings"] === "boolean") error.canOpenSettings = value["canOpenSettings"];
+  if (typeof value["retryable"] === "boolean") error.retryable = value["retryable"];
+  if (typeof value["slotLabel"] === "string") error.slotLabel = value["slotLabel"];
+  if (typeof value["modelName"] === "string") error.modelName = value["modelName"];
+  if (typeof value["status"] === "number" && Number.isFinite(value["status"])) error.status = value["status"];
+  const slotName = SlotNameSchema.safeParse(value["slotName"]);
+  if (slotName.success) error.slotName = slotName.data;
+  return error;
+}
 function normalizeProposal(value: unknown): ToolProposal | null {
   if (!isRecord(value)) return null;
   const rawTool = value["tool"];
   const tool = rawTool === "propose_purge" ? "propose_local_cleanup" : rawTool;
   const status = value["status"];
   if (!PROPOSAL_TOOLS.includes(tool as StateChangingTool)) return null;
-  if (status !== "pending" && status !== "applied" && status !== "undone" && status !== "dismissed") return null;
+  if (status !== "pending" && status !== "applied" && status !== "undone" && status !== "dismissed" && status !== "failed") return null;
   const id = asString(value["id"]);
   if (id.length === 0) return null;
   const proposal: ToolProposal = {
@@ -269,6 +298,10 @@ function normalizeProposal(value: unknown): ToolProposal | null {
   if (value["autoContinueOnPrerequisiteConfirm"] === true) proposal.autoContinueOnPrerequisiteConfirm = true;
   if (value["hasDownstreamDependency"] === true) proposal.hasDownstreamDependency = true;
   if (value["noOpWarning"] === true) proposal.noOpWarning = true;
+  const errorDiagnostic = normalizeTurnError(value["errorDiagnostic"]);
+  if (errorDiagnostic !== null) proposal.errorDiagnostic = errorDiagnostic;
+  const failedPhase = value["failedPhase"];
+  if (failedPhase === "apply" || failedPhase === "undo") proposal.failedPhase = failedPhase;
   return proposal;
 }
 function normalizeTurn(value: unknown): ChatTurn | null {
@@ -290,14 +323,8 @@ function normalizeTurn(value: unknown): ChatTurn | null {
     const proposals = value["proposals"].map(normalizeProposal).filter((entry): entry is ToolProposal => entry !== null);
     if (proposals.length > 0) turn.proposals = proposals;
   }
-  const rawError = value["error"];
-  if (isRecord(rawError) && typeof rawError["summary"] === "string" && typeof rawError["retryPrompt"] === "string") {
-    const error: ChatTurnError = { summary: rawError["summary"], retryPrompt: rawError["retryPrompt"] };
-    if (typeof rawError["code"] === "string") error.code = rawError["code"];
-    if (typeof rawError["title"] === "string") error.title = rawError["title"];
-    if (typeof rawError["suggestion"] === "string") error.suggestion = rawError["suggestion"];
-    turn.error = error;
-  }
+  const error = normalizeTurnError(value["error"]);
+  if (error !== null) turn.error = error;
   return sanitizeTurn(turn);
 }
 function normalizeSession(value: unknown): ChatSession | null {
@@ -342,7 +369,7 @@ function parseRawSnapshot(raw: string): ChatSnapshot | null {
     if (sessions.length === 0) return null;
     const active = isRecord(parsed) ? asString(parsed["activeSessionId"]) || asString(parsed["activeId"]) : "";
     const activeSessionId = sessions.some((entry) => entry.id === active) ? active : sessions[0]?.id ?? "";
-    return { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" };
+    return { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle", sessionCompactionError: null };
   } catch {
     return null;
   }
@@ -372,6 +399,7 @@ let state: ChatSnapshot = stored ?? (() => {
     isCompacting: false,
     copilotPhase: "idle",
     copilotStage: "idle",
+    sessionCompactionError: null,
   };
 })();
 
@@ -499,7 +527,7 @@ function createSession(title?: string): ChatSession {
 }
 function switchSession(sessionId: string): void {
   if (state.activeSessionId === sessionId || !state.sessions.some((session) => session.id === sessionId)) return;
-  commit({ ...state, activeSessionId: sessionId });
+  commit({ ...state, activeSessionId: sessionId, sessionCompactionError: null });
 }
 function deleteSession(sessionId: string): void {
   const remaining = state.sessions.filter((session) => session.id !== sessionId);
@@ -529,13 +557,41 @@ function appendTurn(sessionId: string, turn: ChatTurn): void {
   });
 }
 function updateProposal(sessionId: string, turnId: string, proposalId: string, patch: Partial<ToolProposal>): void {
+  const nextStatus = patch.status;
+  const clearsError = nextStatus === "applied" || nextStatus === "undone" || nextStatus === "pending" || nextStatus === "dismissed";
+  const resolvedPatch: Partial<ToolProposal> = clearsError
+    ? {
+        ...patch,
+        ...(Object.prototype.hasOwnProperty.call(patch, "errorDiagnostic") ? {} : { errorDiagnostic: undefined }),
+        ...(Object.prototype.hasOwnProperty.call(patch, "failedPhase") ? {} : { failedPhase: undefined }),
+      }
+    : patch;
   updateSession(sessionId, (session) => ({
     ...session,
     turns: session.turns.map((turn) => turn.id !== turnId ? turn : {
       ...turn,
-      proposals: (turn.proposals ?? []).map((proposal) => proposal.id === proposalId ? { ...proposal, ...patch } : proposal),
+      proposals: (turn.proposals ?? []).map((proposal) => proposal.id === proposalId ? { ...proposal, ...resolvedPatch } : proposal),
     }),
   }));
+}
+function setProposalError(
+  sessionId: string,
+  turnId: string,
+  proposalId: string,
+  phase: "apply" | "undo",
+  error: CopilotTurnError,
+): void {
+  updateProposal(sessionId, turnId, proposalId, { status: "failed", failedPhase: phase, errorDiagnostic: error });
+}
+function clearProposalError(sessionId: string, turnId: string, proposalId: string): void {
+  const session = findSession(sessionId);
+  const proposal = session?.turns.find((turn) => turn.id === turnId)?.proposals?.find((entry) => entry.id === proposalId);
+  const restoreStatus: ProposalStatus = proposal?.failedPhase === "undo" ? "applied" : "pending";
+  updateProposal(sessionId, turnId, proposalId, { status: restoreStatus, errorDiagnostic: undefined, failedPhase: undefined });
+}
+function setCompactionError(error: CopilotTurnError | null): void {
+  if (state.sessionCompactionError === error) return;
+  commitTransient({ ...state, sessionCompactionError: error });
 }
 function applyCompression(sessionId: string, summaryText: string): void {
   updateSession(sessionId, (session) => ({
@@ -565,7 +621,7 @@ function setCopilotStage(stage: CopilotStage): void {
   commitTransient({ ...state, copilotStage: stage });
 }
 function resetTransientState(): void {
-  commitTransient({ ...state, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" });
+  commitTransient({ ...state, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle", sessionCompactionError: null });
 }
 function enqueueLegacyMigration(): void {
   const raw = readStorage(CHAT_STORAGE_KEY);
@@ -588,7 +644,9 @@ export function hydrateChatStore(): void {
   state = { ...state, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" };
   emit();
 }
-export async function hydrateChatStoreFromDb(targetStore?: CleverInboxStore): Promise<void> {
+export async function hydrateChatStoreFromDb(
+  targetStore?: Pick<CleverInboxStore, "listChatSessionRows" | "bulkPutChatSessionRows">,
+): Promise<{ ok: boolean }> {
   const store = targetStore ?? await resolvePersistenceStore();
   const legacySnapshot = readInitialSnapshot();
   if (legacySnapshot !== null) {
@@ -602,21 +660,23 @@ export async function hydrateChatStoreFromDb(targetStore?: CleverInboxStore): Pr
   let rows: StoredChatSessionRow[];
   try {
     rows = await store.listChatSessionRows();
-  } catch {
-    return;
+  } catch (error) {
+    console.warn("[CleverInbox] hydrateChatStoreFromDb failed:", error);
+    return { ok: false };
   }
-  if (rows.length === 0) return;
+  if (rows.length === 0) return { ok: true };
   const sessions: ChatSession[] = [];
   for (const row of rows) {
     const session = normalizeSession(row);
     if (session !== null) sessions.push(session);
   }
-  if (sessions.length === 0) return;
+  if (sessions.length === 0) return { ok: true };
   const rowActiveId = rows.find((row) => row.isActive === true)?.id ?? "";
   const storedActive = readStorage(ACTIVE_SESSION_KEY) ?? rowActiveId;
   const activeSessionId = sessions.some((session) => session.id === storedActive) ? storedActive : sessions[0]?.id ?? "";
-  state = { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" };
+  state = { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle", sessionCompactionError: null };
   emit();
+  return { ok: true };
 }
 export function computeSessionContextPercent(session: ChatSession, extraChars = 800): number {
   let chars = session.compressedSummary.length + Math.max(0, extraChars);
@@ -708,6 +768,7 @@ function replaceTurn(sessionId: string, turnId: string, replacement: ChatTurn): 
 export const chatActions = Object.freeze({
   createSession, switchSession, deleteSession, appendTurn, updateTurn, replaceTurn, updateProposal, applyCompression, applyCompaction: applyCompression,
   previewTruncateFromTurn, truncateFromTurn,
+  setProposalError, clearProposalError, setCompactionError,
   setSending, setCompacting, setCopilotStage, resetTransientState, hydrate: hydrateChatStore, hydrateFromDb: hydrateChatStoreFromDb,
 });
 export function useChatState(): ChatSnapshot {
