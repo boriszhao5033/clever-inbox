@@ -302,6 +302,18 @@ export function clearSavedReportCheckpointTs(): void {
   removeStorage(LAST_REPORT_CHECKPOINT_KEY);
 }
 
+export function readLastReportTs(): number {
+  return getSavedReportCheckpointTs();
+}
+
+export function writeLastReportTs(ts: number): void {
+  if (!Number.isFinite(ts) || ts <= 0) {
+    removeStorage(LAST_REPORT_CHECKPOINT_KEY);
+    return;
+  }
+  writeStorage(LAST_REPORT_CHECKPOINT_KEY, String(Math.floor(ts)));
+}
+
 function parseAccountDates(raw: string | null): Record<string, string> {
   if (raw === null || raw.trim().length === 0) return {};
   try {

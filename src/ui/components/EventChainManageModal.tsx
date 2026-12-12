@@ -17,6 +17,7 @@ import type {
 } from "../../index";
 import {
   addStandaloneEventNode,
+  batchRemoveNodesFromChain,
   bindEmailsToChain,
   mergeMultipleEventChains,
   removeNodeFromChain,
@@ -289,6 +290,21 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
       setBusy(false);
     }
   }
+  async function batchRemoveNodes(): Promise<void> {
+    if (selectedNodeIds.length === 0) return;
+    setErrorMsg("");
+    setBusy(true);
+    try {
+      const result = await batchRemoveNodesFromChain(store, chain.id, selectedNodeIds);
+      setSelectedNodeIds([]);
+      if (result.chainAutoDeleted) onClose();
+      onChanged();
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "");
+    } finally {
+      setBusy(false);
+    }
+  }
   function toggleNode(nodeId: string): void {
     setSelectedNodeIds((current) => current.includes(nodeId) ? current.filter((id) => id !== nodeId) : [...current, nodeId]);
   }
@@ -354,6 +370,7 @@ export function EventChainManageModal(props: EventChainManageModalProps) {
                 </div>
               </div>
             ))}
+            <button type="button" data-testid="batch-remove-nodes-btn" disabled={busy || selectedNodeIds.length === 0} className="ci-btn ci-btn-danger ci-btn-xs" onClick={() => void batchRemoveNodes()}>{uiT(locale, "chains.batchRemoveNodes")}</button>
             <div className="flex flex-col gap-1 border border-[var(--ci-border-default)] p-2">
               <h4 className="text-[10px] font-semibold uppercase tracking-wide ci-text-muted">{uiT(locale, "chains.addNodeSection")}</h4>
               <input value={newNodeTitle} onChange={(event) => setNewNodeTitle(event.target.value)} placeholder={uiT(locale, "chains.standaloneTitlePlaceholder")} className={FIELD} />

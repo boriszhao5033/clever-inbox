@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
 import type { PromptStageId } from "../../index";
+import { sanitizeCopilotDisplayReply } from "../copilot/copilotReplySanitizer";
 
 export type PromptStageUpdateMode = "replace_section" | "replace_all" | "append" | "reset_default";
 export type PromptSuggestedFollowUp = "rerun_selected_email" | "open_data_repair" | "none";
 export type DataRepairProposalMode = "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only" | "resume_paused";
-export type DataRepairProposalRange = "7d" | "30d" | "90d" | "all" | "selected";
+export type DataRepairProposalRange = "7d" | "30d" | "90d" | "all" | "selected" | "filtered";
 
 export interface PromptStageUpdatePreview {
   stage: PromptStageId;
@@ -36,6 +37,7 @@ export type ToolName =
   | "propose_workspace_preferences"
   | "read_workspace_maintenance"
   | "propose_workspace_maintenance"
+  | "read_radar"
   | "search_local_emails";
 
 export type StateChangingTool =
@@ -53,7 +55,7 @@ export type StateChangingTool =
   | "propose_workspace_preferences"
   | "propose_workspace_maintenance";
 export interface ReadToolTrace {
-  tool: "read_manual" | "read_memory" | "search_local_emails" | "read_pipeline_prompts" | "read_event_chains" | "read_workspace_maintenance";
+  tool: "read_manual" | "read_memory" | "search_local_emails" | "read_pipeline_prompts" | "read_event_chains" | "read_radar" | "read_workspace_maintenance";
   detail: string;
 }
 
@@ -156,7 +158,7 @@ function recordOf(value: unknown): Record<string, unknown> {
 function normalizeTrace(value: unknown): ReadToolTrace | null {
   if (!isRecord(value)) return null;
   const tool = value["tool"];
-  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails" && tool !== "read_pipeline_prompts" && tool !== "read_event_chains" && tool !== "read_workspace_maintenance") return null;
+  if (tool !== "read_manual" && tool !== "read_memory" && tool !== "search_local_emails" && tool !== "read_pipeline_prompts" && tool !== "read_event_chains" && tool !== "read_radar" && tool !== "read_workspace_maintenance") return null;
   return { tool, detail: asString(value["detail"]) };
 }
 function normalizeDiffLine(value: unknown): { type: "same" | "add" | "remove"; text: string } | null {
@@ -241,7 +243,7 @@ function normalizeProposal(value: unknown): ToolProposal | null {
     proposal.mode = mode;
   }
   const range = value["range"];
-  if (range === "7d" || range === "30d" || range === "90d" || range === "all" || range === "selected") {
+  if (range === "7d" || range === "30d" || range === "90d" || range === "all" || range === "selected" || range === "filtered") {
     proposal.range = range;
   }
   if (typeof value["accountId"] === "string" || value["accountId"] === null) {
@@ -285,7 +287,7 @@ function normalizeTurn(value: unknown): ChatTurn | null {
   if (isRecord(rawError) && typeof rawError["summary"] === "string" && typeof rawError["retryPrompt"] === "string") {
     turn.error = { summary: rawError["summary"], retryPrompt: rawError["retryPrompt"] };
   }
-  return turn;
+  return sanitizeTurn(turn);
 }
 function normalizeSession(value: unknown): ChatSession | null {
   if (!isRecord(value)) return null;
@@ -385,13 +387,21 @@ function deleteSession(sessionId: string): void {
   const activeSessionId = state.activeSessionId === sessionId ? remaining[0]?.id ?? "" : state.activeSessionId;
   commit({ ...state, sessions: remaining, activeSessionId });
 }
+function sanitizeTurn(turn: ChatTurn): ChatTurn {
+  if (turn.role !== "assistant") return turn;
+  const hasProposals = turn.error === undefined && (turn.proposals?.length ?? 0) > 0;
+  const hasTraces = turn.error === undefined && (turn.traces?.length ?? 0) > 0;
+  if (turn.content.trim().length === 0 && !hasProposals && !hasTraces) return turn;
+  const content = sanitizeCopilotDisplayReply(turn.content, { hasProposals, hasTraces });
+  return content === turn.content ? turn : { ...turn, content };
+}
 function appendTurn(sessionId: string, turn: ChatTurn): void {
   updateSession(sessionId, (session) => {
     const autoTitle = /^Session \d+$/.test(session.title);
     const title = turn.role === "user" && session.turns.length === 0 && autoTitle
       ? turn.content.trim().slice(0, 42) || session.title
       : session.title;
-    return { ...session, title, turns: [...session.turns, turn] };
+    return { ...session, title, turns: [...session.turns, sanitizeTurn(turn)] };
   });
 }
 function updateProposal(sessionId: string, turnId: string, proposalId: string, patch: Partial<ToolProposal>): void {
@@ -511,8 +521,14 @@ function truncateFromTurn(sessionId: string, targetTurnId: string): string[] {
   }));
   return removedTurnIds;
 }
+function updateTurn(sessionId: string, turnId: string, patch: Partial<ChatTurn>): void {
+  updateSession(sessionId, (session) => ({
+    ...session,
+    turns: session.turns.map((turn) => (turn.id === turnId ? sanitizeTurn({ ...turn, ...patch }) : turn)),
+  }));
+}
 export const chatActions = Object.freeze({
-  createSession, switchSession, deleteSession, appendTurn, updateProposal, applyCompression,
+  createSession, switchSession, deleteSession, appendTurn, updateTurn, updateProposal, applyCompression,
   previewTruncateFromTurn, truncateFromTurn,
   setSending, setCompacting, resetTransientState, hydrate: hydrateChatStore,
 });

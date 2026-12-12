@@ -70,6 +70,47 @@ export interface ChatMessage {
   content: string | readonly ChatContentPart[];
 }
 
+export interface OpenAiToolFunctionDef {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface OpenAiToolDef {
+  type: "function";
+  function: OpenAiToolFunctionDef;
+}
+
+export interface CopilotToolCallWire {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+export type CopilotChatMessage =
+  | { role: "system" | "user"; content: string | readonly ChatContentPart[] }
+  | { role: "assistant"; content: string | null; tool_calls?: readonly CopilotToolCallWire[] }
+  | { role: "tool"; tool_call_id: string; content: string; name?: string };
+
+export interface CopilotParsedToolCall {
+  id: string;
+  name: string;
+  argumentsText: string;
+  parsedArgs: Record<string, unknown>;
+}
+
+export interface CopilotLLMOptions extends LLMClientOptions {
+  tools?: readonly OpenAiToolDef[];
+  toolChoice?: "auto" | "none";
+  forceJsonFallback?: boolean;
+}
+
+export interface CopilotLLMResult {
+  content: string | null;
+  toolCalls: CopilotParsedToolCall[];
+  usedNativeTools: boolean;
+}
+
 export type ThinkingMode = "disabled" | "enabled" | "default";
 
 export interface LLMClientOptions {
@@ -315,6 +356,7 @@ function waitWithSignal(ms: number, signal: AbortSignal | undefined): Promise<vo
 /* ------------------------------------------------------------------ */
 
 const endpointCapabilityCache = new Map<string, boolean>();
+const endpointNativeToolsCache = new Map<string, boolean>();
 
 function endpointCacheKey(baseUrl: string, model: string): string {
   return `${baseUrl.replace(/\/+$/, "").toLowerCase()}::${model.toLowerCase()}`;
@@ -327,8 +369,18 @@ export function getEndpointZeroThinkingSupport(baseUrl: string, model: string): 
 
 export function resetEndpointCapabilityCache(): void {
   endpointCapabilityCache.clear();
+  endpointNativeToolsCache.clear();
   endpointTtftEwma.clear();
   auth403Streak.clear();
+}
+
+/** True unless the endpoint has previously rejected native tools / tool-role messages. */
+export function getEndpointNativeToolsSupport(baseUrl: string, model: string): boolean {
+  return endpointNativeToolsCache.get(endpointCacheKey(baseUrl, model)) !== false;
+}
+
+export function markEndpointNativeToolsUnsupported(baseUrl: string, model: string): void {
+  endpointNativeToolsCache.set(endpointCacheKey(baseUrl, model), false);
 }
 
 function markEndpointZeroThinkingUnsupported(baseUrl: string, model: string): void {
@@ -543,6 +595,264 @@ export async function callTextLLM(
     throw new StructuredParseError("LLM response did not contain assistant content", redactSecret(rawBody, slot.apiKey));
   }
   return content;
+}
+/* ------------------------------------------------------------------ */
+/* Copilot native tool-calling caller with JSON envelope fallback     */
+/* ------------------------------------------------------------------ */
+
+function contentToString(content: string | readonly ChatContentPart[]): string {
+  if (typeof content === "string") return content;
+  const parts: string[] = [];
+  for (const part of content) {
+    if (part.type === "text") parts.push(part.text);
+  }
+  return parts.join("");
+}
+
+function parseToolArguments(raw: unknown): Record<string, unknown> {
+  if (isRecord(raw)) return { ...raw };
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    try {
+      const parsed = extractDirtyJson(raw);
+      return isRecord(parsed) ? { ...parsed } : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function extractNativeToolCalls(message: unknown): CopilotParsedToolCall[] {
+  if (!isRecord(message)) return [];
+  const raw = message["tool_calls"];
+  if (!isArray(raw)) return [];
+  const calls: CopilotParsedToolCall[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index];
+    if (!isRecord(entry)) continue;
+    const fn = entry["function"];
+    if (!isRecord(fn)) continue;
+    const name = typeof fn["name"] === "string" ? fn["name"].trim() : "";
+    if (name.length === 0) continue;
+    const rawArgs = fn["arguments"];
+    const argumentsText = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
+    const idValue = entry["id"];
+    const id = typeof idValue === "string" && idValue.trim().length > 0 ? idValue : `call_${index}`;
+    calls.push({ id, name, argumentsText, parsedArgs: parseToolArguments(rawArgs) });
+  }
+  return calls;
+}
+
+const JSON_TOOL_PROTOCOL_REMINDER =
+  'Respond ONLY with a single JSON object shaped as {"tool_calls":[{"tool":"tool_name","args":{...}}],"reply":"short text"}. Put no prose outside the JSON.';
+
+interface FlatChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+function flattenMessagesForJsonFallback(messages: readonly CopilotChatMessage[]): FlatChatMessage[] {
+  const output: FlatChatMessage[] = [];
+  let reminder = false;
+  for (const message of messages) {
+    if (message.role === "system") {
+      const text = contentToString(message.content);
+      if (!reminder) {
+        output.push({ role: "system", content: text.length > 0 ? `${text}\n\n${JSON_TOOL_PROTOCOL_REMINDER}` : JSON_TOOL_PROTOCOL_REMINDER });
+        reminder = true;
+      } else {
+        output.push({ role: "system", content: text });
+      }
+      continue;
+    }
+    if (message.role === "user") {
+      output.push({ role: "user", content: contentToString(message.content) });
+      continue;
+    }
+    if (message.role === "assistant") {
+      const calls = message.tool_calls ?? [];
+      if (calls.length > 0) {
+        const envelope = {
+          tool_calls: calls.map((call) => ({ tool: call.function.name, args: parseToolArguments(call.function.arguments) })),
+          reply: typeof message.content === "string" ? message.content : "",
+        };
+        output.push({ role: "assistant", content: JSON.stringify(envelope) });
+      } else {
+        output.push({ role: "assistant", content: typeof message.content === "string" ? message.content : "" });
+      }
+      continue;
+    }
+    if (message.role === "tool") {
+      output.push({ role: "user", content: `Tool execution result (id=${message.tool_call_id}):\n${message.content}` });
+    }
+  }
+  if (!reminder) output.unshift({ role: "system", content: JSON_TOOL_PROTOCOL_REMINDER });
+  return output;
+}
+
+/**
+ * Calls an OpenAI-compatible endpoint preferring native function calling and
+ * transparently degrading to a structured JSON envelope when an endpoint
+ * rejects tools, the tool role, strict JSON mode, or the zero-thinking fields.
+ * An assistant message carrying only tool calls legitimately has null content.
+ */
+export async function callCopilotLLM(
+  slot: ModelSlotConfig,
+  messages: readonly CopilotChatMessage[],
+  opts?: CopilotLLMOptions,
+): Promise<CopilotLLMResult> {
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+  const url = slot.baseUrl.replace(/\/+$/, "") + "/chat/completions";
+  const baseBackoffMs = Math.max(0, opts?.baseBackoffMs ?? 500);
+  const maxRetries = Math.max(0, opts?.maxRetries ?? 2);
+  const temperature = opts?.temperature ?? 0.1;
+  const tools = opts?.tools;
+  const hasTools = tools !== undefined && tools.length > 0;
+  let nativeTools = hasTools && opts?.forceJsonFallback !== true && getEndpointNativeToolsSupport(slot.baseUrl, slot.model);
+  let includeResponseFormat = !nativeTools;
+  let thinkingMode: ThinkingMode = opts?.thinkingMode ?? "disabled";
+  const { hardMs, ttftMs } = resolveThreeTierTimeouts(opts);
+  const externalSignal = opts?.signal;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer " + slot.apiKey,
+  };
+  const governed = isGovernedFetch(fetchImpl);
+  const headerTimeoutMs = Math.max(1, Math.min(ttftMs, hardMs));
+  let attempts = 0;
+  let response: Response | undefined;
+  let usedNativeTools = nativeTools;
+  let lastController: AbortController | undefined;
+  let lastTimeoutSignal: AbortSignal | undefined;
+
+  while (response === undefined) {
+    if (externalSignal?.aborted === true) throw abortError();
+    const attemptController = governed ? new AbortController() : undefined;
+    lastController = attemptController;
+    const timeoutSignal = governed ? undefined : AbortSignal.timeout(hardMs);
+    lastTimeoutSignal = timeoutSignal;
+    let signal: AbortSignal;
+    if (governed) {
+      const controller = attemptController as AbortController;
+      signal = externalSignal === undefined ? controller.signal : AbortSignal.any([externalSignal, controller.signal]);
+    } else {
+      const timeout = timeoutSignal as AbortSignal;
+      signal = externalSignal === undefined ? timeout : AbortSignal.any([externalSignal, timeout]);
+    }
+    const plan = resolveThinkingFields(slot, thinkingMode);
+    const outboundMessages = nativeTools ? messages : flattenMessagesForJsonFallback(messages);
+    const body: Record<string, unknown> = { model: slot.model, messages: outboundMessages };
+    if (plan === null || !plan.omitTemperature) body["temperature"] = temperature;
+    if (nativeTools && tools !== undefined) {
+      body["tools"] = tools;
+      body["tool_choice"] = opts?.toolChoice ?? "auto";
+    }
+    if (!nativeTools && includeResponseFormat) body["response_format"] = { type: "json_object" };
+    if (plan !== null) Object.assign(body, plan.fields);
+    const requestInit: RequestInit = { method: "POST", headers, signal, body: JSON.stringify(body) };
+    let current: Response;
+    try {
+      current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, headerTimeoutMs) : requestInit);
+    } catch (error) {
+      if (externalSignal?.aborted) throw abortError();
+      const timedOut = timeoutSignal?.aborted === true || isTimeoutError(error);
+      if (timedOut) {
+        if (attempts < maxRetries) { await wait(backoffDelay(attempts, baseBackoffMs)); attempts += 1; continue; }
+        throw new LLMTimeoutError(hardMs);
+      }
+      throw error;
+    }
+    if (!current.ok) {
+      const status = current.status;
+      const nativeRejected = nativeTools && hasTools && (status === 400 || status === 422 || status === 501);
+      if (nativeRejected) {
+        if (status === 501) {
+          markEndpointNativeToolsUnsupported(slot.baseUrl, slot.model);
+          nativeTools = false;
+          includeResponseFormat = true;
+          continue;
+        }
+        const errBody = await current.text().catch(() => "");
+        const thinkingMismatch = plan !== null && /thinking|reasoning/i.test(errBody) && !/tool|function|role/i.test(errBody);
+        if (thinkingMismatch) {
+          markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
+          thinkingMode = "default";
+          continue;
+        }
+        markEndpointNativeToolsUnsupported(slot.baseUrl, slot.model);
+        nativeTools = false;
+        includeResponseFormat = true;
+        continue;
+      }
+      if ((status === 400 || status === 422) && plan !== null) {
+        const errBody = await current.text().catch(() => "");
+        if (errBody.trim().length === 0 || /thinking|reasoning/i.test(errBody)) {
+          markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
+          thinkingMode = "default";
+          continue;
+        }
+      }
+      if (status === 400 && !nativeTools && includeResponseFormat) {
+        includeResponseFormat = false;
+        continue;
+      }
+      if (!governed) {
+        if (status === 401 || status === 402) { response = current; break; }
+        if (status === 403 && maxRetries > 0) {
+          const streak = noteAuth403Streak(slot.baseUrl, slot.model);
+          if (streak <= 2) { await waitWithSignal(opts?.auth403CooldownMs ?? 10_000, externalSignal); continue; }
+          response = current;
+          break;
+        }
+      }
+      if (isRetryableStatus(status) && attempts < maxRetries) {
+        await wait(backoffDelay(attempts, baseBackoffMs));
+        attempts += 1;
+        continue;
+      }
+      response = current;
+      break;
+    }
+    clearAuth403Streak(slot.baseUrl, slot.model);
+    usedNativeTools = nativeTools;
+    response = current;
+  }
+
+  if (response === undefined) throw new Error("LLM request failed");
+  if (!response.ok) throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
+
+  let bodyTimedOut = false;
+  const finalController = lastController;
+  const bodyTimer = governed && finalController !== undefined
+    ? setTimeout(() => { bodyTimedOut = true; try { finalController.abort("HARD_TIMEOUT"); } catch { /* already aborted */ } }, Math.max(1, hardMs))
+    : undefined;
+  let rawBody: string;
+  try {
+    rawBody = await response.text();
+  } catch (error) {
+    if (externalSignal?.aborted) throw abortError();
+    if (bodyTimedOut || (!governed && lastTimeoutSignal?.aborted === true)) throw new LLMTimeoutError(hardMs);
+    throw error;
+  } finally {
+    if (bodyTimer !== undefined) clearTimeout(bodyTimer);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new StructuredParseError("LLM response body was not valid JSON", redactSecret(rawBody, slot.apiKey));
+  }
+  let message: unknown;
+  if (isRecord(parsed) && isArray(parsed["choices"])) {
+    const first = parsed["choices"][0];
+    if (isRecord(first)) message = first["message"];
+  }
+  const toolCalls = extractNativeToolCalls(message);
+  const content = isRecord(message) ? normalizeContent(message["content"]) ?? null : null;
+  if (content === null && toolCalls.length === 0) {
+    throw new StructuredParseError("LLM response did not contain assistant content", redactSecret(rawBody, slot.apiKey));
+  }
+  return { content, toolCalls, usedNativeTools };
 }
 type ParseOutcome<T> = { ok: true; data: T } | { ok: false; errorSummary: string };
 

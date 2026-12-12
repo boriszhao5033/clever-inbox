@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, MockAdapter, ThunderbirdAdapter,
-  abortActiveEpoch, beginEpochAbortScope, callTextLLM, createCoreEngine, createCoreQueries,
+  abortActiveEpoch, beginEpochAbortScope, callCopilotLLM, callTextLLM, createCoreEngine, createCoreQueries,
   getRunEpoch, uiT,
 } from "../../index";
 import type {
-  ChatMessage, CoreEngineAPI, FinalizingStage, GenerateReportParams, GlobalConfig, LLMClientOptions,
-  MailAccountInfo, MailAdapter, ModelSlotConfig, RulesConfig, SlotName, StoredReport, SyncProgressEvent, UiKey,
+  ChatMessage, CopilotChatMessage, CopilotLLMResult, CoreEngineAPI, FinalizingStage, GenerateReportParams, GlobalConfig, LLMClientOptions,
+  MailAccountInfo, MailAdapter, ModelSlotConfig, OpenAiToolDef, RulesConfig, SlotName, StoredReport, SyncProgressEvent, UiKey,
 } from "../../index";
 import { getTokenSnapshot, tokenActions } from "../state/tokenStore";
 import { buildScopedBackgroundMemory } from "../state/memoryStore";
@@ -43,7 +43,7 @@ export { forceReprocessEmail, forceReprocessEmails } from "./reprocessService";
 export {
   ACCOUNT_AI_MIN_DATE_KEY, LAST_REPORT_CHECKPOINT_KEY, clearSavedReportCheckpointTs,
   getAccountAiMinDates, getAccountAiMinTimestamps, getLlmAttemptCount, getLlmSuccessCount,
-  getSavedReportCheckpointTs, monitoredFetch, replaceAccountAiMinDates, saveReportCheckpointTs, setAccountAiMinDate, useAccountAiMinDates,
+  getSavedReportCheckpointTs, monitoredFetch, readLastReportTs, replaceAccountAiMinDates, saveReportCheckpointTs, setAccountAiMinDate, useAccountAiMinDates, writeLastReportTs,
 } from "./runtimeSupport";
 
 export const isMailClientEnv = detectMailClient();
@@ -380,6 +380,26 @@ export async function invokeCopilotSlot(slot: SlotName, messages: readonly ChatM
   if (config === undefined) throw new Error("No model key configured for this slot");
   return callTextLLM(config, messages, {
     fetchImpl: monitoredFetch, signal, timeoutMs: 60_000, maxRetries: 0, temperature: 0.2,
+  });
+}
+const COPILOT_LLM_TIMEOUT_MS = 65_000;
+
+export async function invokeCopilotLLM(
+  slot: SlotName,
+  messages: readonly CopilotChatMessage[],
+  tools: readonly OpenAiToolDef[],
+  signal: AbortSignal,
+): Promise<CopilotLLMResult> {
+  const config = (await store.resolveSlotConfig(slot)) ?? (await store.resolveSlotConfig("tier1"));
+  if (config === undefined) throw new Error("No model key configured for this slot");
+  return callCopilotLLM(config, messages, {
+    fetchImpl: monitoredFetch,
+    signal,
+    thinkingMode: "disabled",
+    temperature: 0.1,
+    maxRetries: 2,
+    timeoutMs: COPILOT_LLM_TIMEOUT_MS,
+    tools,
   });
 }
 export async function updateGlobalPreferences(changes: Partial<GlobalConfig>, summary?: string): Promise<RulesConfig> {

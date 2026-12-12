@@ -66,8 +66,10 @@ export function InboxListPane({
   const ignoredSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    uiActions.setViewportContext({ active_filters: viewportFilters(filters) });
-  }, [filters]);
+    uiActions.setViewportContext({
+      active_filters: { ...viewportFilters(filters), searchQuery: search.trim().length > 0 ? search.trim() : null },
+    });
+  }, [filters, search]);
 
   const accounts = useMemo(() => {
     const result: { id: string; label: string }[] = [];

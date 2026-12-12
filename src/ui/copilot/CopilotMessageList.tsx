@@ -9,6 +9,7 @@ import {
   type ChatRollbackPreview,
 } from "../services/chatDeltaService";
 import { formatChatTimestamp, type ChatSession } from "../state/chatStore";
+import { sanitizeCopilotDisplayReply } from "./copilotReplySanitizer";
 import { ToolConfirmCard } from "./ToolConfirmCard";
 
 export interface CopilotMessageListProps {
@@ -81,6 +82,13 @@ export function CopilotMessageList({ locale, session, busy, onRetry }: CopilotMe
       ) : null}
       {session.turns.map((turn) => {
         const error = turn.error;
+        const safeReply = turn.role === "assistant" && error === undefined
+          ? sanitizeCopilotDisplayReply(turn.content, {
+            locale,
+            hasProposals: (turn.proposals?.length ?? 0) > 0,
+            hasTraces: (turn.traces?.length ?? 0) > 0,
+          })
+          : turn.content;
         const userName = "self-end rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] px-2 py-1.5 text-xs leading-5";
         const assistantName = "rounded border border-[var(--ci-border-default)] px-2 py-1.5";
         const errorName = "rounded border border-[var(--ci-danger-border)] px-2 py-1.5";
@@ -149,7 +157,7 @@ export function CopilotMessageList({ locale, session, busy, onRetry }: CopilotMe
               </>
             ) : (
               <>
-                {turn.content.length > 0 ? <SafeMarkdown content={turn.content} /> : null}
+                {safeReply.length > 0 ? <SafeMarkdown content={safeReply} /> : null}
                 {turn.traces !== undefined && turn.traces.length > 0 ? (
                   <div className="mt-1 flex flex-wrap gap-1">
                     {turn.traces.map((trace, index) => (

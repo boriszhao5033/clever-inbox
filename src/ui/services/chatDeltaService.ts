@@ -46,6 +46,7 @@ export interface RecordChatTurnDeltaInput {
   captureMemories?: boolean;
   captureProjects?: boolean;
   captureEventChains?: boolean;
+  captureReports?: boolean;
   captureAccountDates?: boolean;
   captureRadarDismissed?: boolean;
   captureUiPrefs?: boolean;
@@ -392,6 +393,15 @@ export async function recordChatTurnDelta(input: RecordChatTurnDeltaInput): Prom
     const [chains, nodes] = await Promise.all([store.event_chains.toArray(), store.event_nodes.toArray()]);
     record.prevEventChainsJson = JSON.stringify(chains);
     record.prevEventNodesJson = JSON.stringify(nodes);
+    record.eventChainSuppressions = await store.listEventChainSuppressions();
+    const items = await store.items.toArray();
+    record.suppressedItemSnapshots = items
+      .filter((item) => item.ext["chain_suppressed"] === true)
+      .map((item) => ({ itemId: item.id, prevChainSuppressed: true }));
+    captured = true;
+  }
+  if (input.captureReports === true) {
+    record.reports = await store.reports.toArray();
     captured = true;
   }
   if (input.captureAccountDates === true) {
@@ -528,6 +538,31 @@ async function applyEmailSnapshot(store: CleverInboxStore, snapshot: ChatEmailDe
   }
 }
 
+async function restoreSuppressedItemSnapshots(
+  store: CleverInboxStore,
+  snapshots: readonly { itemId: string; prevChainSuppressed: boolean }[],
+  chains: readonly EventChainRecord[],
+  nodes: readonly EventNodeRecord[],
+): Promise<void> {
+  const capturedTrue = new Set(snapshots.filter((entry) => entry.prevChainSuppressed).map((entry) => entry.itemId));
+  const restoredEmailIds = new Set<string>();
+  for (const chain of chains) for (const emailId of chain.boundEmailIds) restoredEmailIds.add(emailId);
+  for (const node of nodes) if (node.emailId !== null) restoredEmailIds.add(node.emailId);
+  if (restoredEmailIds.size === 0) return;
+  const items = await store.items.where("emailId").anyOf([...restoredEmailIds]).toArray();
+  const toPut: ExtractedItem[] = [];
+  for (const item of items) {
+    const shouldBeSuppressed = capturedTrue.has(item.id);
+    const isSuppressed = item.ext["chain_suppressed"] === true;
+    if (shouldBeSuppressed === isSuppressed) continue;
+    const ext = { ...item.ext };
+    if (shouldBeSuppressed) ext["chain_suppressed"] = true;
+    else delete ext["chain_suppressed"];
+    toPut.push({ ...item, ext });
+  }
+  if (toPut.length > 0) await store.items.bulkPut(toPut);
+}
+
 async function applyDelta(store: CleverInboxStore, delta: ChatDeltaRecord): Promise<number> {
   let restoredEmails = 0;
   if (delta.cleanupRecycleSnapshotId !== undefined && delta.cleanupRecycleSnapshotId.length > 0) {
@@ -566,7 +601,15 @@ async function applyDelta(store: CleverInboxStore, delta: ChatDeltaRecord): Prom
     projectActions.replaceAllProjects(parseJsonArray(delta.prevProjectsJson));
   }
   if (delta.prevEventChainsJson !== undefined && delta.prevEventNodesJson !== undefined) {
-    await store.replaceAllEventChainsAndNodes(parseEventChains(delta.prevEventChainsJson), parseEventNodes(delta.prevEventNodesJson));
+    const restoredChains = parseEventChains(delta.prevEventChainsJson);
+    const restoredNodes = parseEventNodes(delta.prevEventNodesJson);
+    await store.replaceAllEventChainsAndNodes(restoredChains, restoredNodes, delta.eventChainSuppressions);
+    if (delta.suppressedItemSnapshots !== undefined) {
+      await restoreSuppressedItemSnapshots(store, delta.suppressedItemSnapshots, restoredChains, restoredNodes);
+    }
+  }
+  if (delta.reports !== undefined && delta.reports.length > 0) {
+    await store.reports.bulkPut([...delta.reports]);
   }
   if (delta.prevAccountAiMinDates !== undefined) {
     replaceAccountAiMinDates(delta.prevAccountAiMinDates);

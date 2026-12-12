@@ -52,6 +52,8 @@ const EVENT_CHAIN_ACTION_KEYS: Record<string, UiKey> = {
   delete_event_node: "tool.eventChainAction.delete_event_node",
   split_chain: "tool.eventChainAction.split_chain",
   clean_junk_chains: "tool.eventChainAction.clean_junk_chains",
+  delete_chains: "tool.eventChainAction.delete_chains",
+  batch_remove_nodes: "tool.eventChainAction.batch_remove_nodes",
 };
 const STATUS_KEYS: Record<ToolProposal["status"], UiKey> = {
   pending: "tool.badgePending",
@@ -79,6 +81,7 @@ const RANGE_KEYS: Record<NonNullable<ToolProposal["range"]>, UiKey> = {
   "90d": "tool.range90d",
   all: "tool.rangeAll",
   selected: "tool.rangeSelected",
+  filtered: "tool.rangeFiltered",
 };
 const MODE_KEYS: Record<NonNullable<ToolProposal["mode"]>, UiKey> = {
   smart_layered_audit: "tool.dataRepairModeAudit",
@@ -295,11 +298,20 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             ) : null}
           </>
         ) : (
-          <span>{uiT(locale, "tool.dataRepairCandidates", {
-            count: proposal.candidateCount ?? 0,
-            ignored: proposal.excludedIgnoredCount ?? 0,
-            locked: proposal.excludedLockedCount ?? 0,
-          })}</span>
+          <>
+            <span>{uiT(locale, "tool.dataRepairCandidates", {
+              count: proposal.candidateCount ?? 0,
+              ignored: proposal.excludedIgnoredCount ?? 0,
+              locked: proposal.excludedLockedCount ?? 0,
+            })}</span>
+            {listOf(payload["sampleSubjects"]).length > 0 ? (
+              <ul className="list-disc pl-4">
+                {listOf(payload["sampleSubjects"]).map(recordOf).slice(0, 5).map((sample, index) => (
+                  <li key={`repair_sample_${index}`} className="truncate">{textOf(sample["subject"], uiT(locale, "inbox.unmatched"))}</li>
+                ))}
+              </ul>
+            ) : null}
+          </>
         )}
         {proposal.overwriteManualLocks === true && mode !== "config_checkpoint_only" && mode !== "clean_tags_only" ? (
           <span className="text-[var(--ci-warn-text)]">
@@ -364,11 +376,29 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             const target = textOf(operation["chainTitle"]) || textOf(operation["title"]) || textOf(operation["newTitle"]) || textOf(operation["nodeId"]) || textOf(operation["chainId"]) || textOf(operation["sourceChainId"]) || textOf(operation["projectId"]) || textOf(operation["topicKey"]) || textOf(operation["mode"]);
             const rawStage = textOf(operation["canonicalStage"]);
             const stage = isCanonicalEventStage(rawStage) ? defaultStageLabel(rawStage, locale) : rawStage;
+            let extra = "";
+            if (action === "delete_chains") {
+              const preview = listOf(operation["targetChainsPreview"]).map(recordOf);
+              if (preview.length > 0) {
+                const names = preview.slice(0, 6).map((entry) => uiT(locale, "tool.deleteChainNodeCount", {
+                  title: textOf(entry["title"]),
+                  count: numberOf(entry["nodeCount"]),
+                })).join(", ");
+                extra = ` · ${uiT(locale, "tool.deleteChainsPreview", { count: preview.length, names })}`;
+              }
+            } else if (action === "batch_remove_nodes") {
+              const nodeCount = listOf(operation["nodeIds"]).length;
+              extra = ` · ${uiT(locale, "tool.batchRemoveNodesPreview", {
+                count: nodeCount,
+                chain: textOf(operation["targetChainTitle"]) || textOf(operation["chainId"]),
+              })}`;
+            }
             return (
               <li key={`ec_${index}`} className="truncate">
                 <span className="font-medium">{uiT(locale, labelKey)}</span>
                 {target.length > 0 ? ` · ${target}` : ""}
                 {stage.length > 0 ? ` · ${uiT(locale, "tool.eventChainStage", { stage })}` : ""}
+                {extra}
               </li>
             );
           })}
@@ -415,6 +445,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   function renderEmailGovernanceBody(): JSX.Element {
     const operations = listOf(payload["operations"]).map(recordOf);
     const samples = listOf(payload["sampleSubjects"]).map(recordOf);
+    const acknowledgedPreview = listOf(payload["acknowledgedPreview"]).map(recordOf);
+    const keptPreview = listOf(payload["keptPreview"]).map(recordOf);
     return (
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         <span>{uiT(locale, "tool.emailGovernanceCounts", {
@@ -436,6 +468,26 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             );
           })}
         </ul>
+        {acknowledgedPreview.length > 0 ? (
+          <div>
+            <span className="font-medium">{uiT(locale, "tool.governanceAckPreviewTitle", { count: acknowledgedPreview.length })}</span>
+            <ul className="mt-1 list-disc pl-4">
+              {acknowledgedPreview.slice(0, 8).map((entry, index) => (
+                <li key={`gov_ack_${index}`} className="truncate">{textOf(entry["title"], uiT(locale, "inbox.unmatched"))}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {keptPreview.length > 0 ? (
+          <div>
+            <span className="font-medium">{uiT(locale, "tool.governanceKeepPreviewTitle", { count: keptPreview.length })}</span>
+            <ul className="mt-1 list-disc pl-4">
+              {keptPreview.slice(0, 8).map((entry, index) => (
+                <li key={`gov_keep_${index}`} className="truncate">{textOf(entry["title"], uiT(locale, "inbox.unmatched"))}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {samples.length > 0 ? (
           <div>
             <span className="font-medium">{uiT(locale, "tool.cleanupSamples")}</span>
@@ -500,6 +552,17 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       if (key === "accentColor") return uiT(locale, "tool.prefLabel.accentColor");
       if (key === "autoReportOnStartup") return uiT(locale, "tool.prefLabel.autoReportOnStartup");
       if (key === "ignoredDisplayMode") return uiT(locale, "tool.prefLabel.ignoredDisplayMode");
+      if (key === "ui_locale") return uiT(locale, "tool.prefLabel.ui_locale");
+      if (key === "output_language") return uiT(locale, "tool.prefLabel.output_language");
+      if (key === "timezone") return uiT(locale, "tool.prefLabel.timezone");
+      if (key === "user_context") return uiT(locale, "tool.prefLabel.user_context");
+      if (key === "positive_feedback") return uiT(locale, "tool.prefLabel.positive_feedback");
+      if (key === "negative_feedback") return uiT(locale, "tool.prefLabel.negative_feedback");
+      if (key === "auto_vision_for_image_only") return uiT(locale, "tool.prefLabel.auto_vision_for_image_only");
+      if (key === "max_tags_per_email") return uiT(locale, "tool.prefLabel.max_tags_per_email");
+      if (key === "event_chain_mode") return uiT(locale, "tool.prefLabel.event_chain_mode");
+      if (key === "included_folder_types") return uiT(locale, "tool.prefLabel.included_folder_types");
+      if (key === "blocked_senders") return uiT(locale, "tool.prefLabel.blocked_senders");
       return key;
     }
     return (
@@ -537,7 +600,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     const actionLabel: UiKey = action === "remove_blocked_reimport" ? "tool.maintenanceAction.remove_blocked_reimport"
       : action === "clear_all_blocked_reimport" ? "tool.maintenanceAction.clear_all_blocked_reimport"
         : action === "set_checkpoint_pinned" ? "tool.maintenanceAction.set_checkpoint_pinned"
-          : "tool.maintenanceAction.restore_checkpoint";
+          : action === "delete_briefings" ? "tool.maintenanceAction.delete_briefings"
+            : "tool.maintenanceAction.restore_checkpoint";
     const diff = recordOf(payload["diffPreview"]);
     const prompts = recordOf(diff["prompts"]);
     return (
@@ -554,6 +618,21 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
               </ul>
             ) : null}
             <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.maintenanceBlockedHint")}</span>
+          </>
+        ) : null}
+        {action === "delete_briefings" ? (
+          <>
+            <span className="text-[var(--ci-danger-text)]">{uiT(locale, "tool.maintenanceBriefingCounts", { remove: numberOf(payload["reportCount"]), keep: numberOf(payload["keptCount"]) })}</span>
+            {listOf(payload["sampleBriefings"]).length > 0 ? (
+              <ul className="list-disc pl-4">
+                {listOf(payload["sampleBriefings"]).map(recordOf).slice(0, 5).map((sample, index) => (
+                  <li key={`mtn_brief_${index}`} className="truncate">
+                    {new Date(numberOf(sample["createdAt"])).toLocaleString()} · {textOf(sample["headline"], uiT(locale, "inbox.unmatched"))}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.maintenanceBriefingHint")}</span>
           </>
         ) : null}
         {action === "set_checkpoint_pinned" ? (

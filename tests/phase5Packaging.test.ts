@@ -8,7 +8,7 @@ import { bootstrapBackground, type BackgroundMessenger } from "../src/background
 import { detectMailClient } from "../src/ui/services/runtime";
 
 const ROOT = process.cwd();
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const XPI_NAME = `clever-inbox-v${VERSION}.xpi`;
 const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js", "prompts/factory-prompts.backup.md", "prompts/readonly-factory-backup.html"];
 
@@ -85,7 +85,7 @@ function ensureArchive(): Buffer {
   } catch {
     packagingFailed = true;
   }
-  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15"]) {
+  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "1.0.0"]) {
     const stale = join(ROOT, `clever-inbox-v${staleVersion}.xpi`);
     if (existsSync(stale)) { try { rmSync(stale); } catch { /* keep locked older archive */ } }
   }
@@ -160,7 +160,7 @@ describe("Phase 5 xpi packaging", () => {
     entries = readCentralDirectory(archive);
   }, 180_000);
 
-  it("writes clever-inbox-v1.0.0.xpi to the project root", () => {
+  it("writes clever-inbox-v1.0.1.xpi to the project root", () => {
     expect(existsSync(join(ROOT, XPI_NAME))).toBe(true);
     expect(archive.length).toBeGreaterThan(10_000);
     expect(archive.readUInt32LE(0)).toBe(0x04034b50);

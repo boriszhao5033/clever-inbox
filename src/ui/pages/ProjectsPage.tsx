@@ -121,6 +121,9 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   const freeChains = sortPartitionedChains(visibleChains.filter((chain) => chain.projectId === null), sortMode);
   const projectChains = project === null ? [] : sortPartitionedChains(visibleChains.filter((chain) => chain.projectId === project.id), sortMode);
   const currentChains = activeId === FREE_CHAINS_ID ? freeChains : projectChains;
+  const archivedChainRows = chainRows.filter((chain) => chain.isArchived === true);
+  const freeArchivedChains = sortPartitionedChains(archivedChainRows.filter((chain) => chain.projectId === null), sortMode);
+  const projectArchivedChains = project === null ? [] : sortPartitionedChains(archivedChainRows.filter((chain) => chain.projectId === project.id), sortMode);
 
   function saveSetName(): void {
     if (project === null) return;
@@ -284,6 +287,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
               <EventChainListPanel
                 locale={locale}
                 chains={freeChains}
+                archivedChains={freeArchivedChains}
                 nodesByChain={nodesByChain}
                 projects={projects}
                 allChains={visibleChains}
@@ -357,6 +361,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                 <EventChainListPanel
                   locale={locale}
                   chains={projectChains}
+                  archivedChains={projectArchivedChains}
                   nodesByChain={nodesByChain}
                   projects={projects}
                   allChains={visibleChains}

@@ -491,8 +491,8 @@ describe("Phase 5.12 Milestone 2 propose_locked_edits workflow", () => {
 });
 
 describe("Phase 5.12 Milestone 2 cleanup recycle and purge alias removal", () => {
-  it("registers 19 tools and normalizes the legacy cleanup alias", () => {
-    expect(TOOL_NAMES).toHaveLength(19);
+  it("registers 20 tools and normalizes the legacy cleanup alias", () => {
+    expect(TOOL_NAMES).toHaveLength(20);
     expect(COPILOT_TOOL_SPECS.some((spec) => spec.name === "propose_locked_edits")).toBe(true);
     expect(TOOL_NAMES as readonly string[]).not.toContain("propose_purge");
 

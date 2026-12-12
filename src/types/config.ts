@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { I18nKey, I18nParams } from "./i18n";
+import type { EventChainSuppressionRecord, StoredReport } from "./email";
 
 export const CustomFieldTypeSchema = z.enum([
   "string",
@@ -58,7 +59,7 @@ export const GlobalConfigSchema = z.object({
   auto_vision_for_image_only: z.boolean(),
   included_folder_types: z.array(z.string()).default(["inbox"]),
   blocked_senders: z.array(z.string()).default([]),
-  max_tags_per_email: z.number().int().min(10).max(60).default(25),
+  max_tags_per_email: z.number().int().min(1).max(60).default(25),
   event_chain_mode: EventChainGenerationModeSchema.default("auto"),
 });
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
@@ -194,6 +195,9 @@ export interface ChatDeltaRecord {
   createdReportId?: string;
   createdCheckpointId?: string;
   cleanupRecycleSnapshotId?: string;
+  eventChainSuppressions?: EventChainSuppressionRecord[];
+  suppressedItemSnapshots?: Array<{ itemId: string; prevChainSuppressed: boolean }>;
+  reports?: StoredReport[];
 }
 
 export interface DataRepairCheckpointScope {

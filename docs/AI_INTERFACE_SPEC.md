@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v1.0.0
+**Version / 版本:** v1.0.1
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -39,7 +39,7 @@ Rules:
 | `read-only` | Executes immediately and returns content plus a trace. | No |
 | `propose-then-confirm` | Returns a `ToolProposal` with `status: "pending"`; the UI renders `ToolConfirmCard`; writes only after the user clicks confirm. | Only after confirmation |
 
-- The Copilot is capped at `MAX_TOOL_CALLS_PER_TURN = 5` executions per user turn. Reaching the cap triggers a circuit-breaker notice instead of an infinite loop.
+- The Copilot is capped at `MAX_TOOL_CALLS_PER_TURN = 6` executions per user turn. Reaching the cap triggers a circuit-breaker notice instead of an infinite loop.
 - The Copilot watchdog aborts a stalled model call; the default budget is `COPILOT_WATCHDOG_MS = 70_000` ms, with a per-request timeout of `COPILOT_TIMEOUT_MS = 65_000` ms.
 - Key state-changing proposals support `undoToolProposal`. Rule patches roll back through `store.rollbackToSnapshot(snapshotId)`; memory writes restore the previous note; project tables restore the previous project snapshot or delete the newly created project.
 
@@ -154,7 +154,7 @@ interface PromptPolicyRecord {
 
 ### 1.14 v0.1.14 Runtime Additions / v0.1.14 运行时新增
 
-- **Nineteen registered tools.** The registry now exposes 19 tools: 6 read-only (`read_manual`, `read_memory`, `search_local_emails`, `read_pipeline_prompts`, `read_event_chains`, `read_workspace_maintenance`) and 13 propose-then-confirm (`propose_rule_patch`, `write_memory`, `organize_project_table`, `generate_custom_report`, `propose_local_cleanup`, `propose_prompt_update`, `propose_event_chain_update`, `propose_locked_edits`, `propose_data_repair`, `propose_email_governance`, `propose_project_manage`, `propose_workspace_preferences`, `propose_workspace_maintenance`). Every write tool is card-undoable and chat-rollbackable.
+- **Twenty registered tools.** The registry now exposes 20 tools: 7 read-only (`read_manual`, `read_memory`, `search_local_emails`, `read_pipeline_prompts`, `read_event_chains`, `read_radar`, `read_workspace_maintenance`) and 13 propose-then-confirm (`propose_rule_patch`, `write_memory`, `organize_project_table`, `generate_custom_report`, `propose_local_cleanup`, `propose_prompt_update`, `propose_event_chain_update`, `propose_locked_edits`, `propose_data_repair`, `propose_email_governance`, `propose_project_manage`, `propose_workspace_preferences`, `propose_workspace_maintenance`). Every write tool is card-undoable and chat-rollbackable.
 - **Locked modification workflow and dependency ordering.** `propose_locked_edits` locks email fields (category, tags, priority, title, summary, extracted fields) and project comparison cells so daily cleaning, unchecked data repair, and table refreshes never overwrite them; unlocking removes only the protection marker and keeps the current displayed value. `classifyLockedEditTurnSchedule` chooses `prerequisite_blocking` when a downstream operation depends on the lock change and otherwise `post_summary`; dependent proposals continue automatically after confirmation. Review is available in the in-app modal (with a fullscreen toggle) and a standalone `dashboard.html?view=locked-edits-review&sessionId=...&turnId=...&proposalId=...` tab, synchronized via `BroadcastChannel("ci.locked_edits_review")` plus a `localStorage` fallback. The read-only safety switch `auto_approve_locked_edits` applies locked edits without a popup when enabled; the AI can never change it, and `organize_project_table` can never forge lock markers.
 - **Dexie v10 short-term recycle snapshot.** The main `CleverInboxDB` moves to Dexie v10 with `cleanup_recycle_snapshots` and `cleanup_recycle_chunks` (21 tables total). `propose_local_cleanup` now caps at 2000 matched messages and writes a copy-on-write, chunked recycle snapshot before deleting; `restoreCleanupRecycleSnapshot` and `restoreCleanupRecycleSnapshotsByDelta` restore mail, items, locked modifications, bodies, chains, reports, and sync rewinds, and remove the tombstones written by the run. The legacy `propose_purge` alias is normalized and removed.
 - **Event-chain write fencing and atomic commit.** `eventChainService` neutralizes forged untrusted fence markers at the write boundary, and over-limit batches commit in a single transaction so a later node-limit failure rolls back every earlier step.
@@ -169,18 +169,27 @@ interface PromptPolicyRecord {
 - **Write-behind atomic flush with TOCTOU-safe manual-lock protection.** `WriteBehindFlusher` commits atomic 32-mail / 500ms micro-batches, retries a transient lock error, and protects an in-flight manual lock inside the transaction so a concurrent lock cannot be overwritten.
 - **320-mail sliding window, 256-entry LRU dehydration cache, and quiet scans.** The dehydration cache is a run-scoped 256-entry LRU over a 320-mail sliding window, and `workspaceLiveStore` performs zero full-table scans while a batch run is active and refreshes once idle. Packaging produces `clever-inbox-v0.1.15.xpi`.
 
-### 1.16 v1.0.0 Runtime Additions / v1.0.0 运行时新增
+### 1.16 v1.0.0 → v1.0.1 Runtime Additions / v1.0.0 → v1.0.1 运行时新增
 
 - **Real-time streaming briefings with explicit thinking-off.** `callStreamingTextLLM` injects `thinkingMode: "disabled"` (DeepSeek `thinking: { type: "disabled" }`, Gemini `thinkingConfig: { thinkingBudget: 0 }`, OpenAI-compatible `reasoning_effort: "none"`) and remembers a per-endpoint capability downgrade after HTTP 400/422 so a rejected field is stripped once and never retried. The briefing panel renders SSE deltas section by section and colors `- [tag]` pills as they arrive.
 - **Atomic mid-stream abort.** Aborting a briefing mid-stream discards the unfinished draft, keeps the previous complete report on screen, persists nothing new to the report table, and never advances the everyday briefing checkpoint.
 - **Indexed scoped reads and same-turn reuse.** `selectScopedData` reads only the `receivedAt` range through the index, and `applyIgnoreGateToReportParams` reuses the same-turn selection instead of rescanning whole tables.
 - **Expired-OTP filtering and compact-item payloads.** One-time verification codes older than 30 minutes are dropped from the model input. `prepareBriefingCompactPayload` strips internal field noise into `CompactItem` shape under a `32,000`-character direct budget, and very large ranges are split into `2~3` concurrently condensed shards before a final digest.
 - **Copilot custom-report sizing.** `generate_custom_report` estimates token cost from the trimmed compact payload instead of raw email bodies.
-- **Transparent three-stage finalization after 100%.** Reaching 100% emits `FinalizingStage` (`reconciling_chains` → `cleaning_tags` → `refreshing_views`) to the Data Center and the status bar, locks pause/stop as `Finalizing…` to prevent a last-second mis-click, and reuses a single-pass table snapshot across stages. Packaging produces `clever-inbox-v1.0.0.xpi`.
+- **Transparent three-stage finalization after 100%.** Reaching 100% emits `FinalizingStage` (`reconciling_chains` → `cleaning_tags` → `refreshing_views`) to the Data Center and the status bar, locks pause/stop as `Finalizing…` to prevent a last-second mis-click, and reuses a single-pass table snapshot across stages.
+- **v1.0.1 native tools with adaptive downgrade.** Copilot sends native OpenAI `tools` with `tool_choice: "auto"` and remembers an endpoint that rejects them with HTTP 400/422/501, falling back to a JSON-envelope prompt without retrying the rejected shape.
+- **v1.0.1 mixed-protocol rescue parsing.** `parseFallbackToolCallsFromContent` recovers tool calls from mixed DSML, XML, and JSON envelopes, including wrapped `tool_calls` arrays, single flat action objects, and a separate natural-language `reply` parameter.
+- **v1.0.1 hard display sanitization.** `sanitizeCopilotDisplayReply` strips DSML/XML/JSON tool-call spans, fence markers, and leaked control payloads from the rendered assistant bubble while preserving genuine natural-language text in both languages.
+- **v1.0.1 bounded live screen digest.** The live screen digest is compact and capped at 880 estimated tokens (`<= 900`) with a shrink ladder over current-filter samples, visible chains, project overview, and active radar cards, so a large workspace never crowds out the conversation.
+- **v1.0.1 chain suppression and archived zero-duplicate rule.** The main database is Dexie v11 (22 tables) with `event_chain_suppressions`. Permanently deleting chains through `delete_chains` writes suppression markers so reconciliation never revives the same affair, and archiving never spawns a parallel chain.
+- **v1.0.1 chain and briefing operations.** `read_radar` exposes active and acknowledged reminders; `propose_event_chain_update` adds `delete_chains` (ids, fuzzy query, free-only, project, stage, exclusions, ≤100 chains) and `batch_remove_nodes` (chain and node ids, email ids, or node text); `propose_workspace_maintenance` adds `delete_briefings` (by ids, age, keep-newest N, or explicit full wipe) with full report snapshots for undo.
+- **v1.0.1 unified current-filter targeting.** `useCurrentFilter` (or `scope: "current_filtered"` / `range: "filtered"`) is accepted consistently by governance, data repair, locked edits, and workspace preferences through `currentFilterResolver.ts`, so a one-sentence request always expands over the visible filtered set and never silently widens to the whole library.
+- **v1.0.1 unified workspace preferences routing.** Every preference request routes through one `propose_workspace_preferences` contract with tolerant alias normalization, instead of parallel per-feature preference tools.
+- **v1.0.1 packaging.** Packaging produces `clever-inbox-v1.0.1.xpi`.
 
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
-The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **19** registered tools: 6 read-only tools and 13 propose-then-confirm tools.
+The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **20** registered tools: 7 read-only tools and 13 propose-then-confirm tools.
 
 ### 2.1 `read_manual` — read-only
 
@@ -353,20 +362,27 @@ Input:
 
 ```ts
 {
-  timeScope?: ReportTimeScope; // default { mode: "since_last_report" }
-  fromTs?: number;             // used with toTs when timeScope is absent
-  toTs?: number;
-  scopeLabel?: string;         // default "Since the last briefing"
+  timeScope?: "since_last_report" | "today" | "7d" | "30d" | "90d" | "date_range" | "batch" | "all"
+    | ReportTimeScope;          // object form is also accepted for backward compatibility
+  scope?: string;               // alias for timeScope
+  fromTs?: number;              // start timestamp for date_range
+  toTs?: number;                // end timestamp for date_range
+  fromDate?: string;            // YYYY-MM-DD start for date_range
+  toDate?: string;              // YYYY-MM-DD end for date_range
+  batchId?: string;             // sync batch id for batch mode
+  advanceDailyCheckpoint?: boolean; // default false
+  scopeLabel?: string;          // default "Since the last briefing"
   customInstruction?: string;
 }
 ```
 
 Behavior:
 
+- String scopes resolve as follows: `since_last_report` uses the last briefing progress point; `today` runs from local 00:00:00 to now; `7d`, `30d`, and `90d` run from `now - N * 86,400,000`; `date_range` uses the supplied dates or timestamps; `batch` uses `batchId`; `all` covers every unignored message. Aliases such as `scope`, `since`, `last_7_days`, `last_30_days`, and `last_90_days` are normalized, and the object form stays fully backward compatible.
 - The proposal preview states the time scope and instruction. On apply, `runReportJob` builds the report through the ignore gate, so ignored mail and ignored project or set mail is filtered out before the model call.
-- The report is stored as `StoredReport` with `checkpointEligible: false` for custom or filtered scopes, so it never advances the daily briefing checkpoint.
+- By default the report is stored with `checkpointEligible: false` for custom or filtered scopes, so it never advances the daily briefing checkpoint. When `advanceDailyCheckpoint` is true, the apply step stores the report as checkpoint eligible and writes the briefing progress point to `report.coveredToTs`; card undo restores the previous progress point from `undoData.previousLastReportTs`.
 - Token and entry estimates are derived locally before confirmation; no model call happens during preview.
-- Undo data carries the generated `reportId` (informational only; stored reports are snapshots).
+- Undo data carries the generated `reportId` and, when the checkpoint advanced, the previous progress point.
 
 ### 2.8 `propose_local_cleanup` — propose-then-confirm
 
@@ -466,7 +482,9 @@ Input:
 {
   rationale?: string;
   mode: "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only" | "resume_paused";
-  range?: "7d" | "30d" | "90d" | "all" | "selected"; // default: "30d"
+  range?: "7d" | "30d" | "90d" | "all" | "selected" | "filtered"; // default: "30d"
+  useCurrentFilter?: boolean;                          // true is equivalent to range filtered
+  scope?: "current_filtered";
   accountId?: string;
   overwriteManualLocks?: boolean;                      // default: false
   createCheckpointNote?: string;
@@ -485,6 +503,7 @@ Behavior:
 - `config_checkpoint_only` requires a checkpoint note and/or valid per-account earliest dates. It previews those targets and on confirmation records an account-date delta, saves the checkpoint, and/or updates the earliest dates without running a repair job.
 - `mode: "resume_paused"` resumes the persisted `repair_checkpoints` row, planning only its remaining message ids and accumulating the saved counters.
 - `range: "selected"` requires a currently selected message (or explicit ids); when nothing is selected it rejects with a clear message instead of planning the whole library.
+- `range: "filtered"`, `useCurrentFilter: true`, or `scope: "current_filtered"` resolves the current page filter set through `resolveCurrentFilteredEmails`, freezes the matched ids into `explicitEmailIds`, and shows the hit count plus a sample of subject titles. The frozen ids flow into both `planDataRepairCandidates` and `runDataRepairJob`; an empty filter match is rejected instead of falling back to all mail.
 
 
 ### 2.12 `read_event_chains` — read-only
@@ -532,7 +551,9 @@ Behavior:
       | "update_event_node"
       | "delete_event_node"
       | "split_chain"
-      | "clean_junk_chains";
+      | "clean_junk_chains"
+      | "delete_chains"
+      | "batch_remove_nodes";
     // add_standalone_event: chainId? | topicKey? | chainTitle? | projectId? | title | note? | occurredAt? | canonicalStage? | statusLabel? | residualNote?
     // update_chain_status: chainId? | topicKey? | canonicalStage | statusLabel? | residualNote? | color?
     // update_project_status: projectId | canonicalStage | "auto" | statusLabel? | color?
@@ -540,6 +561,9 @@ Behavior:
     // rename_chain: chainId | title
     // archive_chain: chainId | archived?
     // merge_chains: sourceChainId | sourceChainIds? | targetChainId | mergedTitle?
+    //   optional removeNodeIds? / excludeNodeIds? / removeNodeKeywords? / excludeNodeKeywords?: nodes removed only when one of these is explicitly supplied
+    // delete_chains: chainIds? | query? | onlyFreeChains? | projectId? (null = free) | stages? | includeArchived? | excludeChainIds? | excludeKeywords? (≤100 matched chains)
+    // batch_remove_nodes: chainId | chainTitle? | query? | nodeIds? | emailIds? | nodeQuery?
     // bind_emails / unbind_emails: chainId | emailIds
     // move_and_reorder: chainId? | projectId? | targetProjectId? | manualRank?
     // set_chain_mode: mode ("auto" | "update_only")
@@ -561,13 +585,28 @@ Behavior:
 - Chain and project status changes set the manual override timestamp so newer explicit progress can still advance the stage.
 - On confirmation the apply turn records a chat delta with `captureEventChains: true` and `captureProjects: true` before writing, so both the card Undo and conversation rollback restore chains, standalone nodes, and project statuses faithfully.
 - Archiving and unbinding only change local metadata and local progress nodes. Original mail is never moved or deleted.
+- `delete_chains` resolves its filter into `resolvedChainIds` plus a target preview at proposal time and rejects more than 100 chains with a narrowing hint. Applying removes only local event chains and progress nodes, and writes `event_chain_suppressions` markers so reconciliation never revives the same affair.
+- `batch_remove_nodes` resolves node ids from explicit ids, email ids, or node text inside one chain and previews the exact nodes. Removing nodes never touches original mail.
+- `merge_chains` removes nodes only when the operation explicitly supplies `removeNodeIds`, `excludeNodeIds`, `removeNodeKeywords`, or `excludeNodeKeywords`; a plain merge never deletes unrelated nodes, so merging two shopping or supermarket chains leaves their normal progress intact.
 ### 2.14 `propose_locked_edits` — propose-then-confirm
 
 ```ts
 {
   rationale?: string;
   hasDownstreamDependency?: boolean;
-  items: Array<
+  mode?: "lock" | "unlock";        // top-level shorthand targets the selected message
+  useSelectedEmail?: boolean;      // target the currently selected message
+  useCurrentFilter?: boolean;      // expand the template across the current page filter set
+  scope?: "current_filtered";      // alias for useCurrentFilter
+  range?: "filtered";              // alias for useCurrentFilter
+  ruleId?: string | null;          // template fields for the shorthand or batch form
+  category?: string;
+  extraTags?: string[];
+  priority?: "high" | "medium" | "low";
+  title?: string;
+  summary?: string;
+  fields?: Record<string, string>;
+  items?: Array<
     | {
         targetType: "email";
         emailId: string;
@@ -594,6 +633,7 @@ Behavior:
 Behavior:
 
 - At most 200 items per call; larger requests are rejected with a batching hint.
+- A top-level `{ mode, summary, priority, title, extraTags, category, fields }` shorthand, or any item whose `emailId` is `selected`, `current`, or empty, targets the selected message automatically. `useCurrentFilter: true` (or `scope: "current_filtered"` / `range: "filtered"`) expands the field template across the current page filter set, up to 200 matched messages, and the preview shows the matched count and each before/after row.
 - All text values (title, summary, fields, value, extra tags) are neutralized before they are frozen into the proposal.
 - The proposal freezes a per-item `reviewRows` array with target title, field/column label, before value, and after value. Unlocks keep the current displayed value and are marked as preserved.
 - Locking persists the override record and writes the merged effective items with `user_locked: true` so downstream readers see the protected values. Unlocking reads the current effective items, removes only `user_locked`, writes them back, and then removes the override record, so the currently displayed values are preserved.
@@ -612,13 +652,27 @@ Behavior:
   emailIds?: string[];
   ignored?: boolean;
   itemIds?: string[];
-  acknowledged?: boolean;
+  acknowledged?: boolean;             // default true
+  acknowledgeAllVisible?: boolean;    // aliases: allVisible, selectAll
+  allVisible?: boolean;
+  selectAll?: boolean;
+  excludeIds?: string[];              // matches entry itemId and emailId
+  excludeKeywords?: string[];         // matches title, summary, subject, sender, tags, rule name
+  useCurrentFilter?: boolean;         // set_ignored targets the current page filter set
+  scope?: "current_filtered";
+  range?: "filtered";
   operations?: Array<{
     action: "set_ignored" | "acknowledge_radar";
     emailIds?: string[];
     itemIds?: string[];
     ignored?: boolean;
     acknowledged?: boolean;
+    acknowledgeAllVisible?: boolean;
+    excludeIds?: string[];
+    excludeKeywords?: string[];
+    useCurrentFilter?: boolean;
+    scope?: "current_filtered";
+    range?: "filtered";
   }>;
 }
 ```
@@ -628,6 +682,8 @@ Behavior:
 - A single flat action object or an `operations` array is accepted. At most 500 affected messages or items per call; larger requests are rejected with a batching hint.
 - `set_ignored` requires message ids and calls `engine.setIgnored({ emailIds }, ignored)`. `ignored` defaults to true; false restores the messages.
 - `acknowledge_radar` marks Home high-priority radar entries as acknowledged (`acknowledged` defaults to true) or restores them (`false`). When only `emailIds` are given, the matching extracted item ids are included automatically.
+- Exclusion batch cleanup: `acknowledgeAllVisible` (aliases `allVisible`, `selectAll`) acknowledges every active radar reminder, then keeps any reminder matching a non-empty `excludeIds` (entry itemId or emailId) or `excludeKeywords` (case-insensitive across title, summary, subject, sender, extra tags, and rule name). Supplying a non-empty exclude list without explicit ids is treated as `acknowledgeAllVisible`. The card shows both the reminders that will be acknowledged and those that will be kept.
+- `set_ignored` accepts `useCurrentFilter: true` (or `scope: "current_filtered"` / `range: "filtered"`): ignoring resolves the current filtered non-ignored messages, restoring resolves the current filtered ignored messages via `includeIgnoredOverride`, and the batch is capped at 500.
 - The confirmation card shows the action type, matched message and item counts, account spread, and a neutralized five-subject sample.
 - Applying records a conversation delta. Ignored/restored messages are captured through `affectedEmailIds`, and radar changes are captured through `captureRadarDismissed` into `prevRadarDismissedJson`. Both the one-click card undo and conversation rollback restore the exact prior state, and the Home radar updates in place without a refresh.
 
@@ -663,6 +719,19 @@ Behavior:
   resetAccentColor?: boolean;
   autoReportOnStartup?: boolean;
   ignoredDisplayMode?: "collapsed" | "hidden";
+  uiLocale?: "zh-CN" | "en-US";         // alias: ui_locale
+  outputLanguage?: string;              // alias: output_language
+  timezone?: string;                    // common city aliases normalized to IANA
+  userContext?: string;                 // alias: user_context
+  positiveFeedback?: string | string[]; // alias: positive_feedback
+  negativeFeedback?: string | string[]; // alias: negative_feedback
+  autoVisionForImageOnly?: boolean;     // alias: auto_vision_for_image_only
+  maxTagsPerEmail?: number;             // integer 1..60; alias: max_tags_per_email
+  eventChainMode?: "auto" | "update_only"; // alias: event_chain_mode
+  includedFolderTypes?: ("inbox" | "sent" | "archives" | "custom")[]; // alias: included_folder_types
+  blockedSenders?: string[];            // alias: blocked_senders
+  addBlockedSenders?: string[];
+  removeBlockedSenders?: string[];
   rationale?: string;
 }
 ```
@@ -670,9 +739,11 @@ Behavior:
 Behavior:
 
 - Supports theme, a preset accent name or a strict `#RRGGBB` accent color, resetting the accent to the default, the startup briefing toggle, and how ignored mail is shown.
-- Invalid colors are rejected outright, never silently downgraded. If no setting would actually change, the request is rejected instead of producing an empty proposal.
-- The safety switch `autoApproveLockedEdits` is physically out of reach: if either `autoApproveLockedEdits` or `auto_approve_locked_edits` appears in the arguments, the request is rejected with a message that only the user can change it in Settings.
-- The confirmation card shows each setting's before → after. Applying captures `captureUiPrefs` into `prevUiPrefsJson`, so card undo and conversation rollback restore theme, accent color, startup briefing, and ignored-mail display exactly.
+- Also accepts every safe global preference with camelCase or snake_case keys: interface locale, output language, timezone (common city aliases such as Sydney, Shanghai, Tokyo, London, and New York are normalized and validated with `Intl.DateTimeFormat`), user context, positive and negative feedback, auto image-only vision, max tags per email (1..60), event chain mode, included folder types, and blocked senders with `addBlockedSenders` / `removeBlockedSenders` convenience lists. Locale aliases such as `zh`, `中文`, `en`, and `English` resolve to `zh-CN` or `en-US`.
+- Invalid colors, invalid locales, invalid time zones, and out-of-range tag limits are rejected outright, never silently downgraded. If no setting would actually change, the request is rejected instead of producing an empty proposal.
+- The safety switch `autoApproveLockedEdits` is physically out of reach: if either `autoApproveLockedEdits` or `auto_approve_locked_edits` appears in the arguments, the request is rejected with a message that only the user can change it in Settings. Every secret, key, endpoint, model id, or slot binding is likewise rejected.
+- The confirmation card shows each setting's before → after. Applying writes UI preferences to `uiStore` and global preferences to `GlobalConfig` atomically, captures `captureUiPrefs` and `captureConfig` into the conversation delta, and stores `previousUiPrefs` plus `previousGlobalConfig` in `undoData`, so card undo and conversation rollback restore every UI and global setting exactly.
+- Compatibility: when a `propose_rule_patch` `update_global` carries `theme`, `accentColor`, `autoReportOnStartup`, or `ignoredDisplayMode`, those UI fields are peeled off before rule-patch validation and applied to `uiStore` with the same rollback coverage.
 
 ---
 
@@ -680,7 +751,7 @@ Behavior:
 
 ```ts
 {
-  section?: "all" | "blocked_reimport" | "checkpoints";
+  section?: "all" | "blocked_reimport" | "checkpoints" | "briefings" | "radar";
   accountId?: string;
   keyword?: string;
   diffCheckpointId?: string;
@@ -694,6 +765,8 @@ Behavior:
 - Blocked re-import subjects and senders are neutralized and wrapped in the untrusted-email fence.
 - Checkpoints report id, note, creation time, and lock state.
 - When `diffCheckpointId` is given, `previewCheckpointDiff` returns a structured difference summary: per-stage instruction line changes, initial guidance change, added/removed/modified rule names, changed global preference keys, memory and project count changes, and account earliest-date changes.
+- `section: "briefings"` (or `all`) lists the briefing total, the current `lastReportTs`, the latest briefing id, creation time, covered range, item count, and a neutralized headline and body excerpt, then a history list of id, creation time, item count, and headline. All briefing text is fenced as untrusted data.
+- `section: "radar"` (or `all`) lists the same active and acknowledged Home radar reminders as `read_radar`, neutralized and fenced.
 
 ---
 
@@ -703,10 +776,15 @@ Behavior:
 {
   action: "remove_blocked_reimport" | "remove_tombstones"
     | "clear_all_blocked_reimport" | "clear_all_tombstones"
-    | "set_checkpoint_pinned" | "restore_checkpoint";
+    | "set_checkpoint_pinned" | "restore_checkpoint" | "delete_briefings";
   emailIds?: string[];
   checkpointId?: string;
   pinned?: boolean;
+  reportIds?: string[];               // delete_briefings by id
+  olderThanDays?: number;             // delete_briefings older than N days
+  keepLatestCount?: number;           // keep the newest N briefings, delete the rest
+  clearLastReportCheckpoint?: boolean; // also clear the daily briefing progress point
+  deleteAll?: boolean;                // required for a full briefing wipe
 }
 ```
 
@@ -717,6 +795,22 @@ Behavior:
 - `restore_checkpoint` previews the checkpoint difference at proposal time, stores it in `payload.diffPreview`, and the confirmation card renders it. Before restoring, the apply step writes a full pre-restore snapshot into `chat_deltas` (`capturePrompts: PROMPT_STAGE_IDS`, `captureBootstrap`, `captureConfig`, `captureMemories`, `captureProjects`, `captureEventChains`, `captureAccountDates`, `captureUiPrefs`) and records the delta id in `undoData`, then calls `restoreGlobalCheckpoint` and dispatches `ci:prompt-policy-updated`.
 - Removing or clearing records captures `captureTombstones` and `captureSyncRewinds` into `prevTombstonesJson` and `prevSyncRewindsJson`; pinning captures the previous lock state into `prevCheckpointPin`. Card undo and conversation rollback therefore restore blocked re-import records, sync rewinds, checkpoint lock state, and even the full workspace before a checkpoint restore, with no loss.
 - The card shows matched record counts, sample subjects, the “these messages may be pulled back on the next sync” hint, checkpoint lock changes, and the structured restore difference preview. All writes still wait for explicit confirmation, and no API key, batch service, or safety switch is ever exposed.
+- `delete_briefings` removes historical briefings by `reportIds`, by `olderThanDays`, or by `keepLatestCount` (keep the newest N). A blind full wipe is rejected unless `deleteAll: true`. Before `store.reports.bulkDelete`, the full `StoredReport[]` snapshot is written to `captureReports` (a conversation delta) and to `undoData.deletedReports`, so card undo and conversation rollback restore every deleted briefing body and its metadata. When `clearLastReportCheckpoint` is true, the previous progress point is stored as `undoData.previousLastReportTs` and restored on undo. The card shows how many briefings will be removed, how many are kept, and a time and headline sample.
+
+### 2.20 `read_radar` — read-only
+
+```ts
+{
+  includeAcknowledged?: boolean; // default true
+  limit?: number;                // default 25, clamped to 1..50
+}
+```
+
+Behavior:
+
+- Reads Home high-priority radar reminders from the same source as `HighPriorityRadar.tsx` and the live screen digest: `selectRadarEntries` over the merged effective items, current rules, event chains, event nodes, and the dismissed radar ids from `radarStore`.
+- Returns two lists: active reminders (`dismissed === false`) and, when `includeAcknowledged` is not false, acknowledged reminders (`dismissed === true`). Each entry carries `itemId`, `emailId`, `title`, `sender`, `deadline`, `priority`, and `otp`.
+- Every text value is neutralized and wrapped in the untrusted-email fence. `limit` caps each list independently. `read_workspace_maintenance` also supports `section: "radar"` as a tolerant alias for the same data.
 
 ---
 ## 3. Core Data Entities the AI May Read or Change / AI 可读取或参与变更的核心数据实体

@@ -66,9 +66,10 @@ export function RulesPage({ locale }: RulesPageProps) {
         category: filters.category,
         priority: filters.priority,
         includeIgnored: filters.includeIgnored,
+        selectedTag: selectedTag.length > 0 ? selectedTag : null,
       },
     });
-  }, [filters]);
+  }, [filters, selectedTag]);
 
   const accounts = useMemo(() => {
     const map = new Map<string, string>();

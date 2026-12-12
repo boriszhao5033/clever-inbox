@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { CANONICAL_EVENT_STAGES, MAX_EVENT_CHAIN_NODES, computeProjectEffectiveStatus, defaultStageLabel, getFactoryStageDirective, isChainInactive14Days, isCanonicalEventStage, neutralizeFenceMarkers, normalizeTopicKey, PROMPT_STAGE_IDS, SlotNameSchema, sortPartitionedChains, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT, wrapUntrustedEmail, prepareBriefingCompactPayload, BRIEFING_DIRECT_BUDGET_CHARS, estimatePromptTokens } from "../../index";
-import type { CanonicalEventStage, CleanupTombstoneRecord, EventChainRecord, EventNodeRecord, LocaleCode, MailAccountInfo, PromptStageId, ReportTimeScope, RulesConfig, SlotName } from "../../index";
+import type { CanonicalEventStage, CleanupTombstoneRecord, EventChainRecord, EventNodeRecord, ExtractedItem, LocaleCode, MailAccountInfo, PromptStageId, ReportTimeScope, Rule, RulesConfig, SlotName, StoredEmail, StoredReport } from "../../index";
 import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
-import { adapter, queries, store } from "../services/runtime";
+import { adapter, queries, readLastReportTs, store } from "../services/runtime";
 import { buildIgnoreContext } from "../services/aiPipelineBridge";
 import { filterBriefingCandidates } from "../services/ignoreGate";
 import { collectAvailableAccounts, getAccountAiMinDates } from "../services/runtimeSupport";
@@ -17,6 +17,10 @@ import type {
   CleanupMode, CleanupStageCounts, LocalCleanupFilter, LocalCleanupSampleSubject,
 } from "../services/localCleanupEngine";
 import { getEmailOverride, getOverridesSnapshot, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
+import { getDismissedRadarIds } from "../state/radarStore";
+import { selectRadarEntries } from "../services/radarSelector";
+import type { RadarResolvedEntry } from "../services/radarSelector";
+import { resolveCurrentFilteredEmails } from "../services/currentFilterResolver";
 import type { DataRepairProposalMode, PromptStageUpdatePreview, ReadToolTrace, ToolProposal } from "../state/chatStore";
 import { nextId } from "../state/chatStore";
 import { getMemorySnapshot } from "../state/memoryStore";
@@ -69,6 +73,7 @@ export const VALID_EVENT_CHAIN_ACTIONS = new Set<string>([
   "add_standalone_event", "update_chain_status", "update_project_status", "create_chain", "rename_chain",
   "archive_chain", "merge_chains", "bind_emails", "unbind_emails", "move_and_reorder", "set_chain_mode",
   "update_event_node", "delete_event_node", "split_chain", "clean_junk_chains",
+  "delete_chains", "batch_remove_nodes",
 ]);
 function cleanToolText(value: unknown, maxLen: number): string {
   return neutralizeFenceMarkers(asString(value).replace(CONTROL_CHARS, " ")).trim().slice(0, maxLen);
@@ -88,6 +93,56 @@ export interface SanitizedProjectTable {
   setName: string;
   columns: ProjectColumn[];
   rows: ProjectTableRow[];
+}
+const RULE_PRIORITY_ALIASES: Readonly<Record<string, string>> = { high: "high", medium: "medium", low: "low", urgent: "high", normal: "medium", 高: "high", 中: "medium", 低: "low" };
+const DISPLAY_MODE_ALIASES: Readonly<Record<string, string>> = { alert_card: "alert_card", card: "alert_card", alert: "alert_card", table_row: "table_row", table: "table_row", compact_list: "compact_list", compact: "compact_list", list: "compact_list" };
+const CUSTOM_FIELD_TYPE_ALIASES: Readonly<Record<string, string>> = { string: "string", text: "string", str: "string", datetime: "datetime", date: "datetime", time: "datetime", number: "number", numeric: "number", integer: "number", url: "url", link: "url", boolean: "boolean", bool: "boolean" };
+function normalizeCustomFieldEntry(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw)) return null;
+  const key = cleanToolText(raw["key"], 80);
+  if (key.length === 0) return null;
+  const typeRaw = asString(raw["type"]).trim().toLowerCase();
+  const label = cleanToolText(raw["label"], 120) || key;
+  return {
+    key,
+    label,
+    type: CUSTOM_FIELD_TYPE_ALIASES[typeRaw] ?? "string",
+    required: raw["required"] === true,
+    exact_verify: raw["exact_verify"] === true,
+    hint: cleanToolText(raw["hint"], 200),
+  };
+}
+function normalizeRuleFragment(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const output: Record<string, unknown> = { ...raw };
+  if (output["priority"] !== undefined) {
+    const priority = asString(output["priority"]).trim().toLowerCase();
+    const mapped = RULE_PRIORITY_ALIASES[priority];
+    if (mapped !== undefined) output["priority"] = mapped;
+  }
+  if (output["display_mode"] !== undefined) {
+    const mode = asString(output["display_mode"]).trim().toLowerCase();
+    const mapped = DISPLAY_MODE_ALIASES[mode];
+    if (mapped !== undefined) output["display_mode"] = mapped;
+  }
+  if (Array.isArray(output["custom_fields"])) {
+    output["custom_fields"] = output["custom_fields"].map(normalizeCustomFieldEntry).filter((entry): entry is Record<string, unknown> => entry !== null);
+  }
+  return output;
+}
+function normalizeCopilotPatch(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const patch: Record<string, unknown> = { ...raw };
+  if (patch["patch_version"] === undefined) patch["patch_version"] = 1;
+  if (typeof patch["summary"] !== "string") patch["summary"] = "";
+  patch["operations"] = asArray(patch["operations"]).map((entry) => {
+    if (!isRecord(entry)) return entry;
+    const operation: Record<string, unknown> = { ...entry };
+    if (operation["op"] === "add_rule") operation["rule"] = normalizeRuleFragment(operation["rule"]);
+    if (operation["op"] === "update_rule") operation["changes"] = normalizeRuleFragment(operation["changes"]);
+    return operation;
+  });
+  return patch;
 }
 export function sanitizeOrganizeProjectTableArgs(raw: Record<string, unknown>): SanitizedProjectTable {
   const columns: ProjectColumn[] = [];
@@ -228,8 +283,32 @@ export function deleteProposalSnapshot(proposalId: string): void {
 function newProposal(tool: ToolProposal["tool"], summary: string, payload: Record<string, unknown>): ToolProposal {
   return { id: nextId("proposal"), tool, status: "pending", summary, payload };
 }
+async function enrichCleanupArgsWithFilter(raw: unknown): Promise<{ raw: unknown; error: string | null }> {
+  if (!isRecord(raw)) return { raw, error: null };
+  const useFilter = raw["useCurrentFilter"] === true
+    || raw["scope"] === "current_filtered"
+    || raw["range"] === "filtered";
+  if (!useFilter) return { raw, error: null };
+  const [emails, items, config] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+  const resolution = resolveCurrentFilteredEmails({ emails, items, rules: config.rules });
+  if (resolution.matchedEmails.length === 0) return { raw, error: "Cleanup rejected: the current filter matched no messages." };
+  if (resolution.matchedEmails.length > 2000) {
+    return { raw, error: `Cleanup rejected: the current filter matches ${resolution.matchedEmails.length} messages, over the limit of 2000. Narrow the filter or run batches.` };
+  }
+  const existing = Array.isArray(raw["emailIds"])
+    ? raw["emailIds"].filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    : [];
+  const next: Record<string, unknown> = { ...raw, emailIds: dedupeTrimmed([...existing, ...resolution.matchedEmails.map((email) => email.id)], 2000) };
+  delete next["useCurrentFilter"];
+  delete next["scope"];
+  delete next["range"];
+  return { raw: next, error: null };
+}
+
 async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promise<ToolRunResult> {
-  const args = sanitizeCleanupToolArgs(rawArgs);
+  const enriched = await enrichCleanupArgsWithFilter(rawArgs);
+  if (enriched.error !== null) return { content: enriched.error };
+  const args = sanitizeCleanupToolArgs(enriched.raw);
   if (args === null) {
     return { content: "The cleanup request contained invalid arguments and was ignored." };
   }
@@ -279,6 +358,51 @@ function resolveEstimateReportScope(timeScope: unknown): ReportTimeScope {
     return { mode: "date_range", fromTs, toTs };
   }
   return { mode: "since_last_report" };
+}
+
+function startOfLocalDay(nowMs: number): number {
+  const date = new Date(nowMs);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+function aliasTimeScope(raw: string): string {
+  const key = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (key === "since" || key === "since_last" || key === "since_last_report") return "since_last_report";
+  if (key === "today") return "today";
+  if (key === "last_7_days" || key === "7days" || key === "7" || key === "week") return "7d";
+  if (key === "last_30_days" || key === "30days" || key === "30" || key === "month") return "30d";
+  if (key === "last_90_days" || key === "90days" || key === "90") return "90d";
+  if (key === "date_range" || key === "range" || key === "custom") return "date_range";
+  if (key === "batch") return "batch";
+  if (key === "all") return "all";
+  return key;
+}
+
+export function resolveReportTimeScope(rawArgs: Record<string, unknown>, nowMs: number = Date.now()): ReportTimeScope {
+  const rawScope = rawArgs["timeScope"];
+  if (isRecord(rawScope)) return resolveEstimateReportScope(rawScope);
+  const scopeAlias = asString(rawArgs["scope"]).trim();
+  const scopeText = asString(rawScope).trim().length > 0 ? asString(rawScope).trim() : scopeAlias;
+  const rawFromTs = rawArgs["fromTs"];
+  const rawToTs = rawArgs["toTs"];
+  const fromTsArg = typeof rawFromTs === "number" && Number.isFinite(rawFromTs) ? rawFromTs : undefined;
+  const toTsArg = typeof rawToTs === "number" && Number.isFinite(rawToTs) ? rawToTs : undefined;
+  const batchId = asString(rawArgs["batchId"]).trim();
+  const mode = scopeText.length > 0
+    ? aliasTimeScope(scopeText)
+    : (fromTsArg !== undefined && toTsArg !== undefined ? "date_range" : "since_last_report");
+  if (mode === "since_last_report") return { mode: "since_last_report" };
+  if (mode === "batch") return batchId.length > 0 ? { mode: "batch", batchId } : { mode: "since_last_report" };
+  if (mode === "today") return { mode: "date_range", fromTs: startOfLocalDay(nowMs), toTs: nowMs };
+  if (mode === "7d") return { mode: "date_range", fromTs: nowMs - 7 * DAY_MS, toTs: nowMs };
+  if (mode === "30d") return { mode: "date_range", fromTs: nowMs - 30 * DAY_MS, toTs: nowMs };
+  if (mode === "90d") return { mode: "date_range", fromTs: nowMs - 90 * DAY_MS, toTs: nowMs };
+  if (mode === "all") return { mode: "date_range", fromTs: 0, toTs: nowMs };
+  let fromTs = fromTsArg ?? parseDateBoundary(asString(rawArgs["fromDate"]).trim() || undefined, false) ?? 0;
+  let toTs = toTsArg ?? parseDateBoundary(asString(rawArgs["toDate"]).trim() || undefined, true) ?? nowMs;
+  if (toTs < fromTs) { const swap = fromTs; fromTs = toTs; toTs = swap; }
+  return { mode: "date_range", fromTs, toTs };
 }
 
 async function estimateReportScope(
@@ -619,7 +743,9 @@ function parseAccountMinDates(raw: unknown): { dates: Record<string, string>; er
 }
 
 async function buildDataRepairProposal(args: Record<string, unknown>): Promise<ToolRunResult> {
-  const rawMode = args["mode"];
+  const rawModeInput = args["mode"];
+  const modeAliasMap: Readonly<Record<string, string>> = { config_checkpoint: "config_checkpoint_only", save_checkpoint: "config_checkpoint_only", checkpoint: "config_checkpoint_only", backup: "config_checkpoint_only", config_backup: "config_checkpoint_only", smart_audit: "smart_layered_audit", layered_audit: "smart_layered_audit", full: "full_reclean", reclean: "full_reclean", clean_tags: "clean_tags_only", tags: "clean_tags_only", resume: "resume_paused" };
+  const rawMode = typeof rawModeInput === "string" && modeAliasMap[rawModeInput] !== undefined ? modeAliasMap[rawModeInput] : rawModeInput;
   let mode: DataRepairProposalMode;
   if (rawMode === "smart_layered_audit" || rawMode === "full_reclean" || rawMode === "clean_tags_only" || rawMode === "config_checkpoint_only" || rawMode === "resume_paused") {
     mode = rawMode;
@@ -627,10 +753,11 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
     return { content: "Data repair rejected: mode must be smart_layered_audit, full_reclean, clean_tags_only, config_checkpoint_only, or resume_paused." };
   }
   const rawRange = args["range"];
-  const range = rawRange === "7d" || rawRange === "30d" || rawRange === "90d" || rawRange === "all" || rawRange === "selected" ? rawRange : "30d";
+  const useCurrentFilter = rawRange === "filtered" || rawRange === "current_filtered" || rawRange === "current" || args["useCurrentFilter"] === true || args["use_current_filter"] === true || args["scope"] === "current_filtered" || args["scope"] === "filtered";
+  const range = useCurrentFilter ? "filtered" : rawRange === "7d" || rawRange === "30d" || rawRange === "90d" || rawRange === "all" || rawRange === "selected" ? rawRange : "30d";
   const accountRaw = args["accountId"];
   const accountId = typeof accountRaw === "string" && accountRaw.trim().length > 0 ? accountRaw.trim() : null;
-  const checkpointRaw = args["createCheckpointNote"];
+  const checkpointRaw = args["createCheckpointNote"] ?? args["checkpointNote"] ?? args["note"] ?? args["checkpointName"] ?? args["backupName"] ?? args["title"] ?? args["label"];
   const createCheckpointNote = typeof checkpointRaw === "string" && checkpointRaw.trim().length > 0 ? checkpointRaw.trim() : undefined;
   const parsedDates = parseAccountMinDates(args["accountMinDates"]);
   if (parsedDates.error !== null) return { content: `Data repair rejected: ${parsedDates.error}` };
@@ -717,7 +844,16 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
   }
 
   let explicitEmailIds: string[] | undefined;
-  if (range === "selected") {
+  let filteredSampleSubjects: Array<{ id: string; subject: string }> = [];
+  if (useCurrentFilter) {
+    const [filterEmails, filterItems, filterConfig] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+    const resolution = resolveCurrentFilteredEmails({ emails: filterEmails, items: filterItems, rules: filterConfig.rules });
+    if (resolution.matchedEmails.length === 0) {
+      return { content: "Data repair rejected: the current filter matched no messages." };
+    }
+    explicitEmailIds = resolution.matchedEmails.map((email) => email.id);
+    filteredSampleSubjects = resolution.matchedEmails.slice(0, 5).map((email) => ({ id: email.id, subject: neutralizeFenceMarkers(email.subject) }));
+  } else if (range === "selected") {
     if (argExplicitEmailIds.length > 0) {
       explicitEmailIds = argExplicitEmailIds;
     } else {
@@ -729,7 +865,7 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
     }
   }
   const plan = await planDataRepairCandidates({
-    range: range === "selected" ? "all" : range,
+    range: range === "selected" || range === "filtered" ? "all" : range,
     ...(accountId !== null ? { accountId } : {}),
     ...(explicitEmailIds !== undefined ? { explicitEmailIds } : {}),
     ...(overwriteManualLocks ? { overwriteManualLocks: true } : {}),
@@ -746,6 +882,7 @@ async function buildDataRepairProposal(args: Record<string, unknown>): Promise<T
     range,
     accountId,
     ...(explicitEmailIds !== undefined ? { explicitEmailIds } : {}),
+    ...(useCurrentFilter ? { sampleSubjects: filteredSampleSubjects, filteredHitCount: explicitEmailIds?.length ?? 0 } : {}),
     candidateCount: plan.candidates.length,
     excludedIgnoredCount: plan.excludedIgnoredCount,
     excludedLockedCount: plan.excludedLockedCount,
@@ -898,11 +1035,15 @@ async function exceedsNodeLimit(operation: Record<string, unknown>): Promise<boo
     return emailIds.size + 1 > MAX_EVENT_CHAIN_NODES;
   }
   if (action === "merge_chains") {
-    const targetId = asString(operation["targetChainId"]).trim();
+    const targetId = asString(operation["targetChainId"]).trim() || asString(operation["chainId"]).trim();
     if (targetId.length === 0) return false;
     const sourceIds = preflightStringList(operation["sourceChainIds"]);
     const singleSource = asString(operation["sourceChainId"]).trim();
     if (sourceIds.length === 0 && singleSource.length > 0) sourceIds.push(singleSource);
+    const aliasSources = [...preflightStringList(operation["chainIds"]), ...preflightStringList(operation["sourceIds"]), ...preflightStringList(operation["mergeChainIds"])];
+    for (const alias of aliasSources) {
+      if (alias !== targetId && !sourceIds.includes(alias)) sourceIds.push(alias);
+    }
     const projected = new Set<string>();
     for (const node of await store.listEventNodes(targetId)) projected.add(node.id);
     for (const sourceId of sourceIds) {
@@ -912,6 +1053,121 @@ async function exceedsNodeLimit(operation: Record<string, unknown>): Promise<boo
     return projected.size > MAX_EVENT_CHAIN_NODES;
   }
   return false;
+}
+
+const DELETE_CHAINS_LIMIT = 100;
+
+function splitEventChainQuery(query: string): string[] {
+  return query.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/).filter((token) => token.length > 0);
+}
+
+function matchesEventChainQuery(chain: EventChainRecord, query: string): boolean {
+  const haystack = chain.title + " " + chain.topicKey + " " + chain.statusLabel;
+  const lower = haystack.toLowerCase();
+  const normalized = query.trim().toLowerCase();
+  if (normalized.length === 0) return true;
+  if (lower.includes(normalized)) return true;
+  const tokens = splitEventChainQuery(normalized);
+  if (tokens.length === 0) return false;
+  return tokens.every((token) => lower.includes(token));
+}
+
+interface ResolvedDeleteChains {
+  operation?: Record<string, unknown>;
+  error?: string;
+}
+
+async function resolveDeleteChainsOperation(
+  operation: Record<string, unknown>,
+  projects: readonly { id: string; name: string }[],
+): Promise<ResolvedDeleteChains> {
+  const explicit = new Set(preflightStringList(operation["chainIds"]));
+  const query = asString(operation["query"]).trim();
+  const onlyFree = operation["onlyFreeChains"] === true;
+  const rawProject = operation["projectId"];
+  const projectId = typeof rawProject === "string" && rawProject.trim().length > 0 ? rawProject.trim() : null;
+  const freeOnlyByProject = rawProject === null;
+  const hasProject = freeOnlyByProject || projectId !== null;
+  const stages = parseEventStages(operation["stages"]);
+  const excludeChainIds = new Set(preflightStringList(operation["excludeChainIds"]));
+  const excludeKeywords = preflightStringList(operation["excludeKeywords"]).map((keyword) => keyword.toLowerCase());
+  const includeArchived = operation["includeArchived"] === true;
+  const hasCondition = explicit.size > 0 || query.length > 0 || onlyFree || hasProject || stages.length > 0
+    || excludeChainIds.size > 0 || excludeKeywords.length > 0;
+  if (!hasCondition) return {};
+  const [allChains, nodes] = await Promise.all([store.listEventChains({ includeArchived: true }), store.listEventNodes()]);
+  const nodeCountByChain = new Map<string, number>();
+  for (const node of nodes) nodeCountByChain.set(node.chainId, (nodeCountByChain.get(node.chainId) ?? 0) + 1);
+  const projectNameById = new Map(projects.map((entry) => [entry.id, entry.name] as const));
+  const matched: EventChainRecord[] = [];
+  for (const chain of allChains) {
+    if (!includeArchived && chain.isArchived === true && !explicit.has(chain.id)) continue;
+    if (explicit.size > 0 && !explicit.has(chain.id)) continue;
+    if ((onlyFree || freeOnlyByProject) && chain.projectId !== null) continue;
+    if (projectId !== null && chain.projectId !== projectId) continue;
+    if (stages.length > 0 && !stages.includes(chain.canonicalStage)) continue;
+    if (query.length > 0 && !matchesEventChainQuery(chain, query)) continue;
+    if (excludeChainIds.has(chain.id)) continue;
+    if (excludeKeywords.length > 0) {
+      const projectName = chain.projectId === null ? "" : projectNameById.get(chain.projectId) ?? "";
+      const haystack = (chain.title + " " + chain.topicKey + " " + chain.statusLabel + " " + projectName).toLowerCase();
+      if (excludeKeywords.some((keyword) => haystack.includes(keyword))) continue;
+    }
+    matched.push(chain);
+  }
+  if (matched.length === 0) return {};
+  if (matched.length > DELETE_CHAINS_LIMIT) {
+    return { error: "Delete chains rejected: " + matched.length + " chains exceeds the limit of " + DELETE_CHAINS_LIMIT + ". Please narrow the filter or run batches." };
+  }
+  return {
+    operation: {
+      ...operation,
+      resolvedChainIds: matched.map((chain) => chain.id),
+      targetChainsPreview: matched.map((chain) => ({ id: chain.id, title: chain.title, nodeCount: nodeCountByChain.get(chain.id) ?? 0 })),
+    },
+  };
+}
+
+interface ResolvedBatchRemoveNodes {
+  operation?: Record<string, unknown>;
+}
+
+async function resolveBatchRemoveNodesOperation(operation: Record<string, unknown>): Promise<ResolvedBatchRemoveNodes> {
+  const allChains = await store.listEventChains({ includeArchived: true });
+  let chainId = asString(operation["chainId"]).trim();
+  if (chainId.length === 0 || !allChains.some((chain) => chain.id === chainId)) {
+    const locator = asString(operation["chainTitle"]).trim() || asString(operation["query"]).trim();
+    const target = locator.length > 0 ? allChains.find((chain) => matchesEventChainQuery(chain, locator)) : undefined;
+    chainId = target?.id ?? "";
+  }
+  if (chainId.length === 0) return {};
+  const chainNodes = await store.listEventNodes(chainId);
+  let nodeIds = preflightStringList(operation["nodeIds"]);
+  if (nodeIds.length === 0) {
+    const emailIds = new Set(preflightStringList(operation["emailIds"]));
+    if (emailIds.size > 0) {
+      nodeIds = chainNodes.filter((node) => node.emailId !== null && emailIds.has(node.emailId)).map((node) => node.id);
+    }
+  }
+  const nodeQuery = asString(operation["nodeQuery"]).trim().toLowerCase();
+  if (nodeIds.length === 0 && nodeQuery.length > 0) {
+    nodeIds = chainNodes
+      .filter((node) => node.title.toLowerCase().includes(nodeQuery) || (node.note ?? "").toLowerCase().includes(nodeQuery))
+      .map((node) => node.id);
+  }
+  const nodeIdSet = new Set(chainNodes.map((node) => node.id));
+  const validNodeIds = nodeIds.filter((nodeId) => nodeIdSet.has(nodeId));
+  if (validNodeIds.length === 0) return {};
+  const targetChain = allChains.find((chain) => chain.id === chainId);
+  return {
+    operation: {
+      ...operation,
+      chainId,
+      nodeIds: validNodeIds,
+      targetChainTitle: targetChain?.title ?? "",
+      targetNodePreview: chainNodes.filter((node) => validNodeIds.includes(node.id)).map((node) => ({ id: node.id, title: node.title })),
+    },
+  };
 }
 
 async function buildEventChainProposal(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
@@ -942,7 +1198,71 @@ async function buildEventChainProposal(args: Record<string, unknown>, locale: Lo
       return { content: `Event chain update rejected. ${primary} ${secondary}` };
     }
   }
+  const resolvedOperations: Record<string, unknown>[] = [];
+  const projects = getProjectsSnapshot();
+  for (const operation of operations) {
+    const action = asString(operation["action"]).trim();
+    if (action === "delete_chains") {
+      const resolution = await resolveDeleteChainsOperation(operation, projects);
+      if (resolution.error !== undefined) return { content: resolution.error };
+      if (resolution.operation !== undefined) resolvedOperations.push(resolution.operation);
+      continue;
+    }
+    if (action === "batch_remove_nodes") {
+      const resolution = await resolveBatchRemoveNodesOperation(operation);
+      if (resolution.operation !== undefined) resolvedOperations.push(resolution.operation);
+      continue;
+    }
+    resolvedOperations.push(operation);
+  }
+  operations = resolvedOperations;
+  const alreadyRemoving = new Set<string>();
+  for (const operation of operations) {
+    const action = asString(operation["action"]).trim();
+    if (action !== "batch_remove_nodes" && action !== "delete_event_node") continue;
+    for (const nodeId of preflightStringList(operation["nodeIds"])) alreadyRemoving.add(nodeId);
+    const singleNode = asString(operation["nodeId"]).trim();
+    if (singleNode.length > 0) alreadyRemoving.add(singleNode);
+  }
+  for (const operation of operations.slice()) {
+    if (asString(operation["action"]).trim() !== "merge_chains") continue;
+    const targetId = asString(operation["targetChainId"]).trim() || asString(operation["chainId"]).trim();
+    if (targetId.length === 0) continue;
+    const explicitNodeIds = [...preflightStringList(operation["removeNodeIds"]), ...preflightStringList(operation["excludeNodeIds"])];
+    const explicitKeywords = [...preflightStringList(operation["removeNodeKeywords"]), ...preflightStringList(operation["excludeNodeKeywords"])].map((keyword) => keyword.toLowerCase());
+    if (explicitNodeIds.length === 0 && explicitKeywords.length === 0) continue;
+    const sourceIds = [...preflightStringList(operation["sourceChainIds"]), ...preflightStringList(operation["chainIds"]), ...preflightStringList(operation["sourceIds"])].filter((id) => id !== targetId);
+    const singleSource = asString(operation["sourceChainId"]).trim();
+    if (singleSource.length > 0 && singleSource !== targetId) sourceIds.push(singleSource);
+    const explicitNodeIdSet = new Set(explicitNodeIds);
+    const selectedNodeIds: string[] = [];
+    const selectedPreview: Array<{ id: string; title: string }> = [];
+    for (const chainId of [targetId, ...new Set(sourceIds)]) {
+      for (const node of await store.listEventNodes(chainId)) {
+        const haystack = (node.title + " " + (node.note ?? "")).toLowerCase();
+        const matched = explicitNodeIdSet.has(node.id) || explicitKeywords.some((keyword) => haystack.includes(keyword));
+        if (!matched) continue;
+        if (alreadyRemoving.has(node.id)) continue;
+        alreadyRemoving.add(node.id);
+        selectedNodeIds.push(node.id);
+        selectedPreview.push({ id: node.id, title: node.title });
+      }
+    }
+    if (selectedNodeIds.length > 0) {
+      operations.push({
+        action: "batch_remove_nodes",
+        chainId: targetId,
+        nodeIds: selectedNodeIds,
+        targetChainTitle: "Remove explicitly requested nodes during merge",
+        targetNodePreview: selectedPreview,
+      });
+    }
+  }
+  if (operations.length === 0) {
+    return { content: "Event chain update rejected: no operation matched a target chain or node." };
+  }
   const proposal: ToolProposal = {
+
     id: nextId("proposal"),
     tool: "propose_event_chain_update",
     status: "pending",
@@ -1093,8 +1413,68 @@ function lockedEditAfterLabel(item: LockedEmailEditItem): string {
   return parts.filter((part) => part.trim().length > 0).join(" · ");
 }
 
+function lockedTemplateItem(source: Record<string, unknown> | null, rawArgs: Record<string, unknown>, mode: LockedEditMode): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...rawArgs, ...(source ?? {}) };
+  const template: Record<string, unknown> = { targetType: "email", mode };
+  if (merged["ruleId"] === null) template["ruleId"] = null;
+  else if (typeof merged["ruleId"] === "string") template["ruleId"] = merged["ruleId"];
+  else if (typeof merged["category"] === "string") template["ruleId"] = merged["category"];
+  if (Array.isArray(merged["extraTags"])) template["extraTags"] = merged["extraTags"];
+  if (typeof merged["priority"] === "string") template["priority"] = merged["priority"];
+  if (typeof merged["title"] === "string") template["title"] = merged["title"];
+  if (typeof merged["summary"] === "string") template["summary"] = merged["summary"];
+  if (isRecord(merged["fields"])) template["fields"] = merged["fields"];
+  return template;
+}
+
+function lockedEmailPlaceholder(value: unknown): boolean {
+  const text = asString(value).trim();
+  return text === "" || text === "selected" || text === "current" || text === "current_filtered";
+}
+
+async function expandLockedEditArgs(rawArgs: Record<string, unknown>): Promise<{ raw: Record<string, unknown>; error: string | null }> {
+  const rawItems = Array.isArray(rawArgs["items"])
+    ? rawArgs["items"].filter((entry): entry is Record<string, unknown> => isRecord(entry))
+    : [];
+  const useFilter = rawArgs["useCurrentFilter"] === true
+    || rawArgs["scope"] === "current_filtered"
+    || rawArgs["range"] === "filtered";
+  const rawTopMode = rawArgs["mode"] !== undefined ? rawArgs["mode"] : rawArgs["action"];
+  const topMode = rawTopMode === "lock" || rawTopMode === "unlock" ? rawTopMode as LockedEditMode : null;
+  const wantsSelected = rawArgs["useSelectedEmail"] === true;
+  const placeholderItem = rawItems.find((entry) => asString(entry["targetType"], "email") === "email" && lockedEmailPlaceholder(entry["emailId"])) ?? null;
+  const hasPlaceholder = placeholderItem !== null;
+  if (!useFilter && !hasPlaceholder && rawItems.length > 0) return { raw: rawArgs, error: null };
+  const templateMode = placeholderItem !== null && (placeholderItem["mode"] === "lock" || placeholderItem["mode"] === "unlock")
+    ? placeholderItem["mode"] as LockedEditMode
+    : topMode;
+  if (useFilter) {
+    if (templateMode === null) return { raw: rawArgs, error: "Locked modification rejected: batch locking requires mode lock or unlock." };
+    const [emails, items, config] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+    const resolution = resolveCurrentFilteredEmails({ emails, items, rules: config.rules });
+    if (resolution.matchedEmails.length === 0) return { raw: rawArgs, error: "Locked modification rejected: the current filter matched no messages." };
+    if (resolution.matchedEmails.length > LOCKED_EDIT_MAX_ITEMS) {
+      return { raw: rawArgs, error: `Locked modification rejected: the current filter matches ${resolution.matchedEmails.length} messages, over the limit of ${LOCKED_EDIT_MAX_ITEMS}.` };
+    }
+    const template = lockedTemplateItem(placeholderItem, rawArgs, templateMode);
+    const expanded = resolution.matchedEmails.map((email) => ({ ...template, emailId: email.id }));
+    return { raw: { ...rawArgs, items: expanded }, error: null };
+  }
+  const selectedId = getUiSnapshot().viewportContext.selected_email_id;
+  const targetId = selectedId === null ? "" : selectedId.trim();
+  if (targetId.length === 0) return { raw: rawArgs, error: "Locked modification rejected: no message is currently selected in the inbox." };
+  const items = rawItems.map((entry) => (asString(entry["targetType"], "email") === "email" && lockedEmailPlaceholder(entry["emailId"]) ? { ...entry, emailId: targetId } : entry));
+  if (items.length === 0 && (wantsSelected || topMode !== null)) {
+    if (topMode === null) return { raw: rawArgs, error: "Locked modification rejected: mode must be lock or unlock." };
+    items.push({ ...lockedTemplateItem(null, rawArgs, topMode), emailId: targetId });
+  }
+  return { raw: { ...rawArgs, items }, error: null };
+}
+
 async function buildLockedEditsProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
-  const sanitized = sanitizeProposeLockedEditsArgs(rawArgs);
+  const expanded = await expandLockedEditArgs(rawArgs);
+  if (expanded.error !== null) return { content: expanded.error };
+  const sanitized = sanitizeProposeLockedEditsArgs(expanded.raw);
   if (sanitized.error === "too_many") {
     return { content: `Locked modification rejected: ${sanitized.matchedItemCount} items exceeds the limit of ${LOCKED_EDIT_MAX_ITEMS}. Please split into batches of ${LOCKED_EDIT_MAX_ITEMS} or fewer.` };
   }
@@ -1153,7 +1533,7 @@ async function buildLockedEditsProposal(rawArgs: Record<string, unknown>, locale
     tool: "propose_locked_edits",
     status: "pending",
     summary: sanitized.rationale.slice(0, 200) || "Locked modification",
-    payload: { operations: sanitized.items, reviewRows },
+    payload: { operations: sanitized.items, reviewRows, matchedEmailCount: sanitized.items.filter((item) => item.targetType === "email").length },
     kind: "locked_edits",
     rationale: sanitized.rationale,
     ...(sanitized.hasDownstreamDependency ? { hasDownstreamDependency: true } : {}),
@@ -1207,12 +1587,74 @@ async function collectAccountIds(emailIds: readonly string[]): Promise<string[]>
   return [...accounts];
 }
 
+interface GovernancePreviewEntry {
+  itemId: string;
+  emailId: string;
+  title: string;
+}
+
 interface GovernanceOperation {
   action: "set_ignored" | "acknowledge_radar";
   emailIds: string[];
   itemIds: string[];
   ignored: boolean;
   acknowledged: boolean;
+  acknowledgedPreview?: GovernancePreviewEntry[];
+  keptPreview?: GovernancePreviewEntry[];
+  targetRadarKeys?: string[];
+}
+
+interface RadarEvalContext {
+  emails: StoredEmail[];
+  effectiveItems: ExtractedItem[];
+  rules: Rule[];
+  eventChains: EventChainRecord[];
+  eventNodes: EventNodeRecord[];
+}
+
+async function loadRadarEvalContext(): Promise<RadarEvalContext> {
+  const [emails, items, eventChains, eventNodes, config] = await Promise.all([
+    store.emails.toArray(),
+    store.items.toArray(),
+    store.event_chains.toArray(),
+    store.event_nodes.toArray(),
+    store.getConfig(),
+  ]);
+  const overrides = getOverridesSnapshot();
+  const rawByEmail = new Map<string, ExtractedItem[]>();
+  for (const item of items) {
+    const bucket = rawByEmail.get(item.emailId);
+    if (bucket === undefined) rawByEmail.set(item.emailId, [item]);
+    else bucket.push(item);
+  }
+  const effectiveItems: ExtractedItem[] = [];
+  for (const email of emails) {
+    for (const item of mergeEmailItemsWithOverride(email, rawByEmail.get(email.id) ?? [], overrides[email.id])) effectiveItems.push(item);
+  }
+  return { emails, effectiveItems, rules: config.rules, eventChains, eventNodes };
+}
+
+function radarEntriesForContext(ctx: RadarEvalContext, includeDismissed: boolean): RadarResolvedEntry[] {
+  return selectRadarEntries({
+    emails: ctx.emails,
+    effectiveItems: ctx.effectiveItems,
+    rules: ctx.rules,
+    dismissedIds: getDismissedRadarIds(),
+    eventChains: ctx.eventChains,
+    eventNodes: ctx.eventNodes,
+    nowMs: Date.now(),
+    includeDismissed,
+  });
+}
+
+function radarExtraTags(item: ExtractedItem): string[] {
+  const raw = item.ext["extra_tags"];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());
+}
+
+function radarPreviewEntry(entry: RadarResolvedEntry): GovernancePreviewEntry {
+  return { itemId: entry.itemId, emailId: entry.emailId, title: neutralizeFenceMarkers(entry.title || entry.email.subject) };
 }
 
 function readGovernanceOperations(raw: Record<string, unknown>): Record<string, unknown>[] {
@@ -1231,38 +1673,131 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
   const operations: GovernanceOperation[] = [];
   const allEmailIds = new Set<string>();
   const allItemIds = new Set<string>();
+  const acknowledgedPreview: GovernancePreviewEntry[] = [];
+  const keptPreview: GovernancePreviewEntry[] = [];
+  const targetRadarKeys = new Set<string>();
   let ignoreCount = 0;
   let restoreCount = 0;
   let radarAck = false;
   let radarRestore = false;
+  let filteredHitCount = 0;
+  let radarCtx: RadarEvalContext | null = null;
   for (const rawOperation of rawOperations) {
     const action = asString(rawOperation["action"]);
     if (action !== "set_ignored" && action !== "acknowledge_radar") {
       return { content: `Mail governance rejected: unsupported action ${action.length > 0 ? action : "(missing)"}.` };
     }
-    const emailIds = dedupeTrimmed(stringValues(rawOperation["emailIds"]), EMAIL_GOVERNANCE_MAX);
-    const itemIds = dedupeTrimmed(stringValues(rawOperation["itemIds"]), EMAIL_GOVERNANCE_MAX);
+    let emailIds = dedupeTrimmed(stringValues(rawOperation["emailIds"]), EMAIL_GOVERNANCE_MAX);
+    let itemIds = dedupeTrimmed(stringValues(rawOperation["itemIds"]), EMAIL_GOVERNANCE_MAX);
     if (action === "set_ignored") {
-      if (emailIds.length === 0) return { content: "Mail governance rejected: set_ignored requires at least one message id." };
       const ignored = rawOperation["ignored"] !== false;
+      const useCurrentFilter = rawOperation["useCurrentFilter"] === true
+        || rawOperation["scope"] === "current_filtered"
+        || rawOperation["range"] === "filtered";
+      if (useCurrentFilter) {
+        const [allEmails, allItems, config] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+        const resolution = resolveCurrentFilteredEmails({
+          emails: allEmails,
+          items: allItems,
+          rules: config.rules,
+          includeIgnoredOverride: ignored === false,
+        });
+        filteredHitCount = resolution.matchedEmails.length;
+        if (resolution.matchedEmails.length > EMAIL_GOVERNANCE_MAX) {
+          return { content: `Mail governance rejected: the current filter matches ${resolution.matchedEmails.length} messages, over the limit of ${EMAIL_GOVERNANCE_MAX}. Narrow the filter or run batches.` };
+        }
+        emailIds = dedupeTrimmed(resolution.matchedEmails.map((email) => email.id), EMAIL_GOVERNANCE_MAX);
+      }
+      if (emailIds.length === 0) return { content: "Mail governance rejected: set_ignored requires at least one message id or a current filter with matches." };
       operations.push({ action, emailIds, itemIds, ignored, acknowledged: true });
       for (const id of emailIds) allEmailIds.add(id);
       if (ignored) ignoreCount += emailIds.length;
       else restoreCount += emailIds.length;
       continue;
     }
-    if (emailIds.length === 0 && itemIds.length === 0) {
-      return { content: "Mail governance rejected: acknowledge_radar requires message ids or item ids." };
-    }
     const acknowledged = rawOperation["acknowledged"] !== false;
-    let resolvedItemIds = itemIds;
-    if (itemIds.length === 0 && emailIds.length > 0) {
-      const items = await store.items.where("emailId").anyOf(emailIds).toArray();
-      resolvedItemIds = dedupeTrimmed(items.map((item) => item.id), EMAIL_GOVERNANCE_MAX);
+    const rawExcludeIds = dedupeTrimmed(stringValues(rawOperation["excludeIds"]), EMAIL_GOVERNANCE_MAX);
+    const rawExcludeKeywords = dedupeTrimmed(stringValues(rawOperation["excludeKeywords"]).map((keyword) => keyword.toLowerCase()), 100);
+    const allVisibleFlag = rawOperation["acknowledgeAllVisible"] === true
+      || rawOperation["allVisible"] === true
+      || rawOperation["selectAll"] === true;
+    const autoAll = acknowledged && emailIds.length === 0 && itemIds.length === 0
+      && (rawExcludeIds.length > 0 || rawExcludeKeywords.length > 0);
+    const useAllVisible = acknowledged && (allVisibleFlag || autoAll);
+    let operation: GovernanceOperation;
+    if (useAllVisible) {
+      if (radarCtx === null) radarCtx = await loadRadarEvalContext();
+      const active = radarEntriesForContext(radarCtx, false);
+      const ruleNameById = new Map<string, string>();
+      for (const rule of radarCtx.rules) ruleNameById.set(rule.id, rule.name.toLowerCase());
+      const keptIds = new Set<string>();
+      for (const entry of active) {
+        const haystack = [
+          entry.title,
+          entry.item.summary,
+          entry.email.subject,
+          entry.sender,
+          ...radarExtraTags(entry.item),
+          entry.item.ruleId === null ? "" : (ruleNameById.get(entry.item.ruleId) ?? ""),
+        ].join(" ").toLowerCase();
+        const idMatch = rawExcludeIds.some((id) => id === entry.itemId || id === entry.emailId);
+        const keywordMatch = rawExcludeKeywords.some((keyword) => haystack.includes(keyword));
+        if (idMatch || keywordMatch) keptIds.add(entry.itemId);
+      }
+      const acknowledgeEntries = active.filter((entry) => !keptIds.has(entry.itemId));
+      const keepEntries = active.filter((entry) => keptIds.has(entry.itemId));
+      operation = {
+        action,
+        emailIds: dedupeTrimmed(acknowledgeEntries.map((entry) => entry.emailId), EMAIL_GOVERNANCE_MAX),
+        itemIds: dedupeTrimmed(acknowledgeEntries.map((entry) => entry.itemId), EMAIL_GOVERNANCE_MAX),
+        ignored: true,
+        acknowledged: true,
+        acknowledgedPreview: acknowledgeEntries.slice(0, 60).map(radarPreviewEntry),
+        keptPreview: keepEntries.slice(0, 60).map(radarPreviewEntry),
+        targetRadarKeys: dedupeTrimmed([
+          ...acknowledgeEntries.map((entry) => entry.emailId),
+          ...acknowledgeEntries.map((entry) => entry.itemId),
+        ], EMAIL_GOVERNANCE_MAX * 2),
+      };
+    } else {
+      if (emailIds.length === 0 && itemIds.length === 0) {
+        return { content: "Mail governance rejected: acknowledge_radar requires message ids, item ids, or acknowledgeAllVisible with optional excludes." };
+      }
+      if (itemIds.length === 0 && emailIds.length > 0) {
+        const items = await store.items.where("emailId").anyOf(emailIds).toArray();
+        itemIds = dedupeTrimmed(items.map((item) => item.id), EMAIL_GOVERNANCE_MAX);
+      }
+      const itemRows = emailIds.length > 0 ? await store.items.where("emailId").anyOf(emailIds).toArray() : [];
+      const itemByEmail = new Map<string, ExtractedItem>();
+      for (const item of itemRows) if (!itemByEmail.has(item.emailId)) itemByEmail.set(item.emailId, item);
+      const emailRows = emailIds.length > 0 ? await store.emails.bulkGet(emailIds) : [];
+      const previewEntries: GovernancePreviewEntry[] = emailIds.map((emailId, index) => {
+        const item = itemByEmail.get(emailId);
+        return {
+          itemId: item?.id ?? "",
+          emailId,
+          title: neutralizeFenceMarkers(item?.title || emailRows[index]?.subject || emailId),
+        };
+      });
+      operation = {
+        action,
+        emailIds,
+        itemIds,
+        ignored: true,
+        acknowledged,
+        ...(acknowledged && previewEntries.length > 0 ? { acknowledgedPreview: previewEntries } : {}),
+        ...(acknowledged ? { targetRadarKeys: dedupeTrimmed([...emailIds, ...itemIds], EMAIL_GOVERNANCE_MAX * 2) } : {}),
+      };
     }
-    operations.push({ action, emailIds, itemIds: resolvedItemIds, ignored: true, acknowledged });
-    for (const id of emailIds) allEmailIds.add(id);
-    for (const id of resolvedItemIds) allItemIds.add(id);
+    if (operation.emailIds.length === 0 && operation.itemIds.length === 0) {
+      return { content: "Mail governance rejected: no radar reminder matched the requested selection." };
+    }
+    operations.push(operation);
+    for (const id of operation.emailIds) allEmailIds.add(id);
+    for (const id of operation.itemIds) allItemIds.add(id);
+    for (const entry of operation.acknowledgedPreview ?? []) if (acknowledgedPreview.length < 60) acknowledgedPreview.push(entry);
+    for (const entry of operation.keptPreview ?? []) if (keptPreview.length < 60) keptPreview.push(entry);
+    for (const key of operation.targetRadarKeys ?? []) targetRadarKeys.add(key);
     if (acknowledged) radarAck = true;
     else radarRestore = true;
   }
@@ -1288,10 +1823,36 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
       ignoredToRestore: restoreCount,
       radarAcknowledge: radarAck,
       radarRestore,
+      acknowledgedPreview,
+      keptPreview,
+      targetRadarKeys: [...targetRadarKeys],
+      filteredHitCount,
     },
     kind: "email_governance",
   };
   return { content: "Prepared a pending mail governance proposal for confirmation. Nothing has been written yet.", proposal };
+}
+
+async function buildRadarReadReport(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const includeAcknowledged = args["includeAcknowledged"] !== false;
+  const rawLimit = args["limit"];
+  const limit = Math.max(1, Math.min(50, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 25));
+  const ctx = await loadRadarEvalContext();
+  const entries = radarEntriesForContext(ctx, includeAcknowledged);
+  const active = entries.filter((entry) => !entry.dismissed).slice(0, limit);
+  const acknowledged = includeAcknowledged ? entries.filter((entry) => entry.dismissed).slice(0, limit) : [];
+  const lineOf = (entry: RadarResolvedEntry): string => `- itemId=${entry.itemId} emailId=${entry.emailId} title=${neutralizeFenceMarkers(entry.title)} sender=${neutralizeFenceMarkers(entry.sender)} deadline=${neutralizeFenceMarkers(entry.deadline) || "(none)"} priority=${entry.priority} otp=${entry.otp}`;
+  const lines: string[] = ["High-priority radar (same source as the Home radar and the live screen digest)."];
+  lines.push(`Active reminders (${active.length}):`);
+  lines.push(active.length === 0 ? "(none)" : wrapUntrustedEmail(active.map(lineOf).join("\n")));
+  if (includeAcknowledged) {
+    lines.push(`Acknowledged reminders (${acknowledged.length}):`);
+    lines.push(acknowledged.length === 0 ? "(none)" : wrapUntrustedEmail(acknowledged.map(lineOf).join("\n")));
+  }
+  return {
+    content: lines.join("\n"),
+    trace: { tool: "read_radar", detail: uiT(locale, "tool.readRadarTrace", { active: active.length, acknowledged: acknowledged.length }) },
+  };
 }
 
 const PROJECT_MANAGE_ACTIONS = new Set<string>([
@@ -1308,7 +1869,18 @@ function readManageOperations(raw: Record<string, unknown>): Record<string, unkn
 }
 
 function sanitizeKeywordFilters(value: unknown): string[] {
-  return dedupeTrimmed((Array.isArray(value) ? value : []).map((entry) => cleanToolText(entry, 80)), 50);
+  const entries: string[] = [];
+  if (Array.isArray(value)) {
+    for (const entry of value) entries.push(cleanToolText(entry, 80));
+  } else if (typeof value === "string") {
+    for (const part of value.split(/[,，;；\n|]+/)) entries.push(cleanToolText(part, 80));
+  }
+  return dedupeTrimmed(entries, 50);
+}
+
+function readKeywordFilters(raw: Record<string, unknown>): string[] {
+  const candidate = raw["keywordFilters"] ?? raw["keyword_filters"] ?? raw["keywords"] ?? raw["keyword"] ?? raw["searchKeywords"] ?? raw["matchKeywords"] ?? raw["keywordList"] ?? raw["filters"];
+  return sanitizeKeywordFilters(candidate);
 }
 
 function sanitizeProjectColor(value: unknown): string | undefined | null {
@@ -1342,7 +1914,17 @@ async function buildProjectManageProposal(rawArgs: Record<string, unknown>, loca
   const deleteProjectIds = new Set<string>();
   let affectedEmailCount = 0;
   for (const rawOperation of rawOperations) {
-    const action = asString(rawOperation["action"]);
+    let action = asString(rawOperation["action"]).trim();
+    const actionAliases: Readonly<Record<string, string>> = { create: "create_project", add: "create_project", update: "update_project", edit: "update_project", ignore: "set_project_ignored", hide: "set_project_ignored", ignore_project: "set_project_ignored", hide_project: "set_project_ignored", archive: "set_project_ignored", archive_project: "set_project_ignored", delete: "delete_project", remove: "delete_project", bind: "bind_or_exclude_emails", include: "include_emails", exclude: "exclude_emails" };
+    const mappedAction = actionAliases[action];
+    if (mappedAction !== undefined) action = mappedAction;
+    if (action.length === 0) {
+      const hasIgnoreFlag = rawOperation["ignored"] !== undefined || rawOperation["isIgnored"] !== undefined || rawOperation["hidden"] !== undefined || rawOperation["hide"] !== undefined || rawOperation["archived"] !== undefined;
+      const hasProjectRef = rawOperation["projectId"] !== undefined || rawOperation["projectName"] !== undefined;
+      if (hasIgnoreFlag) action = "set_project_ignored";
+      else if (cleanToolText(rawOperation["name"], 120).length > 0 && !hasProjectRef) action = "create_project";
+      else if (rawOperation["emailIds"] !== undefined || rawOperation["includeEmailIds"] !== undefined || rawOperation["excludeEmailIds"] !== undefined) action = "bind_or_exclude_emails";
+    }
     if (!PROJECT_MANAGE_ACTIONS.has(action)) {
       return { content: `Project management rejected: unsupported action ${action.length > 0 ? action : "(missing)"}.` };
     }
@@ -1356,7 +1938,7 @@ async function buildProjectManageProposal(rawArgs: Record<string, unknown>, loca
       if (setName.length > 0) operation["setName"] = setName;
       const description = cleanToolText(rawOperation["description"], 1000);
       if (description.length > 0) operation["description"] = description;
-      const keywordFilters = sanitizeKeywordFilters(rawOperation["keywordFilters"]);
+      const keywordFilters = readKeywordFilters(rawOperation);
       if (keywordFilters.length > 0) operation["keywordFilters"] = keywordFilters;
       const linkedRuleIds = dedupeTrimmed(stringValues(rawOperation["linkedRuleIds"]).map((id) => cleanToolText(id, 200)), 50);
       if (linkedRuleIds.length > 0) operation["linkedRuleIds"] = linkedRuleIds;
@@ -1368,7 +1950,14 @@ async function buildProjectManageProposal(rawArgs: Record<string, unknown>, loca
       operations.push(operation);
       continue;
     }
-    const projectId = asString(rawOperation["projectId"]).trim();
+    let projectId = asString(rawOperation["projectId"]).trim();
+    if (projectId.length === 0) {
+      const projectName = cleanToolText(rawOperation["projectName"], 120) || cleanToolText(rawOperation["name"], 120);
+      if (projectName.length > 0) {
+        const matched = projects.find((project) => project.name.trim() === projectName) ?? projects.find((project) => project.name.includes(projectName));
+        if (matched !== undefined) projectId = matched.id;
+      }
+    }
     if (projectId.length === 0) return { content: `Project management rejected: ${action} requires a projectId.` };
     if (!existingIds.has(projectId)) return { content: `Project management rejected: project ${projectId} was not found.` };
     if (action === "update_project") {
@@ -1378,7 +1967,8 @@ async function buildProjectManageProposal(rawArgs: Record<string, unknown>, loca
       const setName = cleanToolText(rawOperation["setName"], 120);
       if (setName.length > 0) operation["setName"] = setName;
       if (rawOperation["description"] !== undefined) operation["description"] = cleanToolText(rawOperation["description"], 1000);
-      if (rawOperation["keywordFilters"] !== undefined) operation["keywordFilters"] = sanitizeKeywordFilters(rawOperation["keywordFilters"]);
+      const updatedKeywords = readKeywordFilters(rawOperation);
+      if (updatedKeywords.length > 0 || rawOperation["keywordFilters"] !== undefined || rawOperation["keywords"] !== undefined || rawOperation["keyword_filters"] !== undefined) operation["keywordFilters"] = updatedKeywords;
       if (rawOperation["linkedRuleIds"] !== undefined) operation["linkedRuleIds"] = dedupeTrimmed(stringValues(rawOperation["linkedRuleIds"]).map((id) => cleanToolText(id, 200)), 50);
       const color = sanitizeProjectColor(rawOperation["color"]);
       if (color === null) return { content: "Project management rejected: color must be #RRGGBB or an empty string to clear it." };
@@ -1390,7 +1980,8 @@ async function buildProjectManageProposal(rawArgs: Record<string, unknown>, loca
       continue;
     }
     if (action === "set_project_ignored") {
-      operations.push({ action, projectId, ignored: rawOperation["ignored"] !== false });
+      const ignoreFlag = rawOperation["ignored"] ?? rawOperation["isIgnored"] ?? rawOperation["hidden"] ?? rawOperation["hide"] ?? rawOperation["archived"];
+      operations.push({ action, projectId, ignored: ignoreFlag !== false });
       continue;
     }
     if (action === "delete_project") {
@@ -1434,23 +2025,130 @@ async function buildProjectManageProposal(rawArgs: Record<string, unknown>, loca
 }
 
 interface PreferenceChange {
-  key: "theme" | "accentColor" | "autoReportOnStartup" | "ignoredDisplayMode";
+  key: string;
+  scope: "ui" | "global";
   before: string;
   after: string;
 }
 
+const FOLDER_TYPE_VALUES: readonly string[] = ["inbox", "sent", "archives", "custom"];
+const TIMEZONE_ALIASES: Readonly<Record<string, string>> = {
+  sydney: "Australia/Sydney",
+  "悉尼": "Australia/Sydney",
+  melbourne: "Australia/Melbourne",
+  "墨尔本": "Australia/Melbourne",
+  shanghai: "Asia/Shanghai",
+  beijing: "Asia/Shanghai",
+  "上海": "Asia/Shanghai",
+  "北京": "Asia/Shanghai",
+  "广州": "Asia/Shanghai",
+  "深圳": "Asia/Shanghai",
+  "中国": "Asia/Shanghai",
+  tokyo: "Asia/Tokyo",
+  "东京": "Asia/Tokyo",
+  "東京": "Asia/Tokyo",
+  london: "Europe/London",
+  "伦敦": "Europe/London",
+  paris: "Europe/Paris",
+  "巴黎": "Europe/Paris",
+  berlin: "Europe/Berlin",
+  "柏林": "Europe/Berlin",
+  "new york": "America/New_York",
+  newyork: "America/New_York",
+  nyc: "America/New_York",
+  "纽约": "America/New_York",
+  "los angeles": "America/Los_Angeles",
+  "洛杉矶": "America/Los_Angeles",
+  "san francisco": "America/Los_Angeles",
+  "旧金山": "America/Los_Angeles",
+  singapore: "Asia/Singapore",
+  "新加坡": "Asia/Singapore",
+  hongkong: "Asia/Hong_Kong",
+  "hong kong": "Asia/Hong_Kong",
+  "香港": "Asia/Hong_Kong",
+};
+
+function normalizeLocaleValue(raw: string): "zh-CN" | "en-US" | null {
+  const key = raw.trim().toLowerCase();
+  if (key === "zh" || key === "zh-cn" || key === "zh_cn" || key === "chinese" || key === "中文" || key === "简体中文") return "zh-CN";
+  if (key === "en" || key === "en-us" || key === "en_us" || key === "english" || key === "英文") return "en-US";
+  return null;
+}
+
+function normalizeTimezoneValue(raw: string): string | null {
+  const text = raw.trim();
+  if (text.length === 0) return null;
+  const alias = TIMEZONE_ALIASES[text.toLowerCase()];
+  const candidate = alias ?? text;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate });
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeFolderTypes(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const output: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const value = entry.trim().toLowerCase();
+    if (FOLDER_TYPE_VALUES.includes(value) && !output.includes(value)) output.push(value);
+  }
+  return output.length > 0 ? output : null;
+}
+
+function normalizeFeedbackValue(raw: unknown): string[] | null {
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    return text.length > 0 ? [text] : [];
+  }
+  if (Array.isArray(raw)) {
+    return raw.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());
+  }
+  return null;
+}
+
+function readPreferenceKey(rawArgs: Record<string, unknown>, keys: readonly string[]): unknown {
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(rawArgs, key)) return rawArgs[key];
+  }
+  return undefined;
+}
+
+function stringifyPreference(value: unknown): string {
+  if (Array.isArray(value)) return value.join(", ");
+  return String(value ?? "");
+}
+
+const PREFERENCE_SAFETY_KEYS: readonly string[] = [
+  "autoApproveLockedEdits", "auto_approve_locked_edits",
+];
+const PREFERENCE_SECRET_KEYS: readonly string[] = [
+  "apiKey", "api_key", "baseUrl", "base_url", "endpoint", "secret", "slotBindings", "slot_bindings", "model", "modelId", "model_id",
+];
+
 async function buildWorkspacePreferencesProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
-  if (Object.prototype.hasOwnProperty.call(rawArgs, "autoApproveLockedEdits") || Object.prototype.hasOwnProperty.call(rawArgs, "auto_approve_locked_edits")) {
-    return { content: uiT(locale, "tool.preferenceSafetyRejected") };
+  for (const key of PREFERENCE_SAFETY_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(rawArgs, key)) return { content: uiT(locale, "tool.preferenceSafetyRejected") };
+  }
+  for (const key of PREFERENCE_SECRET_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(rawArgs, key)) return { content: uiT(locale, "tool.preferenceSecretRejected") };
   }
   const ui = getUiSnapshot();
+  const config = await store.getConfig();
   const changes: PreferenceChange[] = [];
+  const uiChanges: Record<string, unknown> = {};
+  const globalChanges: Record<string, unknown> = {};
+
   const rawTheme = rawArgs["theme"];
   if (rawTheme !== undefined) {
     if (rawTheme !== "light" && rawTheme !== "dark" && rawTheme !== "system") {
       return { content: "Preferences rejected: theme must be light, dark, or system." };
     }
-    if (rawTheme !== ui.theme) changes.push({ key: "theme", before: ui.theme, after: rawTheme });
+    if (rawTheme !== ui.theme) changes.push({ key: "theme", scope: "ui", before: ui.theme, after: rawTheme });
+    uiChanges["theme"] = rawTheme;
   }
   let accentTarget: string | null = null;
   if (rawArgs["resetAccentColor"] === true) {
@@ -1464,19 +2162,119 @@ async function buildWorkspacePreferencesProposal(rawArgs: Record<string, unknown
     else if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) accentTarget = trimmed.toUpperCase();
     else return { content: uiT(locale, "tool.preferenceAccentInvalid") };
   }
-  if (accentTarget !== null && accentTarget !== ui.accentColor) {
-    changes.push({ key: "accentColor", before: ui.accentColor, after: accentTarget });
+  if (accentTarget !== null) {
+    if (accentTarget !== ui.accentColor) changes.push({ key: "accentColor", scope: "ui", before: ui.accentColor, after: accentTarget });
+    uiChanges["accentColor"] = accentTarget;
   }
   const rawAuto = rawArgs["autoReportOnStartup"];
   if (rawAuto !== undefined) {
     if (typeof rawAuto !== "boolean") return { content: "Preferences rejected: autoReportOnStartup must be true or false." };
-    if (rawAuto !== ui.autoReportOnStartup) changes.push({ key: "autoReportOnStartup", before: String(ui.autoReportOnStartup), after: String(rawAuto) });
+    if (rawAuto !== ui.autoReportOnStartup) changes.push({ key: "autoReportOnStartup", scope: "ui", before: String(ui.autoReportOnStartup), after: String(rawAuto) });
+    uiChanges["autoReportOnStartup"] = rawAuto;
   }
   const rawMode = rawArgs["ignoredDisplayMode"];
   if (rawMode !== undefined) {
-    if (rawMode !== "collapsed" && rawMode !== "hidden") return { content: "Preferences rejected: ignoredDisplayMode must be collapsed or hidden." };
-    if (rawMode !== ui.ignoredDisplayMode) changes.push({ key: "ignoredDisplayMode", before: ui.ignoredDisplayMode, after: rawMode });
+    const mode = rawMode === "collapse" || rawMode === "collapsed"
+      ? "collapsed"
+      : rawMode === "hide" || rawMode === "hidden"
+        ? "hidden"
+        : null;
+    if (mode === null) return { content: "Preferences rejected: ignoredDisplayMode must be collapsed or hidden." };
+    if (mode !== ui.ignoredDisplayMode) changes.push({ key: "ignoredDisplayMode", scope: "ui", before: ui.ignoredDisplayMode, after: mode });
+    uiChanges["ignoredDisplayMode"] = mode;
   }
+
+  const rawUiLocale = readPreferenceKey(rawArgs, ["uiLocale", "ui_locale"]);
+  if (rawUiLocale !== undefined) {
+    if (typeof rawUiLocale !== "string") return { content: "Preferences rejected: uiLocale must be a language tag." };
+    const normalized = normalizeLocaleValue(rawUiLocale);
+    if (normalized === null) return { content: "Preferences rejected: uiLocale must resolve to zh-CN or en-US." };
+    if (normalized !== config.global.ui_locale) changes.push({ key: "ui_locale", scope: "global", before: config.global.ui_locale, after: normalized });
+    globalChanges["ui_locale"] = normalized;
+  }
+  const rawOutputLanguage = readPreferenceKey(rawArgs, ["outputLanguage", "output_language"]);
+  if (rawOutputLanguage !== undefined) {
+    if (typeof rawOutputLanguage !== "string") return { content: "Preferences rejected: outputLanguage must be a language tag." };
+    const normalized = normalizeLocaleValue(rawOutputLanguage);
+    if (normalized === null) return { content: "Preferences rejected: outputLanguage must resolve to zh-CN or en-US." };
+    if (normalized !== config.global.output_language) changes.push({ key: "output_language", scope: "global", before: config.global.output_language, after: normalized });
+    globalChanges["output_language"] = normalized;
+  }
+  const rawTimezone = readPreferenceKey(rawArgs, ["timezone"]);
+  if (rawTimezone !== undefined) {
+    if (typeof rawTimezone !== "string") return { content: "Preferences rejected: timezone must be a string." };
+    const normalized = normalizeTimezoneValue(rawTimezone);
+    if (normalized === null) return { content: "Preferences rejected: timezone is not a recognized time zone." };
+    if (normalized !== config.global.timezone) changes.push({ key: "timezone", scope: "global", before: config.global.timezone, after: normalized });
+    globalChanges["timezone"] = normalized;
+  }
+  const rawUserContext = readPreferenceKey(rawArgs, ["userContext", "user_context"]);
+  if (rawUserContext !== undefined) {
+    if (typeof rawUserContext !== "string") return { content: "Preferences rejected: userContext must be text." };
+    const value = rawUserContext.trim();
+    if (value !== config.global.user_context) changes.push({ key: "user_context", scope: "global", before: config.global.user_context, after: value });
+    globalChanges["user_context"] = value;
+  }
+  const rawPositive = readPreferenceKey(rawArgs, ["positiveFeedback", "positive_feedback"]);
+  if (rawPositive !== undefined) {
+    const value = normalizeFeedbackValue(rawPositive);
+    if (value === null) return { content: "Preferences rejected: positiveFeedback must be text or a text list." };
+    if (stringifyPreference(value) !== stringifyPreference(config.global.positive_feedback)) changes.push({ key: "positive_feedback", scope: "global", before: stringifyPreference(config.global.positive_feedback), after: stringifyPreference(value) });
+    globalChanges["positive_feedback"] = value;
+  }
+  const rawNegative = readPreferenceKey(rawArgs, ["negativeFeedback", "negative_feedback"]);
+  if (rawNegative !== undefined) {
+    const value = normalizeFeedbackValue(rawNegative);
+    if (value === null) return { content: "Preferences rejected: negativeFeedback must be text or a text list." };
+    if (stringifyPreference(value) !== stringifyPreference(config.global.negative_feedback)) changes.push({ key: "negative_feedback", scope: "global", before: stringifyPreference(config.global.negative_feedback), after: stringifyPreference(value) });
+    globalChanges["negative_feedback"] = value;
+  }
+  const rawVision = readPreferenceKey(rawArgs, ["autoVisionForImageOnly", "auto_vision_for_image_only"]);
+  if (rawVision !== undefined) {
+    if (typeof rawVision !== "boolean") return { content: "Preferences rejected: autoVisionForImageOnly must be true or false." };
+    if (rawVision !== config.global.auto_vision_for_image_only) changes.push({ key: "auto_vision_for_image_only", scope: "global", before: String(config.global.auto_vision_for_image_only), after: String(rawVision) });
+    globalChanges["auto_vision_for_image_only"] = rawVision;
+  }
+  const rawMaxTags = readPreferenceKey(rawArgs, ["maxTagsPerEmail", "max_tags_per_email"]);
+  if (rawMaxTags !== undefined) {
+    if (typeof rawMaxTags !== "number" || !Number.isFinite(rawMaxTags) || !Number.isInteger(rawMaxTags) || rawMaxTags < 1 || rawMaxTags > 60) {
+      return { content: "Preferences rejected: maxTagsPerEmail must be an integer between 1 and 60." };
+    }
+    if (rawMaxTags !== config.global.max_tags_per_email) changes.push({ key: "max_tags_per_email", scope: "global", before: String(config.global.max_tags_per_email), after: String(rawMaxTags) });
+    globalChanges["max_tags_per_email"] = rawMaxTags;
+  }
+  const rawChainMode = readPreferenceKey(rawArgs, ["eventChainMode", "event_chain_mode"]);
+  if (rawChainMode !== undefined) {
+    if (rawChainMode !== "auto" && rawChainMode !== "update_only") return { content: "Preferences rejected: eventChainMode must be auto or update_only." };
+    if (rawChainMode !== config.global.event_chain_mode) changes.push({ key: "event_chain_mode", scope: "global", before: config.global.event_chain_mode, after: rawChainMode });
+    globalChanges["event_chain_mode"] = rawChainMode;
+  }
+  const rawFolders = readPreferenceKey(rawArgs, ["includedFolderTypes", "included_folder_types"]);
+  if (rawFolders !== undefined) {
+    const value = normalizeFolderTypes(rawFolders);
+    if (value === null) return { content: "Preferences rejected: includedFolderTypes must contain inbox, sent, archives, or custom." };
+    if (stringifyPreference(value) !== stringifyPreference(config.global.included_folder_types)) changes.push({ key: "included_folder_types", scope: "global", before: stringifyPreference(config.global.included_folder_types), after: stringifyPreference(value) });
+    globalChanges["included_folder_types"] = value;
+  }
+  const rawBlocked = readPreferenceKey(rawArgs, ["blockedSenders", "blocked_senders"]);
+  const rawAddBlocked = readPreferenceKey(rawArgs, ["addBlockedSenders", "add_blocked_senders"]);
+  const rawRemoveBlocked = readPreferenceKey(rawArgs, ["removeBlockedSenders", "remove_blocked_senders"]);
+  if (rawBlocked !== undefined || rawAddBlocked !== undefined || rawRemoveBlocked !== undefined) {
+    let nextBlocked = rawBlocked === undefined ? [...config.global.blocked_senders] : normalizeFeedbackValue(rawBlocked);
+    if (nextBlocked === null) return { content: "Preferences rejected: blockedSenders must be a text list." };
+    const addList = rawAddBlocked === undefined ? null : normalizeFeedbackValue(rawAddBlocked);
+    const removeList = rawRemoveBlocked === undefined ? null : normalizeFeedbackValue(rawRemoveBlocked);
+    if (addList === null && rawAddBlocked !== undefined) return { content: "Preferences rejected: addBlockedSenders must be a text list." };
+    if (removeList === null && rawRemoveBlocked !== undefined) return { content: "Preferences rejected: removeBlockedSenders must be a text list." };
+    if (addList !== null) nextBlocked = [...new Set([...nextBlocked, ...addList])];
+    if (removeList !== null) {
+      const removeSet = new Set(removeList.map((entry) => entry.toLowerCase()));
+      nextBlocked = nextBlocked.filter((entry) => !removeSet.has(entry.toLowerCase()));
+    }
+    if (stringifyPreference(nextBlocked) !== stringifyPreference(config.global.blocked_senders)) changes.push({ key: "blocked_senders", scope: "global", before: stringifyPreference(config.global.blocked_senders), after: stringifyPreference(nextBlocked) });
+    globalChanges["blocked_senders"] = nextBlocked;
+  }
+
   if (changes.length === 0) return { content: uiT(locale, "tool.preferenceNoChange") };
   const rationale = cleanToolText(rawArgs["rationale"], 800);
   const proposal: ToolProposal = {
@@ -1484,7 +2282,7 @@ async function buildWorkspacePreferencesProposal(rawArgs: Record<string, unknown
     tool: "propose_workspace_preferences",
     status: "pending",
     summary: rationale.length > 0 ? rationale : uiT(locale, "tool.workspacePreferencesTitle"),
-    payload: { changes, rationale },
+    payload: { changes, uiChanges, configChanges: globalChanges, rationale },
     kind: "workspace_preferences",
     ...(rationale.length > 0 ? { rationale } : {}),
   };
@@ -1513,34 +2311,82 @@ function formatCheckpointDiff(diff: CheckpointDiffPreview): string {
 
 async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
   const rawSection = asString(args["section"], "all");
-  const section = rawSection === "blocked_reimport" || rawSection === "checkpoints" ? rawSection : "all";
+  const section = rawSection === "blocked_reimport" || rawSection === "checkpoints" || rawSection === "briefings" || rawSection === "radar"
+    ? rawSection
+    : "all";
   const accountFilter = asString(args["accountId"]).trim();
   const keyword = asString(args["keyword"]).trim().toLowerCase();
   const rawLimit = args["limit"];
   const limit = Math.max(1, Math.min(50, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 20));
-  const [tombstones, checkpoints] = await Promise.all([store.listTombstones(), listGlobalCheckpoints()]);
-  const matched = tombstones.filter((record) => {
-    if (accountFilter.length > 0 && record.accountId !== accountFilter) return false;
-    if (keyword.length === 0) return true;
-    return record.subject.toLowerCase().includes(keyword) || record.sender.toLowerCase().includes(keyword);
-  });
+  const wantBlocked = section === "all" || section === "blocked_reimport";
+  const wantCheckpoints = section === "all" || section === "checkpoints";
+  const wantBriefings = section === "all" || section === "briefings";
+  const wantRadar = section === "all" || section === "radar";
   const lines: string[] = ["Workspace maintenance (read-only)."];
-  lines.push(`Blocked re-import records: total ${tombstones.length}, matched ${matched.length}.`);
-  if (section !== "checkpoints") {
+  let matchedCount = 0;
+  let checkpointCount = 0;
+  const firstLine = (markdown: string): string => {
+    const line = markdown.split(/\r?\n/).find((entry) => entry.trim().length > 0) ?? "";
+    return line.replace(/^#+\s*/, "").trim();
+  };
+  if (wantBlocked) {
+    const tombstones = await store.listTombstones();
+    const matched = tombstones.filter((record) => {
+      if (accountFilter.length > 0 && record.accountId !== accountFilter) return false;
+      if (keyword.length === 0) return true;
+      return record.subject.toLowerCase().includes(keyword) || record.sender.toLowerCase().includes(keyword);
+    });
+    matchedCount = matched.length;
+    lines.push(`Blocked re-import records: total ${tombstones.length}, matched ${matched.length}.`);
     if (matched.length === 0) {
       lines.push("(no matching blocked re-import records)");
     } else {
       lines.push(wrapUntrustedEmail(matched.slice(0, limit).map(tombstoneLine).join("\n")));
     }
   }
-  lines.push(`Saved checkpoints: total ${checkpoints.length}.`);
-  if (section !== "blocked_reimport") {
+  if (wantCheckpoints) {
+    const checkpoints = await listGlobalCheckpoints();
+    checkpointCount = checkpoints.length;
+    lines.push(`Saved checkpoints: total ${checkpoints.length}.`);
     if (checkpoints.length === 0) {
       lines.push("(no saved checkpoints)");
     } else {
       for (const checkpoint of checkpoints.slice(0, limit)) {
         lines.push(`- id=${checkpoint.id} note=${neutralizeFenceMarkers(checkpoint.note)} createdAt=${new Date(checkpoint.createdAt).toISOString()} pinned=${checkpoint.pinned === true}`);
       }
+    }
+  }
+  if (wantBriefings) {
+    const reports = await queries.listReports();
+    const lastReportTs = readLastReportTs();
+    lines.push(`Briefings: total ${reports.length}, lastReportTs=${lastReportTs > 0 ? new Date(lastReportTs).toISOString() : "(never)"}.`);
+    if (reports.length === 0) {
+      lines.push("(no briefings yet)");
+    } else {
+      const latest = reports[0];
+      if (latest !== undefined) {
+        const coverage = `${new Date(latest.coveredFromTs).toISOString()}~${new Date(latest.coveredToTs).toISOString()}`;
+        lines.push(`Latest briefing: reportId=${latest.id} createdAt=${new Date(latest.createdAt).toISOString()} covered=${coverage} itemCount=${latest.itemIds.length}`);
+        lines.push("Latest briefing headline and body excerpt:");
+        lines.push(wrapUntrustedEmail(`# ${neutralizeFenceMarkers(firstLine(latest.markdown))}\n${neutralizeFenceMarkers(latest.markdown.slice(0, 1500))}`));
+      }
+      lines.push(`Briefing history (${Math.min(limit, reports.length)} of ${reports.length}):`);
+      for (const report of reports.slice(0, limit)) {
+        lines.push(`- reportId=${report.id} createdAt=${new Date(report.createdAt).toISOString()} itemCount=${report.itemIds.length} headline=${neutralizeFenceMarkers(firstLine(report.markdown))}`);
+      }
+    }
+  }
+  if (wantRadar) {
+    const ctx = await loadRadarEvalContext();
+    const entries = radarEntriesForContext(ctx, true);
+    const active = entries.filter((entry) => !entry.dismissed);
+    const acknowledged = entries.filter((entry) => entry.dismissed);
+    const radarLine = (entry: RadarResolvedEntry): string => `- itemId=${entry.itemId} emailId=${entry.emailId} title=${neutralizeFenceMarkers(entry.title)} sender=${neutralizeFenceMarkers(entry.sender)} deadline=${neutralizeFenceMarkers(entry.deadline) || "(none)"} priority=${entry.priority} otp=${entry.otp}`;
+    lines.push(`High-priority radar: active ${active.length}, acknowledged ${acknowledged.length}.`);
+    lines.push(active.length === 0 ? "(no active reminders)" : wrapUntrustedEmail(active.slice(0, limit).map(radarLine).join("\n")));
+    if (acknowledged.length > 0) {
+      lines.push(`Acknowledged reminders (${Math.min(limit, acknowledged.length)} of ${acknowledged.length}):`);
+      lines.push(wrapUntrustedEmail(acknowledged.slice(0, limit).map(radarLine).join("\n")));
     }
   }
   const diffId = asString(args["diffCheckpointId"]).trim();
@@ -1558,7 +2404,7 @@ async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>
     content: lines.join("\n"),
     trace: {
       tool: "read_workspace_maintenance",
-      detail: uiT(locale, "tool.readMaintenanceTrace", { records: matched.length, checkpoints: checkpoints.length }),
+      detail: uiT(locale, "tool.readMaintenanceTrace", { records: matchedCount, checkpoints: checkpointCount }),
     },
   };
 }
@@ -1666,7 +2512,100 @@ async function buildWorkspaceMaintenanceProposal(rawArgs: Record<string, unknown
     };
     return { content: "Prepared a pending maintenance proposal for confirmation. Nothing has been written yet.", proposal };
   }
+  if (action === "delete_briefings") {
+    const reports = await queries.listReports();
+    const explicitIds = dedupeTrimmed(stringValues(rawArgs["reportIds"]), 1000);
+    const rawOlder = rawArgs["olderThanDays"];
+    const olderThanDays = typeof rawOlder === "number" && Number.isFinite(rawOlder) && rawOlder > 0 ? rawOlder : undefined;
+    const rawKeep = rawArgs["keepLatestCount"];
+    const keepLatestCount = typeof rawKeep === "number" && Number.isFinite(rawKeep) && rawKeep >= 0 ? Math.floor(rawKeep) : undefined;
+    const deleteAll = rawArgs["deleteAll"] === true;
+    if (explicitIds.length === 0 && olderThanDays === undefined && keepLatestCount === undefined && !deleteAll) {
+      return { content: "Maintenance rejected: delete_briefings requires reportIds, olderThanDays, keepLatestCount, or an explicit deleteAll flag. A blind full wipe is not allowed." };
+    }
+    const targetIds = new Set<string>();
+    if (explicitIds.length > 0) {
+      const known = new Set(reports.map((report) => report.id));
+      for (const id of explicitIds) if (known.has(id)) targetIds.add(id);
+    }
+    if (olderThanDays !== undefined) {
+      const cutoff = Date.now() - olderThanDays * DAY_MS;
+      for (const report of reports) if (report.createdAt < cutoff) targetIds.add(report.id);
+    }
+    if (keepLatestCount !== undefined) for (const report of reports.slice(keepLatestCount)) targetIds.add(report.id);
+    if (deleteAll) for (const report of reports) targetIds.add(report.id);
+    const targets = reports.filter((report) => targetIds.has(report.id));
+    const keptCount = reports.length - targets.length;
+    if (targets.length === 0) return { content: "Maintenance rejected: no briefing matched the deletion criteria." };
+    const headlineOf = (markdown: string): string => {
+      const line = markdown.split(/\r?\n/).find((entry) => entry.trim().length > 0) ?? "";
+      return neutralizeFenceMarkers(line.replace(/^#+\s*/, "").trim());
+    };
+    const clearLastReportCheckpoint = rawArgs["clearLastReportCheckpoint"] === true;
+    const proposal: ToolProposal = {
+      id: nextId("proposal"),
+      tool: "propose_workspace_maintenance",
+      status: "pending",
+      summary: uiT(locale, "tool.maintenanceDeleteBriefingsSummary", { count: targets.length }),
+      payload: {
+        action,
+        reportIds: targets.map((report) => report.id),
+        reportCount: targets.length,
+        keptCount,
+        sampleBriefings: targets.slice(0, 5).map((report) => ({ id: report.id, createdAt: report.createdAt, headline: headlineOf(report.markdown) })),
+        clearLastReportCheckpoint,
+        deleteAll,
+      },
+      kind: "workspace_maintenance",
+    };
+    return { content: "Prepared a pending briefing deletion proposal for confirmation. Nothing has been written yet.", proposal };
+  }
   return { content: `Maintenance rejected: unsupported action ${action.length > 0 ? action : "(missing)"}.` };
+}
+
+interface UiPrefExtractChange { key: string; before: string; after: string; }
+
+function extractUiPrefsFromPatch(rawPatch: unknown): { patch: unknown; changes: UiPrefExtractChange[] } {
+  if (!isRecord(rawPatch) || !Array.isArray(rawPatch["operations"])) return { patch: rawPatch, changes: [] };
+  const ui = getUiSnapshot();
+  const changes: UiPrefExtractChange[] = [];
+  const operations: unknown[] = [];
+  for (const operation of rawPatch["operations"]) {
+    if (!isRecord(operation) || operation["op"] !== "update_global" || !isRecord(operation["changes"])) {
+      operations.push(operation);
+      continue;
+    }
+    const source = operation["changes"];
+    const next: Record<string, unknown> = { ...source };
+    const theme = source["theme"];
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      delete next["theme"];
+      if (theme !== ui.theme) changes.push({ key: "theme", before: ui.theme, after: theme });
+    }
+    const accent = source["accentColor"];
+    if (typeof accent === "string") {
+      const trimmed = accent.trim();
+      const preset = ACCENT_PRESETS.find((entry) => entry.id.toLowerCase() === trimmed.toLowerCase());
+      const hex = preset !== undefined ? preset.hex : (/^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toUpperCase() : null);
+      if (hex !== null) {
+        delete next["accentColor"];
+        if (hex !== ui.accentColor) changes.push({ key: "accentColor", before: ui.accentColor, after: hex });
+      }
+    }
+    const auto = source["autoReportOnStartup"];
+    if (typeof auto === "boolean") {
+      delete next["autoReportOnStartup"];
+      if (auto !== ui.autoReportOnStartup) changes.push({ key: "autoReportOnStartup", before: String(ui.autoReportOnStartup), after: String(auto) });
+    }
+    const mode = source["ignoredDisplayMode"];
+    if (mode === "collapsed" || mode === "hidden") {
+      delete next["ignoredDisplayMode"];
+      if (mode !== ui.ignoredDisplayMode) changes.push({ key: "ignoredDisplayMode", before: ui.ignoredDisplayMode, after: mode });
+    }
+    if (Object.keys(next).length === 0) continue;
+    operations.push({ ...operation, changes: next });
+  }
+  return { patch: { ...rawPatch, operations }, changes };
 }
 
 export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode): Promise<ToolRunResult> {
@@ -1697,17 +2636,37 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     };
   }
   if (call.tool === "propose_rule_patch") {
-    const patch = call.args["patch"];
+    const extracted = extractUiPrefsFromPatch(call.args["patch"]);
+    const patch = normalizeCopilotPatch(extracted.patch);
     const operationCount = isRecord(patch) ? asArray(patch["operations"]).length : 0;
     if (operationCount > 50) {
       return { content: `Rule patch rejected: ${operationCount} operations exceeds the limit of 50. Please split the change into batches of 50 or fewer.` };
+    }
+    const cleanedOperationCount = isRecord(patch) ? asArray(patch["operations"]).length : 0;
+    if (cleanedOperationCount === 0 && extracted.changes.length > 0) {
+      const uiChanges: Record<string, unknown> = {};
+      for (const change of extracted.changes) {
+        uiChanges[change.key] = change.key === "autoReportOnStartup" ? change.after === "true" : change.after;
+      }
+      const proposal: ToolProposal = {
+        id: nextId("proposal"),
+        tool: "propose_workspace_preferences",
+        status: "pending",
+        summary: uiT(locale, "tool.workspacePreferencesTitle"),
+        payload: { changes: extracted.changes.map((change) => ({ ...change, scope: "ui" })), uiChanges, configChanges: {} },
+        kind: "workspace_preferences",
+      };
+      return { content: "Prepared a pending preferences proposal for confirmation. Nothing has been written yet.", proposal };
     }
     const plan = await queries.previewPatch(patch);
     const diffs = plan.diffs.map((diff) => ({ index: diff.index, label: t(locale, diff.labelKey, diff.labelParams) }));
     const summary = isRecord(patch) && asString(patch["summary"]).length > 0
       ? asString(patch["summary"]) : diffs.map((diff) => diff.label).join("; ");
     const proposal = newProposal("propose_rule_patch", summary, {
-      patch, diffs, selectedOpIndices: diffs.map((diff) => diff.index),
+      patch,
+      diffs,
+      selectedOpIndices: diffs.map((diff) => diff.index),
+      ...(extracted.changes.length > 0 ? { uiPrefChanges: extracted.changes } : {}),
     });
     return { content: "Prepared a pending rule change for confirmation.", proposal };
   }
@@ -1716,20 +2675,15 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     if (customInstructionText.length > 4000) {
       return { content: `Briefing rejected: customInstruction is ${customInstructionText.length} characters, over the limit of 4000. Please shorten it.` };
     }
-    const rawTimeScope = call.args["timeScope"];
-    const rawFromTs = call.args["fromTs"];
-    const rawToTs = call.args["toTs"];
-    const fromTs = typeof rawFromTs === "number" && Number.isFinite(rawFromTs) ? rawFromTs : undefined;
-    const toTs = typeof rawToTs === "number" && Number.isFinite(rawToTs) ? rawToTs : undefined;
-    let timeScope: unknown = isRecord(rawTimeScope) ? rawTimeScope : { mode: "since_last_report" };
-    if (!isRecord(rawTimeScope) && fromTs !== undefined && toTs !== undefined) timeScope = { mode: "date_range", fromTs, toTs };
-    const resolvedScope = resolveEstimateReportScope(timeScope);
+    const resolvedScope = resolveReportTimeScope(call.args);
+    const advanceDailyCheckpoint = call.args["advanceDailyCheckpoint"] === true;
     const estimate = await estimateReportScope(resolvedScope);
     const payload = {
       timeScope: resolvedScope,
       filters: call.args["filters"],
       customInstruction: asString(call.args["customInstruction"]),
       scopeLabel: asString(call.args["scopeLabel"], "Since the last briefing"),
+      advanceDailyCheckpoint,
       estimatedEntries: estimate.entries,
       estimatedTokensMin: estimate.tokensMin,
       estimatedTokensMax: estimate.tokensMax,
@@ -1786,6 +2740,7 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
   if (call.tool === "propose_email_governance") return buildEmailGovernanceProposal(call.args, locale);
   if (call.tool === "propose_project_manage") return buildProjectManageProposal(call.args, locale);
   if (call.tool === "propose_workspace_preferences") return buildWorkspacePreferencesProposal(call.args, locale);
+  if (call.tool === "read_radar") return buildRadarReadReport(call.args, locale);
   if (call.tool === "read_workspace_maintenance") return buildWorkspaceMaintenanceReadReport(call.args, locale);
   if (call.tool === "propose_workspace_maintenance") return buildWorkspaceMaintenanceProposal(call.args, locale);
   return buildCleanupProposal(call.args, locale);

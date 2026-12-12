@@ -1,6 +1,11 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v1.0.0. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v1.0.1. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+
+## What's New in v1.0.1
+
+- **Batch selection and tidying for event chains.** In Project Tracking, click Batch Select to tick several chains and delete or archive them in one go. Deletion asks for confirmation first, then shows Undo so an accidental delete can be restored immediately. Permanently deleting a chain records that cleanup, so later syncs do not rebuild the same matter automatically and bring it back. Archived chains remain available under Archived, where you can unarchive one at any time to return it to the list. Nodes inside a chain can be removed in bulk too: tick several linked messages or offline progress notes and remove them together after confirmation. Original mail is always untouched.
+- **More natural conversations with the assistant.** You can acknowledge high-priority reminders with everyday exceptions, for example "mark everything as acknowledged except internships and tolls". You can filter the mail first and then say "ignore all messages in the current filter". To clean up briefing history, simply state how many recent briefings to keep, for example "keep only the latest 10 briefings". Every data-changing action still shows a confirmation card first.
 
 ## What's New in v1.0.0
 
@@ -253,6 +258,10 @@ Clean Layout extracts a clear body and keeps as much readable structure as possi
 - Each event chain can hold up to 100 progress nodes. When a chain is full, the app keeps it intact and asks you to split it or start a new one instead of silently dropping progress.
 - Build a chain from a single email and let the app pull in closely related messages, or open the detailed management window to change a node's date and time, add or remove linked mail, split one chain into two, or merge several chains.
 - Clean up empty or single-message clutter with one click; mail in the mail client is never touched.
+- Event chains offer Batch Select at the top: tick several chains to delete or archive them in one go. Deletion asks for confirmation first and then shows Undo so an accidental delete can be restored immediately.
+- Permanently deleting a chain records that cleanup, so later syncs do not automatically rebuild the same matter and bring it back.
+- Archived chains stay available under Archived, where you can unarchive one at any time to return it to the list.
+- Nodes inside a chain can be removed in bulk too: tick several linked messages or offline progress notes and remove them together after confirmation. Original mail is always untouched.
 - Use clear status badges to see what is urgent, active, mostly done, or completed; matters with no activity for 14 days are marked.
 - Give each project its own color so it is easy to recognize across the workspace.
 
@@ -293,6 +302,7 @@ The following mail is skipped automatically during sync, batch rerun, and both t
 
 - Browse, download, and copy historical briefings.
 - Clean briefing history by time.
+- You can also ask the right-hand assistant in plain language to clean briefing history, for example "keep only the latest 10 briefings" or "remove last month's briefings"; it shows a confirmation card first.
 - When cleaning, you may keep the progress anchor to avoid re-summarizing old mail later.
 
 ### 10.4 Four-Stage Local Fine-Grained Cleanup
@@ -363,6 +373,9 @@ You can stop at any time and every completed repair is kept. Switching to anothe
   - read the manual and memory;
   - show a confirmation card before changing rules, organizing a comparison table, generating a custom briefing, or planning local cache cleanup.
 - Every data-changing action requires your explicit confirmation; rule and memory changes support one-click undo.
+- Acknowledge radar reminders in everyday phrasing with exceptions, for example "mark everything as acknowledged except internships and tolls".
+- To work on the current filter, filter the mail first and then say "ignore all messages in the current filter" or "run data repair on these messages".
+- Briefing history cleanup can be delegated too, for example "keep only the latest 10 briefings" or "remove last month's briefings"; it asks for confirmation before acting.
 
 ### 11.1 Instruction Diagnosis and Tuning
 

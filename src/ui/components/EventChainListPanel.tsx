@@ -19,7 +19,10 @@ import type {
 import {
   addStandaloneEventNode,
   archiveEventChain,
+  deleteEventChains,
   deleteStandaloneNode,
+  restoreDeletedEventChains,
+  type DeletedEventChainsSnapshot,
   mergeEventChains,
   moveChainToProject,
   renameEventChain,
@@ -37,6 +40,7 @@ import { EventChainManageModal } from "./EventChainManageModal";
 export interface EventChainListPanelProps {
   locale: LocaleCode;
   chains: readonly EventChainRecord[];
+  archivedChains?: readonly EventChainRecord[];
   nodesByChain: ReadonlyMap<string, readonly EventNodeRecord[]>;
   projects: readonly TrackedProject[];
   allChains: readonly EventChainRecord[];
@@ -49,6 +53,7 @@ export interface EventChainListPanelProps {
 }
 
 const BUTTON = "ci-btn ci-btn-xs";
+const DANGER = "ci-btn ci-btn-danger ci-btn-xs";
 const FIELD = "w-full border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)]";
 const CONTROL_FIELD = "border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)]";
 export const CHAINS_PAGE_CHUNK_SIZE = 35;
@@ -65,13 +70,20 @@ interface ChainCardProps {
   onMove: (chainId: string, direction: -1 | 1) => void;
   nodeTimeOrder: "asc" | "desc";
   outputLanguage: string;
+  archived: boolean;
+  batchMode: boolean;
+  selected: boolean;
+  index: number;
+  onToggleSelect: (id: string, index: number, shift: boolean) => void;
+  onDelete: (id: string) => void;
+  onArchive: (id: string, archived: boolean) => void;
 }
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleString();
 }
 
-function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onChanged, onMove, nodeTimeOrder, outputLanguage }: ChainCardProps) {
+function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onChanged, onMove, nodeTimeOrder, outputLanguage, archived, batchMode, selected, index, onToggleSelect, onDelete, onArchive }: ChainCardProps) {
   const [manageOpen, setManageOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const orderedNodes = expanded ? sortEventNodesChronologically(nodes, nodeTimeOrder) : [];
@@ -135,10 +147,6 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
     setRenaming(false);
     onChanged();
   }
-  async function archive(): Promise<void> {
-    await archiveEventChain(store, chain.id, true);
-    onChanged();
-  }
   async function moveTo(value: string): Promise<void> {
     await moveChainToProject(store, chain.id, value.length > 0 ? value : null);
     onChanged();
@@ -160,6 +168,15 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
       ) : null}
       <div className="flex flex-wrap items-center gap-1">
         <span className="ci-chain-handle" draggable title={uiT(locale, "chains.moveUp")}>⋮⋮</span>
+        {batchMode ? (
+          <input
+            type="checkbox"
+            data-testid={`chain-select-checkbox-${chain.id}`}
+            checked={selected}
+            onChange={(event) => onToggleSelect(chain.id, index, (event.nativeEvent as MouseEvent).shiftKey === true)}
+            className="mt-1"
+          />
+        ) : null}
         <button type="button" className={BUTTON} aria-label={expanded ? uiT(locale, "briefing.collapse") : uiT(locale, "briefing.expand")} onClick={() => setExpanded((value) => !value)}>
           {expanded ? "−" : "+"}
         </button>
@@ -172,6 +189,7 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
         ) : (
           <button type="button" className="min-w-0 flex-1 truncate text-left text-xs font-medium" onClick={() => setExpanded((value) => !value)}>{chain.title}</button>
         )}
+        {archived ? <span className="ci-status-pill">{uiT(locale, "chains.archivedBadge")}</span> : null}
         <span className="text-[10px] text-[var(--ci-text-muted)]">({nodes.length})</span>
         {stale ? (
           <>
@@ -189,6 +207,12 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
         <button type="button" className={BUTTON} data-testid={`manage-chain-btn-${chain.id}`} onClick={() => setManageOpen(true)}>{uiT(locale, "chains.manage")}</button>
         <button type="button" className={BUTTON} data-testid={`chain-move-up-${chain.id}`} onClick={() => onMove(chain.id, -1)}>↑</button>
         <button type="button" className={BUTTON} data-testid={`chain-move-down-${chain.id}`} onClick={() => onMove(chain.id, 1)}>↓</button>
+        <button type="button" className={DANGER} data-testid={`delete-chain-btn-${chain.id}`} onClick={() => onDelete(chain.id)}>{uiT(locale, "chains.deleteChain")}</button>
+        {archived ? (
+          <button type="button" className={BUTTON} data-testid={`unarchive-chain-btn-${chain.id}`} onClick={() => onArchive(chain.id, false)}>{uiT(locale, "chains.unarchiveChain")}</button>
+        ) : (
+          <button type="button" className={BUTTON} data-testid={`archive-chain-btn-${chain.id}`} onClick={() => onArchive(chain.id, true)}>{uiT(locale, "chains.archiveChain")}</button>
+        )}
       </div>
       {chain.canonicalStage === "mostly_done" && chain.residualNote !== undefined && chain.residualNote.trim().length > 0 ? (
         <p className="ci-chain-residual mt-1">{chain.residualNote}</p>
@@ -271,7 +295,6 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
               {allChains.filter((entry) => entry.id !== chain.id).map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
             </select>
             <button type="button" className={BUTTON} onClick={() => { setRenameDraft(chain.title); setRenaming(true); }}>{uiT(locale, "chains.renameChain")}</button>
-            <button type="button" className={BUTTON} onClick={() => void archive()}>{uiT(locale, "chains.archiveChain")}</button>
           </div>
         </div>
       ) : null}
@@ -295,6 +318,7 @@ function ChainCard({ chain, nodes, locale, projects, allChains, emailsById, onCh
 export function EventChainListPanel({
   locale,
   chains,
+  archivedChains = [],
   nodesByChain,
   projects,
   allChains,
@@ -309,9 +333,20 @@ export function EventChainListPanel({
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState<"all" | CanonicalEventStage>("all");
   const [visibleLimit, setVisibleLimit] = useState(CHAINS_PAGE_CHUNK_SIZE);
+  const [showArchived, setShowArchived] = useState(false);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleteConfirmIds, setDeleteConfirmIds] = useState<string[] | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<DeletedEventChainsSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [moveTarget, setMoveTarget] = useState("");
+  const lastClickedIndexRef = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadGateRef = useRef(0);
+
+  const archivedList = sortPartitionedChains(archivedChains, sortMode);
+  const sourceChains = showArchived ? archivedList : chains;
 
   async function move(chainId: string, direction: -1 | 1): Promise<void> {
     const next = reorderChainsInPartition(chains, chainId, direction);
@@ -324,8 +359,82 @@ export function EventChainListPanel({
     onChanged();
   }
 
+  async function runDelete(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    setBusy(true);
+    try {
+      const snapshot = await deleteEventChains(store, ids);
+      setDeleteConfirmIds(null);
+      if (snapshot.deletedChains.length > 0) {
+        setUndoSnapshot(snapshot);
+        setSelectedIds([]);
+        setBatchMode(false);
+        onChanged();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function undoDelete(): Promise<void> {
+    if (undoSnapshot === null) return;
+    setBusy(true);
+    try {
+      await restoreDeletedEventChains(store, undoSnapshot);
+      setUndoSnapshot(null);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function batchArchive(archived: boolean): Promise<void> {
+    if (selectedIds.length === 0) return;
+    setBusy(true);
+    try {
+      for (const id of selectedIds) await archiveEventChain(store, id, archived);
+      setSelectedIds([]);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function batchMove(): Promise<void> {
+    if (selectedIds.length === 0) return;
+    setBusy(true);
+    try {
+      for (const id of selectedIds) await moveChainToProject(store, id, moveTarget.length > 0 ? moveTarget : null);
+      setSelectedIds([]);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function singleArchive(chainId: string, archived: boolean): Promise<void> {
+    await archiveEventChain(store, chainId, archived);
+    onChanged();
+  }
+  function toggleSelect(id: string, index: number, shift: boolean): void {
+    const ids = visible.map((chain) => chain.id);
+    if (shift && lastClickedIndexRef.current !== null) {
+      const start = Math.min(lastClickedIndexRef.current, index);
+      const end = Math.max(lastClickedIndexRef.current, index);
+      const range = ids.slice(start, end + 1);
+      setSelectedIds((current) => {
+        const set = new Set(current);
+        const shouldSelect = !set.has(id);
+        for (const rangeId of range) {
+          if (shouldSelect) set.add(rangeId);
+          else set.delete(rangeId);
+        }
+        return [...set];
+      });
+    } else {
+      setSelectedIds((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
+    }
+    lastClickedIndexRef.current = index;
+  }
+
   const query = search.trim().toLowerCase();
-  const filtered = chains.filter((chain) => {
+  const filtered = sourceChains.filter((chain) => {
     if (stageFilter !== "all" && chain.canonicalStage !== stageFilter) return false;
     if (query.length === 0) return true;
     return [chain.title, chain.topicKey, chain.statusLabel].join(" ").toLowerCase().includes(query);
@@ -349,7 +458,7 @@ export function EventChainListPanel({
       node = node.parentElement;
     }
     if (node !== null) node.scrollTop = 0;
-  }, [viewProjectId, sortMode, search, stageFilter, chainMode]);
+  }, [viewProjectId, sortMode, search, stageFilter, chainMode, showArchived]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -359,7 +468,7 @@ export function EventChainListPanel({
     }, { rootMargin: "0px 0px 200px 0px" });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [ordered.length, visibleLimit, viewProjectId, sortMode, search, stageFilter, chainMode]);
+  }, [ordered.length, visibleLimit, viewProjectId, sortMode, search, stageFilter, chainMode, showArchived]);
 
   useEffect(() => {
     let node: HTMLElement | null = rootRef.current?.parentElement ?? null;
@@ -375,9 +484,9 @@ export function EventChainListPanel({
     };
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => container.removeEventListener("scroll", onScroll);
-  }, [ordered.length, search, stageFilter, sortMode]);
+  }, [ordered.length, search, stageFilter, sortMode, showArchived]);
 
-  if (chains.length === 0) {
+  if (chains.length === 0 && archivedList.length === 0) {
     return <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)]">{viewProjectId === null ? uiT(locale, "chains.emptyFree") : uiT(locale, "chains.emptyProject")}</p>;
   }
 
@@ -405,6 +514,24 @@ export function EventChainListPanel({
         <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.totalCount", { count: chains.length })}</span>
         <button
           type="button"
+          data-testid="chains-toggle-archived-btn"
+          className={BUTTON}
+          onClick={() => { setShowArchived((value) => !value); setSelectedIds([]); setBatchMode(false); }}
+        >
+          {uiT(locale, "chains.archivedToggle", { count: archivedList.length })}
+        </button>
+        {!showArchived ? (
+          <button
+            type="button"
+            data-testid="chains-batch-select-btn"
+            className={BUTTON}
+            onClick={() => { setBatchMode((value) => !value); setSelectedIds([]); lastClickedIndexRef.current = null; }}
+          >
+            {uiT(locale, batchMode ? "chains.batchSelectExit" : "chains.batchSelect")}
+          </button>
+        ) : null}
+        <button
+          type="button"
           data-testid="chain-node-time-order-btn"
           title={uiT(locale, "chains.nodeTimeOrderHint")}
           className={BUTTON}
@@ -413,8 +540,36 @@ export function EventChainListPanel({
           {uiT(locale, nodeTimeOrder === "asc" ? "chains.nodeTimeOrderAsc" : "chains.nodeTimeOrderDesc")}
         </button>
       </div>
+      {batchMode && !showArchived ? (
+        <div data-testid="chains-batch-bar" className="flex flex-wrap items-center gap-1 border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] p-2 text-[11px]">
+          <span className="font-medium">{uiT(locale, "chains.selectedCount", { count: selectedIds.length })}</span>
+          <button type="button" className={BUTTON} data-testid="chains-select-all-btn" onClick={() => setSelectedIds(ordered.map((chain) => chain.id))}>{uiT(locale, "chains.selectAll")}</button>
+          <button type="button" className={BUTTON} data-testid="chains-clear-select-btn" onClick={() => setSelectedIds([])}>{uiT(locale, "chains.clearSelection")}</button>
+          <button type="button" className={DANGER} data-testid="chains-batch-delete-btn" disabled={busy || selectedIds.length === 0} onClick={() => setDeleteConfirmIds(selectedIds)}>{uiT(locale, "chains.batchDelete")}</button>
+          <button type="button" className={BUTTON} data-testid="chains-batch-archive-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchArchive(true)}>{uiT(locale, "chains.batchArchive")}</button>
+          <button type="button" className={BUTTON} data-testid="chains-batch-unarchive-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchArchive(false)}>{uiT(locale, "chains.batchUnarchive")}</button>
+          <select data-testid="chains-batch-move-select" value={moveTarget} onChange={(event) => setMoveTarget(event.target.value)} className={CONTROL_FIELD}>
+            <option value="">{uiT(locale, "chains.moveToFree")}</option>
+            {projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
+          <button type="button" className={BUTTON} data-testid="chains-batch-move-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchMove()}>{uiT(locale, "chains.batchMove")}</button>
+        </div>
+      ) : null}
+      {deleteConfirmIds !== null ? (
+        <div data-testid="chains-delete-confirm" className="flex flex-wrap items-center gap-1 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] p-2 text-[11px] text-[var(--ci-danger-text)]">
+          <span className="min-w-0 flex-1">{uiT(locale, "chains.deleteSafetyHint")}</span>
+          <button type="button" className="ci-btn ci-btn-danger ci-btn-xs" data-testid="chains-confirm-delete-btn" disabled={busy} onClick={() => void runDelete(deleteConfirmIds)}>{uiT(locale, "chains.confirmDelete")}</button>
+          <button type="button" className={BUTTON} disabled={busy} onClick={() => setDeleteConfirmIds(null)}>{uiT(locale, "chains.cancel")}</button>
+        </div>
+      ) : null}
+      {undoSnapshot !== null ? (
+        <div data-testid="chains-undo-banner" className="flex flex-wrap items-center gap-1 border border-[var(--ci-success-border)] bg-[var(--ci-success-bg)] p-2 text-[11px] text-[var(--ci-success-text)]">
+          <span className="min-w-0 flex-1">{uiT(locale, "chains.deletedBanner", { count: undoSnapshot.deletedChains.length })}</span>
+          <button type="button" className={BUTTON} data-testid="chains-undo-delete-btn" disabled={busy} onClick={() => void undoDelete()}>{uiT(locale, "chains.undoDelete")}</button>
+        </div>
+      ) : null}
       {visible.length === 0 ? <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "chains.emptyFiltered")}</p> : null}
-      {visible.map((chain) => (
+      {visible.map((chain, index) => (
         <ChainCard
           key={chain.id}
           chain={chain}
@@ -427,6 +582,13 @@ export function EventChainListPanel({
           onMove={(chainId, direction) => void move(chainId, direction)}
           nodeTimeOrder={nodeTimeOrder}
           outputLanguage={outputLanguage}
+          archived={showArchived}
+          batchMode={batchMode && !showArchived}
+          selected={selectedIds.includes(chain.id)}
+          index={index}
+          onToggleSelect={toggleSelect}
+          onDelete={(id) => setDeleteConfirmIds([id])}
+          onArchive={(id, archived) => void singleArchive(id, archived)}
         />
       ))}
       {visible.length < ordered.length ? <div ref={sentinelRef} data-testid="chains-load-more-sentinel" className="h-px w-full" /> : null}

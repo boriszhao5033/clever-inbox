@@ -7,7 +7,7 @@ import {
   type SlotName,
 } from "../types/config";
 import type { EmailCursor } from "../types/adapter";
-import type { EmailTranslationRecord, EventChainRecord, EventNodeRecord, ExtractedItem, StoredEmail, StoredReport } from "../types/email";
+import type { EmailTranslationRecord, EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, ExtractedItem, StoredEmail, StoredReport } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
 import { createDefaultConfig } from "../presets/defaultRules";
 import { sanitizeEditableDirective } from "./prompts";
@@ -107,6 +107,7 @@ export class CleverInboxStore extends Dexie {
   chat_delta_chunks!: Table<ChatDeltaEmailChunkRecord, string>;
   event_chains!: Table<EventChainRecord, string>;
   event_nodes!: Table<EventNodeRecord, string>;
+  event_chain_suppressions!: Table<EventChainSuppressionRecord, string>;
   email_translations!: Table<EmailTranslationRecord, string>;
   repair_checkpoints!: Table<DataRepairCheckpointRecord, "active">;
   cleanup_recycle_snapshots!: Table<CleanupRecycleSnapshotRecord, string>;
@@ -273,6 +274,30 @@ export class CleverInboxStore extends Dexie {
       repair_checkpoints: "&id, updatedAt",
       cleanup_recycle_snapshots: "&id, proposalId, deltaId, expiresAt, createdAt",
       cleanup_recycle_chunks: "&id, snapshotId, [snapshotId+chunkIndex]",
+    });
+    this.version(11).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+      event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
+      event_nodes: "&id, chainId, emailId, source, occurredAt",
+      email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
+      repair_checkpoints: "&id, updatedAt",
+      cleanup_recycle_snapshots: "&id, proposalId, deltaId, expiresAt, createdAt",
+      cleanup_recycle_chunks: "&id, snapshotId, [snapshotId+chunkIndex]",
+      event_chain_suppressions: "&id, topicKey, projectId, updatedAt",
     });
   }
 
@@ -899,12 +924,41 @@ export class CleverInboxStore extends Dexie {
       await this.event_chains.put({ ...chain, lastActivityAt: lastActivityAt > 0 ? lastActivityAt : chain.lastActivityAt, updatedAt: Date.now() });
     });
   }
-  async replaceAllEventChainsAndNodes(chains: readonly EventChainRecord[], nodes: readonly EventNodeRecord[]): Promise<void> {
-    await this.transaction("rw", this.event_chains, this.event_nodes, async () => {
+  async listEventChainSuppressions(): Promise<EventChainSuppressionRecord[]> {
+    return this.event_chain_suppressions.toArray();
+  }
+  async putEventChainSuppressions(rows: readonly EventChainSuppressionRecord[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.event_chain_suppressions.bulkPut([...rows]);
+  }
+  async deleteEventChainSuppressions(ids: readonly string[]): Promise<void> {
+    const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.trim().length > 0))];
+    if (unique.length === 0) return;
+    await this.event_chain_suppressions.bulkDelete(unique);
+  }
+  async replaceAllEventChainSuppressions(rows: readonly EventChainSuppressionRecord[]): Promise<void> {
+    await this.transaction("rw", this.event_chain_suppressions, async () => {
+      await this.event_chain_suppressions.clear();
+      if (rows.length > 0) await this.event_chain_suppressions.bulkPut([...rows]);
+    });
+  }
+  async replaceAllEventChainsAndNodes(
+    chains: readonly EventChainRecord[],
+    nodes: readonly EventNodeRecord[],
+    suppressions?: readonly EventChainSuppressionRecord[],
+  ): Promise<void> {
+    const tables = suppressions === undefined
+      ? [this.event_chains, this.event_nodes]
+      : [this.event_chains, this.event_nodes, this.event_chain_suppressions];
+    await this.transaction("rw", tables, async () => {
       await this.event_chains.clear();
       await this.event_nodes.clear();
       if (chains.length > 0) await this.event_chains.bulkPut([...chains]);
       if (nodes.length > 0) await this.event_nodes.bulkPut([...nodes]);
+      if (suppressions !== undefined) {
+        await this.event_chain_suppressions.clear();
+        if (suppressions.length > 0) await this.event_chain_suppressions.bulkPut([...suppressions]);
+      }
     });
   }
   private async pruneEventChainsForDeletedEmails(deletedEmailIds: ReadonlySet<string>): Promise<void> {

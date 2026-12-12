@@ -1,7 +1,7 @@
-# 智件箱 v1.0.0｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.0.1｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v1.0.0（Phase 5.14，正式封板收官版）。
-> 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（19 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
+> 适用版本：v1.0.1（Phase 5.15，收尾增强版）。
+> 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（20 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
 ---
@@ -31,11 +31,11 @@
 | 范围 | 🟢 AI 完全可达 | 🟡 AI 部分可达 | 🔒 底层写死或仅界面手动 |
 | --- | --- | --- | --- |
 | 全局壳层 | 内置手册与能力规范可按需查阅 | — | 立即同步、停止任务、页面切换、深浅色快捷切换、手册开关、助手侧栏与会话管理 |
-| 首页 | 自定义专题简报、长期记忆、内置手册、单封/批量忽略与恢复邮件、高优雷达事项「已知晓」消警、单封/批量锁定修改与解除锁定 | 今日简报日常面板的范围切换、二次确认与中途停止 | 全屏工作区、置顶阅读、底部拖拽拉长、阅读分栏、折叠与恢复 |
+| 首页 | 自定义专题简报、长期记忆、内置手册、单封/批量忽略与恢复邮件、高优雷达事项读取与口语排除式批量消警、单封/批量锁定修改与解除锁定 | 今日简报日常面板的范围切换、二次确认与中途停止 | 全屏工作区、置顶阅读、底部拖拽拉长、阅读分栏、折叠与恢复 |
 | 规则与筛选 | 分类规则全字段增删改、启用/停用、读取、逐项确认、一键回滚与对话回滚 | 规则修改后的历史邮件重跑范围选择 | 最近配置快照的手动浏览回滚 |
-| 专项追踪 | 事件链全生命周期、项目状态与颜色、对比表格生成/刷新与人工单元格保护、项目描述/关键词/关联分类规则、手动绑定或排除邮件、忽略/恢复项目与高风险确认删除项目 | 基于邮件建链前的候选逐封挑选 | 对比表格列排序、节点正倒序与固化排序 |
-| 数据中心 | 标签健康清理、配置存档创建与带差异预览恢复、账户最早处理日期、自定义专题简报、本地邮件清理（100% 可一键撤销与对话回滚）、屏蔽重导留痕检索与维护 | 历史邮件数据修复、单封重新处理 | 导出资料包下载与复制、配置导入/导出、历史正文补全、简报历史维护 |
-| 设置 | 通用偏好、处理范围、三阶段处理指令、首次整理引导、外观主题、强调色、启动自动简报、已忽略列表展示 | 指令保存后的跟进重跑动作 | 「自动批准锁定修改」安全开关本身、额度与并发速率、新手引导与连通性测试 |
+| 专项追踪 | 事件链全生命周期、批量选择多条删除或归档后一键撤销、永久删除后防自动重建、已归档查看与取消归档、链内节点批量移除、项目状态与颜色、对比表格生成/刷新与人工单元格保护、项目描述/关键词/关联分类规则、手动绑定或排除邮件、忽略/恢复项目与高风险确认删除项目 | 基于邮件建链前的候选逐封挑选 | 对比表格列排序、节点正倒序与固化排序 |
+| 数据中心 | 标签健康清理、配置存档创建与带差异预览恢复、账户最早处理日期、自定义专题简报、本地邮件清理（100% 可一键撤销与对话回滚）、屏蔽重导留痕检索与维护、历史简报读取与保留最近若干份清理、按当前筛选集发起数据修复/邮件治理/锁定修改/本地清理 | 历史正文补全、单封重新处理 | 导出资料包下载与复制、配置导入/导出 |
+| 设置 | 通用偏好、处理范围、三阶段处理指令、首次整理引导、外观主题、强调色、启动自动简报、已忽略列表展示，全部经统一偏好确认卡路由 | 指令保存后的跟进重跑动作 | 「自动批准锁定修改」安全开关本身、额度与并发速率、新手引导与连通性测试 |
 | 右侧全局智能助手 | 手册查阅、长期记忆读取/新增/修改/置顶/按范围保存、邮件治理、项目管理、工作区设置、外观偏好、留痕与存档维护、锁定修改 | — | 侧栏收起、会话新建/切换/删除 |
 
 ### 2.2 🟢 第一档：AI 完全可达
@@ -45,17 +45,19 @@
 | 页面/模块 | AI 可读取 | AI 可改动或执行 | 确认与回滚 |
 | --- | --- | --- | --- |
 | **规则与筛选页：分类规则** | 规则名称、颜色、优先级、展示样式、固定简报前缀、强制保留疑似推广邮件、匹配提示、自定义提取字段、启用状态 | 新增规则、删除规则、修改全部字段、启用/停用 | 确认卡逐项勾选；一键回滚；对话级回滚 |
-| **首页与邮件详情：单封/批量邮件直接治理** | 邮件处理状态、是否已忽略、高优雷达事项与所属账户 | 单封或批量忽略邮件、恢复邮件、把首页高优雷达事项标记为「已知晓」消警或恢复显示 | 确认卡显示动作类型、影响数量与标题样本；一键撤销；对话级回滚；首页雷达即时更新无需刷新 |
+| **首页与邮件详情：单封/批量邮件直接治理** | 邮件处理状态、是否已忽略、高优雷达事项与所属账户 | 单封或批量忽略邮件、恢复邮件、读取高优雷达事项、按口语排除式条件批量标记「已知晓」消警或恢复显示（例如「除了实习和通行费，其他都已知晓」） | 确认卡显示动作类型、影响数量、将消警与将保留的样本；一键撤销；对话级回滚；首页雷达即时更新无需刷新 |
 | **专项追踪页：项目全生命周期管理** | 项目名称、描述、关键词过滤条件、关联分类规则、颜色、阶段状态、状态短标签、手动绑定或排除的邮件、是否已忽略 | 新建项目、修改上述全部字段、手动绑定或排除邮件、忽略或恢复项目、高风险确认删除项目（删除时自动把所属事件链转为自由事件链） | 确认卡逐项列出；删除项目红色高风险提示；一键撤销；对话级回滚 |
-| **专项追踪页：事件链全生命周期** | 事件链、进展节点、阶段状态、状态短标签、强调色、遗留说明、所属项目、项目整体状态、14 天无动态提醒 | 新建空白链；基于种子邮件自动回溯建链；记录线下/手动进展；修改链标题/阶段状态/状态短标签/强调色/遗留说明；更新项目整体状态与颜色；编辑或移除进展节点；关联或移出邮件；拆分事件链；合并事件链；移动归属项目并调整排序；归档/取消归档；清理无效单封杂链 | 确认卡；一键撤销；对话级回滚；单链 100 节点上限保护 |
-| **首页、专项追踪与邮件详情：锁定修改** | 邮件分类、额外标签、优先级、标题、摘要、提取字段，以及项目对比表单元格的锁定状态 | 锁定或解除锁定邮件字段与项目表格单元格；解除锁定时 100% 保留当前显示值；当后续动作依赖锁定先生效时，系统会自动前置确认窗口并在确认后无缝接续 | 专属《锁定修改确认窗口》，可全屏展开或改为独立标签页宽屏审核；一键撤销；对话级回滚；设置页可开启「自动批准锁定修改」免弹窗直通 |
+| **专项追踪页：事件链全生命周期** | 事件链、进展节点、阶段状态、状态短标签、强调色、遗留说明、所属项目、项目整体状态、14 天无动态提醒、已归档事件链 | 新建空白链；基于种子邮件自动回溯建链；记录线下/手动进展；修改链标题/阶段状态/状态短标签/强调色/遗留说明；更新项目整体状态与颜色；编辑或批量移除进展节点；关联或移出邮件；拆分事件链；合并事件链并可按明确指定剔除节点；移动归属项目并调整排序；批量选择多条删除或归档；查看已归档并取消归档；清理无效单封杂链；永久删除后自动记住这次清理，避免同一件事被自动重建 | 确认卡；一键撤销；对话级回滚；单链 100 节点上限保护 |
+| **首页、专项追踪与邮件详情：锁定修改** | 邮件分类、额外标签、优先级、标题、摘要、提取字段，以及项目对比表单元格的锁定状态 | 锁定或解除锁定邮件字段与项目表格单元格；按当前筛选结果批量锁定或解锁；解除锁定时 100% 保留当前显示值；当后续动作依赖锁定先生效时，系统会自动前置确认窗口并在确认后无缝接续 | 专属《锁定修改确认窗口》，可全屏展开或改为独立标签页宽屏审核；一键撤销；对话级回滚；设置页可开启「自动批准锁定修改」免弹窗直通 |
 | **设置页：通用偏好与处理范围** | 输出语言、界面显示语言、所在时区、个人背景说明、正负向偏好、深度提取触发门槛、纯图片邮件自动识别开关、纳入扫描的文件夹类型、屏蔽发件人名单、单封邮件标签数量上限、事件链生成模式 | 修改上述全部偏好与开关；切换“自动发现并更新”或“仅更新已有事件链” | 确认卡；一键回滚；对话级回滚 |
 | **设置页：外观主题与阅读常规** | 当前主题、当前强调色、启动时是否自动生成简报、已忽略邮件列表的展示方式，并逐项回显修改前后的值 | 切换浅色、深色、跟随系统主题；选择预设强调色或自定义颜色；开关启动自动生成简报；切换已忽略邮件折叠或隐藏 | 确认卡显示每项修改前后值；一键撤销；对话级回滚；无法触碰「自动批准锁定修改」安全开关 |
 | **设置页：三阶段处理指令与首次整理引导** | 初筛、深度提取、简报生成三阶段当前生效指令；与出厂默认的差异；首次整理引导说明 | 局部替换、全文替换、末尾追加、恢复出厂默认；更新首次整理引导说明 | 前后对比确认卡；一键撤销；对话级回滚 |
 | **数据中心与设置页：标签健康、配置存档、账户最早处理日期** | 标签健康状况、异常与孤儿标签、配置存档列表与锁定状态、各账户最早处理日期 | 一键清理异常与孤儿标签；新建带备注的配置存档点；设置各邮箱账户的最早智能处理起始日期 | 确认卡；一键撤销；对话级回滚 |
 | **数据中心：屏蔽重导留痕与配置存档检索、锁定与恢复** | 已屏蔽重导留痕（按账户、关键词筛选）、配置存档（含锁定状态），以及当前配置与任一存档之间的结构化差异预览 | 移除选定留痕记录、全部清空留痕、锁定或解锁存档、按差异预览恢复历史配置存档 | 恢复前先把当前工作区完整快照进对话历史，因此恢复动作本身也可后悔；一键撤销；对话级回滚；永不回显密钥 |
 | **首页与数据中心：自定义专题简报** | 指定时间区间、自定义要求、预计条目数与额度消耗 | 生成定制简报；自动遵守忽略规则；不干扰日常简报的进度时间点 | 确认卡；一键撤销删除简报；对话级回滚 |
-| **数据中心：本地邮件清理** | 命中数量、阶段分布、受影响账户与标题样本 | 按处理阶段、标签、优先级、账户、日期、关键词、仅已忽略邮件，发起“彻底清除”或“清除并留痕”（单次至多 2000 封） | 清理前自动把邮件副本、提取结果、锁定修改、正文、事件链、简报与同步留痕写入本地短期恢复快照；一键撤销；对话级回滚；永不触碰原邮箱 |
+| **数据中心：本地邮件清理** | 命中数量、阶段分布、受影响账户与标题样本 | 按处理阶段、标签、优先级、账户、日期、关键词、仅已忽略邮件，或直接按当前筛选结果，发起“彻底清除”或“清除并留痕”（单次至多 2000 封） | 清理前自动把邮件副本、提取结果、锁定修改、正文、事件链、简报与同步留痕写入本地短期恢复快照；一键撤销；对话级回滚；永不触碰原邮箱 |
+| **数据中心：历史简报读取与清理** | 历史简报的时间、标题、要点与正文，以及上次简报时间点 | 读取任意历史简报；按编号、按时间新旧或「只保留最近若干份」清理历史简报；可选择同时清除上次简报时间点 | 确认卡列出将删除与将保留的数量和时间样本；删除前完整保存每份简报正文；一键撤销；对话级回滚 |
+| **数据中心、首页与专项追踪：按当前筛选结果统一批量处理** | 当前筛选集、当前选中邮件或当前页可见范围 | 对同一筛选结果发起数据修复、邮件治理、批量锁定修改或本地清理；自然语言说明「当前筛选出来的邮件」即可，不会悄悄扩大到全部邮件 | 每类动作各自确认卡；一键撤销；对话级回滚；范围在确认卡上明确回显 |
 | **右侧全局智能助手：内置手册与长期记忆** | 内置双语手册、能力规范、长期记忆笔记标题/正文/范围/置顶状态 | 读取、新增、修改、置顶、按适用范围（全局/仅对话/指定项目/指定规则）保存长期记忆笔记 | 确认卡；一键撤销；对话级回滚 |
 
 ### 2.3 🟡 第二档：AI 部分可达
@@ -68,7 +70,7 @@
 | **三阶段处理指令保存后的跟进重跑** | 完成指令修改，并给出“重跑当前邮件”或“打开数据修复”的建议 | 手动点击确认卡上的“重跑当前邮件”或“打开数据修复”快捷按钮 |
 | **首页“今日简报”日常面板** | 生成可回滚的自定义专题简报 | 日常面板的快捷范围切换、大范围二次确认、中途停止，以及推进“自上次简报以来”的日常时间点 |
 | **基于邮件新建事件链的候选逐封挑选** | 基于种子邮件自动回溯并生成建链方案 | 建链前在邮件详情顶栏的建链弹窗中手工逐封勾选或剔除候选关联邮件 |
-| **历史邮件数据修复与单封重新处理** | 读取暂停断点；发起逐层查验修复、完整重跑或继续上次暂停修复；支持近 7/30/90 天、全部邮件或当前选中单封邮件、按账户筛选、可选覆盖人工锁定项，并支持完整回滚 | 在数据中心手动选择“按当前收件箱筛选集修复”；手动打开“本次任务不因每日提醒上限中途暂停”；运行中手动点击“暂停修复”或“放弃进度重新开始” |
+| **历史邮件数据修复与单封重新处理** | 读取暂停断点；发起逐层查验修复、完整重跑或继续上次暂停修复；支持近 7/30/90 天、全部邮件、当前筛选集或当前选中单封邮件、按账户筛选、可选覆盖人工锁定项，并支持完整回滚 | 手动打开“本次任务不因每日提醒上限中途暂停”；运行中手动点击“暂停修复”或“放弃进度重新开始” |
 
 ### 2.4 🔒 第三档：底层写死不可改——类别 A（为安全与隐私刻意焊死的护栏）
 
@@ -140,7 +142,7 @@
 - 五类导出资料包的下载与复制。
 - 工作区配置文件的导入与导出。
 - 补全历史残缺正文（零流量本地重读）。
-- 简报历史记录的预览、下载、删除、按时间清理，以及“清除上次简报时间点”。
+- 简报历史记录的预览、下载与复制；删除、按时间清理与“清除上次简报时间点”既可在界面手动完成，也可交给右侧助手按自然语言执行。
 - 规则页最近 10 份配置快照的手动浏览与回滚。
 
 #### 2.5.8 设置页：可选批处理并发加速服务池
@@ -170,10 +172,10 @@
 
 # 第二部分：面向项目负责人的《安全审查 & 可达度补盲内部评估附表》
 
-> 审计口径：以 `src/ui/copilot/copilotToolSpecs.ts` 的 `COPILOT_TOOL_SPECS` 为唯一工具注册表。当前共 **19 个助手工具**：**6 个只读工具**（`read_manual`、`read_memory`、`search_local_emails`、`read_pipeline_prompts`、`read_event_chains`、`read_workspace_maintenance`）与 **13 个 `propose-then-confirm` 工具**（`propose_rule_patch`、`write_memory`、`organize_project_table`、`generate_custom_report`、`propose_local_cleanup`、`propose_prompt_update`、`propose_event_chain_update`、`propose_locked_edits`、`propose_data_repair`、`propose_email_governance`、`propose_project_manage`、`propose_workspace_preferences`、`propose_workspace_maintenance`）。所有会改动数据的工具都先产生确认卡，用户确认后才写入。
-> 存储基线：主库 `CleverInboxDB` 已无损迁移至 **Dexie v10（21 张表）**，新增 `cleanup_recycle_snapshots` 与 `cleanup_recycle_chunks`；正文库 `CleverInboxBodyDB` 维持 schema v2。
+> 审计口径：以 `src/ui/copilot/copilotToolSpecs.ts` 的 `COPILOT_TOOL_SPECS` 为唯一工具注册表。当前共 **20 个助手工具**：**7 个只读工具**（`read_manual`、`read_memory`、`search_local_emails`、`read_pipeline_prompts`、`read_event_chains`、`read_workspace_maintenance`、`read_radar`）与 **13 个 `propose-then-confirm` 工具**（`propose_rule_patch`、`write_memory`、`organize_project_table`、`generate_custom_report`、`propose_local_cleanup`、`propose_prompt_update`、`propose_event_chain_update`、`propose_locked_edits`、`propose_data_repair`、`propose_email_governance`、`propose_project_manage`、`propose_workspace_preferences`、`propose_workspace_maintenance`）。所有会改动数据的工具都先产生确认卡，用户确认后才写入。
+> 存储基线：主库 `CleverInboxDB` 已无损迁移至 **Dexie v11（22 张表）**，新增 `cleanup_recycle_snapshots`、`cleanup_recycle_chunks` 与 `event_chain_suppressions`；正文库 `CleverInboxBodyDB` 维持 schema v2。
 
-## 1. 19 个注册工具完整矩阵与写权限边界
+## 1. 20 个注册工具完整矩阵与写权限边界
 
 | # | 工具 | 权限 | 参数白名单与单次硬上限 | 回滚通道 |
 | --- | --- | --- | --- | --- |
@@ -189,13 +191,13 @@
 | 10 | `generate_custom_report` | 先预览后确认 | `customInstruction ≤ 4000`；不推进日常简报时间点 | 删除已生成简报 + `createdReportId` |
 | 11 | `propose_local_cleanup` | 先预览后确认 | **单次 ≤ 2000 封**；`emailIds ≤ 5000`；`tags ≤ 300` | Dexie v10 短期回收快照 100% 恢复 + 对话增量回滚 |
 | 12 | `propose_prompt_update` | 先预览后确认 | `updates ≤ 10`；单阶段指令 ≤ 24000 字；剥离伪造围栏 | 恢复旧指令与首次整理引导 + `capturePrompts` / `captureBootstrap` |
-| 13 | `propose_event_chain_update` | 先预览后确认 | `operations ≤ 40`；单链 **100** 节点上限；写侧围栏净化 + 单事务原子提交 | 链、节点、项目、模式整体恢复 + 对话增量回滚 |
+| 13 | `propose_event_chain_update` | 先预览后确认 | `operations ≤ 40`；单链 **100** 节点上限；`delete_chains` 单次 ≤100 条；`batch_remove_nodes` 按节点/邮件/节点文字定位；合并仅在显式传入剔除字段时移除节点；写侧围栏净化 + 单事务原子提交 + `event_chain_suppressions` 防复活 | 链、节点、项目、模式与抑制标记整体恢复 + 对话增量回滚 |
 | 14 | `propose_locked_edits` | 先预览后确认 | `items ≤ 200`；逐项冻结修改前后审阅行；解锁保留当前值 | 卡片级撤销 + `captureProjects` / 邮件快照对话回滚 |
 | 15 | `propose_data_repair` | 先预览后确认 | 模式与范围白名单；`selected` 无选中直接拒绝 | CoW 流式增量快照 + `affectedEmailIds` 分块快照回滚 |
 | 16 | `propose_email_governance` | 先预览后确认 | `messages/items ≤ 500`；批量超限拒绝 | `affectedEmailIds` + `captureRadarDismissed` |
 | 17 | `propose_project_manage` | 先预览后确认 | `operations ≤ 20`；`bindings ≤ 500`；删除项目高风险确认并解绑事件链 | `captureProjects`（删除时含 `captureEventChains`） |
 | 18 | `propose_workspace_preferences` | 先预览后确认 | 主题/强调色/启动简报/忽略展示白名单；**物理拒绝 `autoApproveLockedEdits`** | `captureUiPrefs` |
-| 19 | `propose_workspace_maintenance` | 先预览后确认 | 移除 ≤500、全清 ≤2000；恢复前展示差异预览 | `captureTombstones` / `captureSyncRewinds` / `captureCheckpointPin` / 恢复前全量快照 |
+| 19 | `propose_workspace_maintenance` | 先预览后确认 | 移除 ≤500、全清 ≤2000；`delete_briefings` 支持按编号、按天数、保留最近 N 份，全量清空需显式声明；恢复前展示差异预览 | `captureTombstones` / `captureSyncRewinds` / `captureCheckpointPin` / `captureReports` / 恢复前全量快照 |
 
 ## 2. 状态变更回滚矩阵（13 个写工具全部双通道闭环）
 
@@ -244,6 +246,9 @@
 | `src/ui/copilot/lockedEditsReviewBus.ts`（新增） | `BroadcastChannel("ci.locked_edits_review")` + `localStorage` 事件兜底；构造独立标签页 URL 并在扩展内优先用 `messenger.tabs.create` 打开。 | `phase512Milestone2LockedEditsAndSecurity.test.tsx` |
 | `src/ui/services/cleanupRecycleService.ts`（新增） | Dexie v10 短期回收快照：清理前流式增量捕获邮件副本、提取项、锁定修改、正文、事件链、简报与同步留痕；提供按快照与按对话增量的全量恢复。 | `phase512Milestone2LockedEditsAndSecurity.test.tsx` |
 | `src/ui/state/radarStore.ts`（新增） | 首页高优雷达「已知晓」持久化状态，支持增删、替换、清空与订阅，供邮件治理工具与首页雷达实时联动。 | `phase512Milestone3AiReachability.test.tsx` |
+| `src/ui/copilot/copilotReplySanitizer.ts`（v1.0.1 新增） | 助手回复硬消毒：剥离 DSML/XML/JSON 工具调用残片、围栏标记与控制载荷，只保留自然语言正文。 | `tests/phase515CopilotChainsAndReachability.test.tsx` / `tests/phase515LiveDeepSeek25Gate.test.ts` |
+| `src/ui/services/radarSelector.ts`（v1.0.1 新增） | 首页高优雷达统一选取与读取：给 `read_radar`、口语排除式消警与首页雷达提供同一数据源，保证读取与执行一致。 | `tests/phase515CopilotChainsAndReachability.test.tsx` |
+| `src/ui/services/currentFilterResolver.ts`（v1.0.1 新增） | 统一解析「当前筛选结果」范围，供数据修复、邮件治理、锁定修改与本地清理复用，避免各工具各自扩大范围。 | `tests/phase515CopilotChainsAndReachability.test.tsx` |
 
 ### 5.2 新增测试
 
@@ -258,7 +263,7 @@
 - 系统提示词：`src/ui/copilot/copilotContext.ts` 补充「锁定修改」工作流与 5 大新能力路由准则，并澄清 `manuallyLocked` 语义。
 - 工具链路：`copilotTools.ts`、`copilotToolRunner.ts`、`copilotApply.ts`、`ToolConfirmCard.tsx`、`chatStore.ts`。
 - 服务与状态：`chatDeltaService.ts`、`dataRepairEngine.ts`、`eventChainService.ts`、`ignoreGate.ts`、`aiPipelineBridge.ts`、`runtime.ts`、`projectStore.ts`、`manualOverrideStore.ts`、`uiStore.ts`。
-- 存储：`src/core/store.ts`（Dexie v10、`cleanup_recycle_*` 表）、`src/types/*`、`src/index.ts`。
+- 存储：`src/core/store.ts`（Dexie v11、`cleanup_recycle_*` 与 `event_chain_suppressions` 表）、`src/types/*`、`src/index.ts`。
 - 性能：`src/core/bbrConcurrencyPool.ts`、`emailDehydrator.ts`、`engine.ts`、`llmClient.ts`、`runner.ts`、`runnerState.ts`、`writeBehindFlusher.ts`。
 - 界面与双语：`App.tsx`、`bootstrap.tsx`、`DataRepairSection.tsx`、`HighPriorityRadar.tsx`、`ManualOverrideDrawer.tsx`、`ProjectComparisonTable.tsx`、`DataCenterPage.tsx`、`SettingsPage.tsx`、`GeneralPrefsSection.tsx`、`src/i18n/uiCopilot*.ts` / `uiSettings*.ts` / `uiWorkspace*.ts`。
 ### 5.4 v0.1.15（Phase 5.13）增量清点
@@ -281,10 +286,25 @@
 
 ---
 
-# 附录：v1.0.0（Phase 5.14）版本与打包
+### 5.6 v1.0.1（Phase 5.15）增量清点
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.0`。
-- 打包产物：`clever-inbox-v1.0.0.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+| 文件 / 能力 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| 事件链批量硬删与防复活（`delete_chains` + `event_chain_suppressions`） | 按编号、模糊文字、自由链、项目、阶段与排除条件批量删除本地事件链，写入抑制标记，重算时同一条目不会自动复活；归档不再生成平行链。 | `tests/phase515CopilotChainsAndReachability.test.tsx` / `tests/phase515LiveDeepSeek25Gate.test.ts` |
+| 高优雷达读取与排除式消警（`read_radar`） | 统一读取活跃与已知晓提醒；`acknowledgeAllVisible` 配合 `excludeIds` / `excludeKeywords` 实现「除了某几类，其余全部已知晓」，确认卡同时展示将消警与将保留的条目。 | `tests/phase515CopilotChainsAndReachability.test.tsx` / `tests/phase515LiveDeepSeek25Gate.test.ts` |
+| 当前筛选集统一批量处理（`currentFilterResolver.ts` + `useCurrentFilter`） | 数据修复、邮件治理、锁定修改与本地清理对「当前筛选出来的邮件」使用同一范围解析，确认卡明确回显命中数量。 | `tests/phase515CopilotChainsAndReachability.test.tsx` / `tests/phase515LiveDeepSeek25Gate.test.ts` |
+| 历史简报读取与保留最近 N 份清理（`delete_briefings`） | 按编号、按天数或「只保留最近 N 份」清理历史简报；删除前完整保存简报正文与元数据，卡片撤销与对话回滚均可恢复。 | `tests/phase515CopilotChainsAndReachability.test.tsx` / `tests/phase515LiveDeepSeek25Gate.test.ts` |
+| 混合协议抢救解析与回复硬消毒（`parseFallbackToolCallsFromContent` / `sanitizeCopilotDisplayReply`） | 从 DSML、XML、JSON 混合脏响应中恢复工具调用与自然语言回复；渲染前剥离工具残片，聊天气泡只显示干净自然语言。 | `tests/phase515CopilotChainsAndReachability.test.tsx` |
+| 原生工具与自适应降级（`callCopilotLLM`） | 优先发送原生 `tools` 与 `tool_choice: "auto"`；端点以 400/422/501 拒绝时按端点记忆降级到 JSON 信封提示，不重复发送被拒形状。 | `tests/phase515CopilotChainsAndReachability.test.tsx` |
+| 统一偏好容错路由（`propose_workspace_preferences`） | 主题、强调色、启动简报、忽略展示等偏好经同一确认卡与同一别名归一逻辑处理，避免并行偏好工具产生分叉。 | `tests/phase515CopilotChainsAndReachability.test.tsx` |
+| 桌面真机场景闸门（26 个场景按需启用） | 在真实模型下逐场景验证删链零复活、合并剔杂、排除式消警、当前筛选修复、锁定修改、历史简报清理与完整撤销恢复；测试内不写临时文件。 | `tests/phase515LiveDeepSeek25Gate.test.ts` |
+
+---
+
+# 附录：v1.0.1（Phase 5.15）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.1`。
+- 打包产物：`clever-inbox-v1.0.1.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 

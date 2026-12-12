@@ -1,12 +1,12 @@
 import { MAX_EVENT_CHAIN_NODES, PROMPT_STAGE_IDS, inspectAndCleanStoreTags, isCanonicalEventStage, isEventChainNodeLimitError, normalizeTopicKey, sanitizeEditableDirective, sanitizeEmailTags, uiT } from "../../index";
-import type { CanonicalEventStage, EventChainRecord, EventNodeRecord, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig } from "../../index";
-import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store } from "../services/runtime";
+import type { CanonicalEventStage, EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, ExtractedItem, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig } from "../../index";
+import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, readLastReportTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store, writeLastReportTs } from "../services/runtime";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "../services/runtimeSupport";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
 import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/localCleanupEngine";
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
 import { applyEmailLockedModification, getEmailOverride, getOverridesSnapshot, pruneOrphanOverrides, releaseEmailLockedModification, type EmailLockedModificationChanges } from "../state/manualOverrideStore";
-import { uiActions } from "../state/uiStore";
+import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { acknowledgeRadarEntries, restoreRadarEntries } from "../state/radarStore";
 import { memoryActions, type MemoryNote } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, type TrackedProject } from "../state/projectStore";
@@ -114,13 +114,24 @@ async function applyReport(proposal: ToolProposal): Promise<Partial<ToolProposal
   };
   if (isRecord(proposal.payload["filters"])) params.filters = proposal.payload["filters"] as ReportFilters;
   const previousCheckpoint = getSavedReportCheckpointTs();
+  const previousLastReportTs = readLastReportTs();
+  const advanceDailyCheckpoint = proposal.payload["advanceDailyCheckpoint"] === true;
   const report = await runReportJob(params);
-  if (report !== null && report.checkpointEligible !== false) {
-    await store.reports.put({ ...report, checkpointEligible: false });
-    clearSavedReportCheckpointTs();
-    if (previousCheckpoint > 0) saveReportCheckpointTs(previousCheckpoint);
+  if (report !== null) {
+    if (advanceDailyCheckpoint) {
+      await store.reports.put({ ...report, checkpointEligible: true });
+      writeLastReportTs(report.coveredToTs > 0 ? report.coveredToTs : Date.now());
+    } else if (report.checkpointEligible !== false) {
+      await store.reports.put({ ...report, checkpointEligible: false });
+      clearSavedReportCheckpointTs();
+      if (previousCheckpoint > 0) saveReportCheckpointTs(previousCheckpoint);
+    }
   }
-  return { status: "applied", undoData: { reportId: report?.id ?? null }, resultNote: report?.id ?? "" };
+  return {
+    status: "applied",
+    undoData: { reportId: report?.id ?? null, ...(advanceDailyCheckpoint ? { previousLastReportTs } : {}) },
+    resultNote: report?.id ?? "",
+  };
 }
 function applyProjectTable(proposal: ToolProposal): Partial<ToolProposal> {
   const table = sanitizeOrganizeProjectTableArgs(proposal.payload);
@@ -340,6 +351,10 @@ async function applyEventChainUpdate(
   const operations = parseEventChainOperations(proposal.payload["operations"]);
   const previousChains: EventChainRecord[] = await store.event_chains.toArray();
   const previousNodes: EventNodeRecord[] = await store.event_nodes.toArray();
+  const previousSuppressions = await store.listEventChainSuppressions();
+  const previousSuppressedItemSnapshots = (await store.items.toArray())
+    .filter((item) => item.ext["chain_suppressed"] === true)
+    .map((item) => ({ itemId: item.id, prevChainSuppressed: true }));
   const previousProjects = getProjectsSnapshot();
   const previousConfig = await store.getConfig();
   if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
@@ -360,7 +375,7 @@ async function applyEventChainUpdate(
   try {
     await store.transaction(
       "rw",
-      [store.config, store.emails, store.items, store.event_chains, store.event_nodes],
+      [store.config, store.emails, store.items, store.event_chains, store.event_nodes, store.event_chain_suppressions],
       async () => {
   for (const operation of operations) {
     const action = asString(operation["action"]);
@@ -374,10 +389,12 @@ async function applyEventChainUpdate(
       continue;
     }
     if (action === "add_standalone_event") {
-      const title = asString(operation["title"]).trim();
+      const title = asString(operation["title"]).trim() || asString(operation["text"]).trim() || asString(operation["content"]).trim() || asString(operation["summary"]).trim() || asString(operation["description"]).trim();
       if (title.length === 0) continue;
+      const noteText = asString(operation["note"]).trim() || asString(operation["content"]).trim() || asString(operation["text"]).trim() || asString(operation["description"]).trim();
       const chainId = await resolveChainId(operation);
-      const stage = service.isEventChainStage(operation["canonicalStage"]) ? operation["canonicalStage"] as CanonicalEventStage : undefined;
+      const rawNodeStage = operation["canonicalStage"] ?? operation["stage"];
+      const stage = service.isEventChainStage(rawNodeStage) ? rawNodeStage as CanonicalEventStage : undefined;
       const occurredAtRaw = operation["occurredAt"];
       const occurredAt = typeof occurredAtRaw === "number" || typeof occurredAtRaw === "string" ? occurredAtRaw : undefined;
       const projectId = optionalProjectId(operation, "projectId");
@@ -387,7 +404,7 @@ async function applyEventChainUpdate(
         ...(asString(operation["chainTitle"]).trim().length > 0 ? { chainTitle: asString(operation["chainTitle"]).trim() } : {}),
         ...(projectId !== undefined ? { projectId } : {}),
         title,
-        ...(asString(operation["note"]).trim().length > 0 ? { note: asString(operation["note"]).trim() } : {}),
+        ...(noteText.length > 0 && noteText !== title ? { note: noteText } : {}),
         ...(occurredAt !== undefined ? { occurredAt } : {}),
         source: "copilot",
         ...(stage !== undefined ? { stageAfter: stage } : {}),
@@ -401,9 +418,10 @@ async function applyEventChainUpdate(
     if (action === "update_chain_status") {
       const chainId = await resolveChainId(operation);
       if (chainId === null) continue;
-      if (!service.isEventChainStage(operation["canonicalStage"])) continue;
+      const rawStatusStage = operation["canonicalStage"] ?? operation["stage"];
+      if (!service.isEventChainStage(rawStatusStage)) continue;
       await service.updateChainStatus(store, chainId, {
-        stage: operation["canonicalStage"] as CanonicalEventStage,
+        stage: rawStatusStage as CanonicalEventStage,
         ...(asString(operation["statusLabel"]).trim().length > 0 ? { statusLabel: asString(operation["statusLabel"]).trim() } : {}),
         ...(typeof operation["residualNote"] === "string" ? { residualNote: operation["residualNote"] } : {}),
         outputLanguage: language,
@@ -427,7 +445,8 @@ async function applyEventChainUpdate(
       continue;
     }
     if (action === "create_chain") {
-      const stage = service.isEventChainStage(operation["canonicalStage"]) ? operation["canonicalStage"] as CanonicalEventStage : undefined;
+      const rawNodeStage = operation["canonicalStage"] ?? operation["stage"];
+      const stage = service.isEventChainStage(rawNodeStage) ? rawNodeStage as CanonicalEventStage : undefined;
       const projectId = optionalProjectId(operation, "projectId");
       const color = asString(operation["color"]).trim();
       const seedEmailId = asString(operation["seedEmailId"]).trim();
@@ -492,8 +511,12 @@ async function applyEventChainUpdate(
     if (action === "merge_chains") {
       const sourceId = asString(operation["sourceChainId"]).trim();
       const sourceIds = stringList(operation["sourceChainIds"]);
-      const targetId = asString(operation["targetChainId"]).trim();
+      const targetId = asString(operation["targetChainId"]).trim() || asString(operation["chainId"]).trim();
       const mergedTitle = asString(operation["mergedTitle"]).trim() || undefined;
+      const aliasSources = [...stringList(operation["chainIds"]), ...stringList(operation["sourceIds"]), ...stringList(operation["mergeChainIds"])];
+      for (const alias of aliasSources) {
+        if (alias !== targetId && !sourceIds.includes(alias)) sourceIds.push(alias);
+      }
       if (targetId.length === 0) continue;
       if (sourceIds.length > 0) {
         await service.mergeMultipleEventChains(store, sourceIds, targetId, mergedTitle);
@@ -558,6 +581,30 @@ async function applyEventChainUpdate(
       applied += 1;
       continue;
     }
+    if (action === "delete_chains") {
+      const chainIds = stringList(operation["resolvedChainIds"]);
+      if (chainIds.length === 0) continue;
+      await service.deleteEventChains(store, chainIds);
+      applied += chainIds.length;
+      continue;
+    }
+    if (action === "batch_remove_nodes") {
+      const targetChainId = asString(operation["chainId"]).trim();
+      const nodeIds = stringList(operation["nodeIds"]);
+      if (nodeIds.length === 0) continue;
+      const chain = targetChainId.length > 0 ? await store.event_chains.get(targetChainId) : undefined;
+      if (chain !== undefined) {
+        const chainNodeIds = new Set((await store.listEventNodes(targetChainId)).map((node) => node.id));
+        if (nodeIds.every((nodeId) => chainNodeIds.has(nodeId))) {
+          await service.batchRemoveNodesFromChain(store, targetChainId, nodeIds);
+          applied += 1;
+          continue;
+        }
+      }
+      for (const nodeId of nodeIds) await service.removeNodeFromChain(store, nodeId);
+      applied += 1;
+      continue;
+    }
     if (action === "split_chain") {
       const sourceChainId = asString(operation["sourceChainId"]).trim() || asString(operation["chainId"]).trim();
       if (sourceChainId.length === 0) continue;
@@ -613,6 +660,8 @@ async function applyEventChainUpdate(
     undoData: {
       previousEventChainsJson: JSON.stringify(previousChains),
       previousEventNodesJson: JSON.stringify(previousNodes),
+      previousEventChainSuppressionsJson: JSON.stringify(previousSuppressions),
+      previousSuppressedItemSnapshots,
       previousProjects,
       previousRulesConfig: previousConfig,
     },
@@ -794,9 +843,22 @@ async function applyWorkspacePreferences(
   locale: LocaleCode,
   options: ApplyProposalOptions,
 ): Promise<Partial<ToolProposal>> {
-  const rawChanges = proposal.payload["changes"];
+  const payload = proposal.payload;
+  const rawChanges = payload["changes"];
   const changes = Array.isArray(rawChanges) ? rawChanges.filter((entry): entry is Record<string, unknown> => isRecord(entry)) : [];
-  if (changes.length === 0) return { resultNote: uiT(locale, "tool.preferenceNoChange") };
+  const uiChanges = isRecord(payload["uiChanges"]) ? payload["uiChanges"] : {};
+  const configChanges = isRecord(payload["configChanges"]) ? payload["configChanges"] : {};
+  if (changes.length === 0 && Object.keys(uiChanges).length === 0 && Object.keys(configChanges).length === 0) {
+    return { resultNote: uiT(locale, "tool.preferenceNoChange") };
+  }
+  const ui = getUiSnapshot();
+  const previousUiPrefs = {
+    theme: ui.theme,
+    accentColor: ui.accentColor,
+    autoReportOnStartup: ui.autoReportOnStartup,
+    ignoredDisplayMode: ui.ignoredDisplayMode,
+  };
+  const previousGlobalConfig = await store.getConfig();
   let deltaId: string | null = null;
   if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
     deltaId = await recordProposalDelta({
@@ -804,36 +866,41 @@ async function applyWorkspacePreferences(
       turnId: options.turnId,
       label: "Apply workspace preferences",
       captureUiPrefs: true,
+      captureConfig: true,
     });
   }
   let applied = 0;
-  for (const change of changes) {
-    const key = asString(change["key"]);
-    const after = asString(change["after"]);
-    if (key === "theme" && (after === "light" || after === "dark" || after === "system")) {
-      uiActions.setTheme(after);
-      applied += 1;
-      continue;
-    }
-    if (key === "accentColor" && after.length > 0) {
-      uiActions.setAccentColor(after);
-      applied += 1;
-      continue;
-    }
-    if (key === "autoReportOnStartup") {
-      uiActions.setAutoReportOnStartup(after === "true");
-      applied += 1;
-      continue;
-    }
-    if (key === "ignoredDisplayMode" && (after === "collapsed" || after === "hidden")) {
-      uiActions.setIgnoredDisplayMode(after);
-      applied += 1;
-    }
+  const theme = asString(uiChanges["theme"]);
+  if (theme === "light" || theme === "dark" || theme === "system") {
+    uiActions.setTheme(theme);
+    applied += 1;
+  }
+  const accent = asString(uiChanges["accentColor"]);
+  if (accent.length > 0) {
+    uiActions.setAccentColor(accent);
+    applied += 1;
+  }
+  const autoStartup = uiChanges["autoReportOnStartup"];
+  if (typeof autoStartup === "boolean") {
+    uiActions.setAutoReportOnStartup(autoStartup);
+    applied += 1;
+  }
+  const ignoredMode = asString(uiChanges["ignoredDisplayMode"]);
+  if (ignoredMode === "collapsed" || ignoredMode === "hidden") {
+    uiActions.setIgnoredDisplayMode(ignoredMode);
+    applied += 1;
+  }
+  if (Object.keys(configChanges).length > 0) {
+    const nextConfig = { ...previousGlobalConfig, global: { ...previousGlobalConfig.global, ...configChanges } } as RulesConfig;
+    await store.config.put({ key: "active", config: nextConfig, updatedAt: Date.now() });
+    applied += 1;
   }
   return {
     status: "applied",
     undoData: {
       ...(deltaId !== null ? { deltaId } : {}),
+      previousUiPrefs,
+      previousGlobalConfig,
       changes: changes.map((change) => ({ key: asString(change["key"]), before: asString(change["before"]), after: asString(change["after"]) })),
       applied,
     },
@@ -938,6 +1005,37 @@ async function applyWorkspaceMaintenance(
       resultNote: uiT(locale, "tool.maintenanceRestored"),
     };
   }
+  if (action === "delete_briefings") {
+    const reportIds = stringList(proposal.payload["reportIds"]);
+    if (reportIds.length === 0) return { resultNote: uiT(locale, "tool.maintenanceEmpty") };
+    const allReports = await store.reports.toArray();
+    const targetSet = new Set(reportIds);
+    const deletedReports = allReports.filter((report) => targetSet.has(report.id));
+    if (deletedReports.length === 0) return { resultNote: uiT(locale, "tool.maintenanceEmpty") };
+    const clearLastReportCheckpoint = proposal.payload["clearLastReportCheckpoint"] === true;
+    const previousLastReportTs = readLastReportTs();
+    let deltaId: string | null = null;
+    if (canRecord) {
+      deltaId = await recordProposalDelta({
+        sessionId: options.sessionId as string,
+        turnId: options.turnId as string,
+        label: "Delete historical briefings",
+        captureReports: true,
+      });
+    }
+    await store.reports.bulkDelete(deletedReports.map((report) => report.id));
+    if (clearLastReportCheckpoint) writeLastReportTs(0);
+    return {
+      status: "applied",
+      undoData: {
+        ...(deltaId !== null ? { deltaId } : {}),
+        deletedReports,
+        deletedCount: deletedReports.length,
+        ...(clearLastReportCheckpoint ? { clearedLastReportCheckpoint: true, previousLastReportTs } : {}),
+      },
+      resultNote: uiT(locale, "tool.maintenanceBriefingsDeleted", { count: deletedReports.length }),
+    };
+  }
   return { resultNote: uiT(locale, "tool.maintenanceUnsupported") };
 }
 
@@ -949,7 +1047,7 @@ async function applyDataRepair(
   const mode = proposal.mode ?? "smart_layered_audit";
   const range = proposal.range ?? "30d";
   const { planDataRepairCandidates, resumeDataRepairJob, runDataRepairJob } = await import("../services/dataRepairEngine");
-  const scopeRange = range === "selected" ? "all" : range;
+  const scopeRange = range === "selected" || range === "filtered" ? "all" : range;
   const overwriteManualLocks = proposal.overwriteManualLocks === true;
   const deltaInputBase = options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined
     ? { sessionId: options.sessionId, turnId: options.turnId }
@@ -1268,17 +1366,42 @@ export async function applyProposal(
         ? [...options.selectedOpIndices]
         : numberArray(proposal.payload["selectedOpIndices"]);
       const rerunIds = options.rerun === undefined ? [] : unlockedIds(options.rerun.emailIds);
+      const rawUiChanges = proposal.payload["uiPrefChanges"];
+      const uiPrefChanges = Array.isArray(rawUiChanges) ? rawUiChanges.filter((entry): entry is Record<string, unknown> => isRecord(entry)) : [];
       if (canRecord) {
         await recordProposalDelta({
           sessionId: sessionId as string,
           turnId: turnId as string,
           label: "Apply rule patch",
           captureRulesConfig: true,
+          ...(uiPrefChanges.length > 0 ? { captureUiPrefs: true } : {}),
           ...(rerunIds.length > 0 ? { affectedEmailIds: rerunIds, captureEventChains: true } : {}),
         });
       }
       const applied = await applyRulePatch(proposal, selectedIndices, options.rerun);
-      patch(applied.proposalPatch);
+      let proposalPatch: Partial<ToolProposal> = applied.proposalPatch;
+      if (uiPrefChanges.length > 0) {
+        const ui = getUiSnapshot();
+        const previousUiPrefs = {
+          theme: ui.theme,
+          accentColor: ui.accentColor,
+          autoReportOnStartup: ui.autoReportOnStartup,
+          ignoredDisplayMode: ui.ignoredDisplayMode,
+        };
+        for (const change of uiPrefChanges) {
+          const key = asString(change["key"]);
+          const after = asString(change["after"]);
+          if (key === "theme" && (after === "light" || after === "dark" || after === "system")) uiActions.setTheme(after);
+          else if (key === "accentColor" && after.length > 0) uiActions.setAccentColor(after);
+          else if (key === "autoReportOnStartup") uiActions.setAutoReportOnStartup(after === "true");
+          else if (key === "ignoredDisplayMode" && (after === "collapsed" || after === "hidden")) uiActions.setIgnoredDisplayMode(after);
+        }
+        proposalPatch = {
+          ...proposalPatch,
+          undoData: { ...(proposalPatch.undoData ?? {}), previousUiPrefs },
+        };
+      }
+      patch(proposalPatch);
       if (applied.rerunIds.length > 0) {
         const started = await runRerunJob([...applied.rerunIds]);
         const suffix = started
@@ -1368,10 +1491,36 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
     } else if (proposal.kind === "event_chain_update" || proposal.tool === "propose_event_chain_update") {
       const chainsJson = asString(proposal.undoData?.["previousEventChainsJson"]);
       const nodesJson = asString(proposal.undoData?.["previousEventNodesJson"]);
+      const suppressionsJson = asString(proposal.undoData?.["previousEventChainSuppressionsJson"]);
       if (chainsJson.length > 0 && nodesJson.length > 0) {
         const chains = JSON.parse(chainsJson) as EventChainRecord[];
         const nodes = JSON.parse(nodesJson) as EventNodeRecord[];
-        await store.replaceAllEventChainsAndNodes(chains, nodes);
+        const suppressions = suppressionsJson.length > 0 ? JSON.parse(suppressionsJson) as EventChainSuppressionRecord[] : undefined;
+        await store.replaceAllEventChainsAndNodes(chains, nodes, suppressions);
+        const snapshotsRaw = proposal.undoData?.["previousSuppressedItemSnapshots"];
+        const capturedTrue = new Set<string>();
+        if (Array.isArray(snapshotsRaw)) {
+          for (const entry of snapshotsRaw) {
+            if (isRecord(entry) && entry["prevChainSuppressed"] === true && typeof entry["itemId"] === "string") capturedTrue.add(entry["itemId"]);
+          }
+        }
+        const restoredEmailIds = new Set<string>();
+        for (const chain of chains) for (const emailId of chain.boundEmailIds) restoredEmailIds.add(emailId);
+        for (const node of nodes) if (node.emailId !== null) restoredEmailIds.add(node.emailId);
+        if (restoredEmailIds.size > 0) {
+          const items = await store.items.where("emailId").anyOf([...restoredEmailIds]).toArray();
+          const toPut: ExtractedItem[] = [];
+          for (const item of items) {
+            const shouldBeSuppressed = capturedTrue.has(item.id);
+            const isSuppressed = item.ext["chain_suppressed"] === true;
+            if (shouldBeSuppressed === isSuppressed) continue;
+            const ext = { ...item.ext };
+            if (shouldBeSuppressed) ext["chain_suppressed"] = true;
+            else delete ext["chain_suppressed"];
+            toPut.push({ ...item, ext });
+          }
+          if (toPut.length > 0) await store.items.bulkPut(toPut);
+        }
       }
       const previousProjects = proposal.undoData?.["previousProjects"];
       if (Array.isArray(previousProjects)) projectActions.replaceAllProjects(previousProjects);
@@ -1392,17 +1541,43 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       }
     } else if (proposal.kind === "workspace_preferences" || proposal.tool === "propose_workspace_preferences") {
       const deltaId = asString(proposal.undoData?.["deltaId"]);
-      if (deltaId.length > 0) await revertChatDeltaById(deltaId);
+      if (deltaId.length > 0) {
+        await revertChatDeltaById(deltaId);
+      } else {
+        const previousUiPrefs = proposal.undoData?.["previousUiPrefs"];
+        if (isRecord(previousUiPrefs)) {
+          const theme = asString(previousUiPrefs["theme"]);
+          if (theme === "light" || theme === "dark" || theme === "system") uiActions.setTheme(theme);
+          const accent = asString(previousUiPrefs["accentColor"]);
+          if (accent.length > 0) uiActions.setAccentColor(accent);
+          const auto = previousUiPrefs["autoReportOnStartup"];
+          if (typeof auto === "boolean") uiActions.setAutoReportOnStartup(auto);
+          const mode = asString(previousUiPrefs["ignoredDisplayMode"]);
+          if (mode === "collapsed" || mode === "hidden") uiActions.setIgnoredDisplayMode(mode);
+        }
+        const previousGlobalConfig = proposal.undoData?.["previousGlobalConfig"];
+        if (isRecord(previousGlobalConfig)) {
+          await store.config.put({ key: "active", config: previousGlobalConfig as unknown as RulesConfig, updatedAt: Date.now() });
+        }
+      }
     } else if (proposal.kind === "workspace_maintenance" || proposal.tool === "propose_workspace_maintenance") {
       const deltaId = asString(proposal.undoData?.["deltaId"]);
       if (deltaId.length > 0) {
         await revertChatDeltaById(deltaId);
       } else {
+        const deletedReports = proposal.undoData?.["deletedReports"];
+        if (Array.isArray(deletedReports) && deletedReports.length > 0) {
+          await store.reports.bulkPut([...deletedReports]);
+        }
         const checkpointId = asString(proposal.undoData?.["checkpointId"]);
         const previousPinned = proposal.undoData?.["previousPinned"];
         if (checkpointId.length > 0 && typeof previousPinned === "boolean") {
           await store.setCheckpointPinned(checkpointId, previousPinned);
         }
+      }
+      if (proposal.undoData?.["clearedLastReportCheckpoint"] === true) {
+        const previousLastReportTs = proposal.undoData?.["previousLastReportTs"];
+        if (typeof previousLastReportTs === "number") writeLastReportTs(previousLastReportTs);
       }
     } else if (proposal.kind === "data_repair" || proposal.tool === "propose_data_repair") {
       const undoData = proposal.undoData ?? {};
@@ -1422,6 +1597,17 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
     } else if (proposal.tool === "propose_rule_patch") {
       const snapshotId = asNumber(proposal.undoData?.["snapshotId"]);
       if (snapshotId !== null) await store.rollbackToSnapshot(snapshotId);
+      const previousUiPrefs = proposal.undoData?.["previousUiPrefs"];
+      if (isRecord(previousUiPrefs)) {
+        const theme = asString(previousUiPrefs["theme"]);
+        if (theme === "light" || theme === "dark" || theme === "system") uiActions.setTheme(theme);
+        const accent = asString(previousUiPrefs["accentColor"]);
+        if (accent.length > 0) uiActions.setAccentColor(accent);
+        const auto = previousUiPrefs["autoReportOnStartup"];
+        if (typeof auto === "boolean") uiActions.setAutoReportOnStartup(auto);
+        const mode = asString(previousUiPrefs["ignoredDisplayMode"]);
+        if (mode === "collapsed" || mode === "hidden") uiActions.setIgnoredDisplayMode(mode);
+      }
     } else if (proposal.tool === "write_memory") {
       const noteId = asString(proposal.undoData?.["noteId"]);
       const previous = proposal.undoData?.["previousNote"];
@@ -1438,6 +1624,8 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
     } else if (proposal.tool === "generate_custom_report") {
       const reportId = asString(proposal.undoData?.["reportId"]);
       if (reportId.length > 0) await store.reports.delete(reportId);
+      const previousLastReportTs = proposal.undoData?.["previousLastReportTs"];
+      if (typeof previousLastReportTs === "number") writeLastReportTs(previousLastReportTs);
     } else if (proposal.kind === "locked_edits" || proposal.tool === "propose_locked_edits") {
       const deltaId = asString(proposal.undoData?.["deltaId"]);
       if (deltaId.length > 0) await revertChatDeltaById(deltaId);

@@ -119,6 +119,16 @@ export interface EventChainRecord {
   updatedAt: number;
 }
 
+export interface EventChainSuppressionRecord {
+  id: string;
+  projectId: string | null;
+  topicKey: string;
+  titleStem?: string;
+  suppressedUpToTimestamp: number;
+  suppressedEmailIds: string[];
+  updatedAt: number;
+}
+
 export interface EventNodeRecord {
   id: string;
   chainId: string;

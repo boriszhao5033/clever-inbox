@@ -3,7 +3,7 @@ import type { LocaleCode, SlotName } from "../../index";
 import { DEMO_ENDPOINT_URL } from "./demoResponder";
 import { queries } from "./runtime";
 
-export { invokeCopilotSlot as callSlotText } from "./runtime";
+export { invokeCopilotLLM as callSlotCopilot, invokeCopilotSlot as callSlotText } from "./runtime";
 
 export const MEMORY_ATTRIBUTION_RULE =
   "Memory attribution (hard rule): whenever a memory note influences a decision, suggestion, or scope restriction, explicitly cite that note's exact title in the reply, for example: 'According to the memory note \"<title>\" ...'. Cite every note that applies; never omit this attribution.";

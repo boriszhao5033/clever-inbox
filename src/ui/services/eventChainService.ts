@@ -15,6 +15,7 @@ import type {
   EventChainGenerationMode,
   EventChainRecord,
   EventChainSortMode,
+  EventChainSuppressionRecord,
   EventNodeRecord,
   ExtractedItem,
   StoredEmail,
@@ -365,6 +366,43 @@ function canonicalChainsMatch(candidate: Candidate, chain: EventChainRecord): bo
   return false;
 }
 
+function findSimilarArchivedChain(
+  archived: readonly EventChainRecord[],
+  candidate: Candidate,
+): EventChainRecord | undefined {
+  const candidateTokens = affairTokens(`${candidate.topicKey} ${candidate.chainTitle}`);
+  let best: EventChainRecord | undefined;
+  let bestScore = 0;
+  for (const chain of archived) {
+    if (chain.projectId !== candidate.projectId && chain.projectId !== null) continue;
+    if (chain.topicKey === candidate.topicKey) return chain;
+    const chainTokens = affairTokens(`${chain.topicKey} ${chain.title}`);
+    const shared = sharedTokenCount(candidateTokens, chainTokens);
+    if (shared >= 2 && shared > bestScore) { best = chain; bestScore = shared; }
+  }
+  return best;
+}
+
+function suppressionTopicMatches(suppression: EventChainSuppressionRecord, candidate: Candidate): boolean {
+  const candidateTokens = affairTokens(`${candidate.topicKey} ${candidate.chainTitle}`);
+  if (suppression.topicKey === candidate.topicKey) return true;
+  if (sharedTokenCount(affairTokens(suppression.topicKey), candidateTokens) >= 2) return true;
+  if (suppression.titleStem !== undefined && suppression.titleStem.trim().length > 0) {
+    return sharedTokenCount(affairTokens(suppression.titleStem), candidateTokens) >= 2;
+  }
+  return false;
+}
+
+function candidateSuppressedByRecord(candidate: Candidate, suppression: EventChainSuppressionRecord): boolean {
+  if (candidate.email.receivedAt > suppression.suppressedUpToTimestamp) return false;
+  if (suppression.projectId !== candidate.projectId && suppression.projectId !== null) return false;
+  return suppressionTopicMatches(suppression, candidate);
+}
+
+function buildSuppressionId(projectId: string | null, topicKey: string, fallbackChainId: string): string {
+  return topicKey.trim().length > 0 ? `${projectId ?? "__free__"}::${topicKey}` : `chain::${fallbackChainId}`;
+}
+
 function buildCandidates(
   emails: readonly StoredEmail[],
   itemsByEmail: ReadonlyMap<string, readonly ExtractedItem[]>,
@@ -677,7 +715,9 @@ async function reconcileEventChainsBody(
   }
 
   const allChains = await store.listEventChains({ includeArchived: true });
+  const suppressions = await store.listEventChainSuppressions();
   const chains = allChains.filter((chain) => chain.isArchived !== true);
+  const archivedChains = allChains.filter((chain) => chain.isArchived === true);
   const chainById = new Map(chains.map((chain) => [chain.id, chain] as const));
   const chainByKey = new Map<string, EventChainRecord>();
   for (const chain of chains) chainByKey.set(chainKey(chain.projectId, chain.topicKey), chain);
@@ -686,6 +726,17 @@ async function reconcileEventChainsBody(
     for (const emailId of chain.boundEmailIds) {
       if (!boundChainByEmail.has(emailId)) boundChainByEmail.set(emailId, chain);
     }
+  }
+  const archivedEmailIds = new Set<string>();
+  const archivedByKey = new Map<string, EventChainRecord>();
+  for (const chain of archivedChains) {
+    for (const emailId of chain.boundEmailIds) archivedEmailIds.add(emailId);
+    for (const emailId of chain.unboundEmailIds) archivedEmailIds.add(emailId);
+    archivedByKey.set(chainKey(chain.projectId, chain.topicKey), chain);
+  }
+  const suppressedEmailIds = new Set<string>();
+  for (const suppression of suppressions) {
+    for (const emailId of suppression.suppressedEmailIds) suppressedEmailIds.add(emailId);
   }
 
   const candidates = buildCandidates(emails, itemsByEmail, projectByEmail, outputLanguage, nowMs);
@@ -717,17 +768,23 @@ async function reconcileEventChainsBody(
       assignments.push({ candidate, chain: bound });
       continue;
     }
+    if (archivedEmailIds.has(candidate.email.id)) continue;
     const noise = isAutoChainNoiseCandidate(candidate.email, candidate.item);
     if (noise && candidate.projectId === null) continue;
+    const explicitlySuppressed = candidate.item.ext["chain_suppressed"] === true
+      || suppressedEmailIds.has(candidate.email.id)
+      || suppressions.some((suppression) => candidateSuppressedByRecord(candidate, suppression));
     const key = chainKey(candidate.projectId, candidate.topicKey);
     const exact = chainByKey.get(key);
     if (exact !== undefined) {
+      if (explicitlySuppressed) continue;
       if (exact.unboundEmailIds.includes(candidate.email.id)) continue;
       assignments.push({ candidate, chain: exact });
       continue;
     }
     const canonical = findCanonical(candidate);
     if (canonical !== undefined) {
+      if (explicitlySuppressed) continue;
       healProject(candidate, canonical);
       if (canonical.id.startsWith("__pending_")) {
         const group = virtualGroups.get(canonical.id);
@@ -739,6 +796,9 @@ async function reconcileEventChainsBody(
       continue;
     }
     if (mode === "update_only") continue;
+    if (explicitlySuppressed) continue;
+    const archivedMatch = archivedByKey.get(key) ?? findSimilarArchivedChain(archivedChains, candidate);
+    if (archivedMatch !== undefined && candidate.occurredAt <= Math.max(archivedMatch.updatedAt, archivedMatch.lastActivityAt)) continue;
     const virtual = freshChain({
       topicKey: candidate.topicKey,
       title: candidate.chainTitle,
@@ -1337,6 +1397,7 @@ export async function bindEmailsToChain(
   }
   chain.updatedAt = now;
   await store.putEventChain(chain);
+  await clearChainSuppressionForEmails(store, ids);
   return chain;
 }
 
@@ -1642,6 +1703,7 @@ export async function createChainFromEmail(
   chain.lastActivityAt = emails.reduce((max, email) => Math.max(max, email.receivedAt), 0) || chain.lastActivityAt;
   chain.updatedAt = Date.now();
   await store.putEventChain(chain);
+  await clearChainSuppressionForEmails(store, boundEmailIds, { projectId: chain.projectId, topicKey: chain.topicKey });
   return { chain, boundCount: boundEmailIds.length };
 }
 
@@ -1738,3 +1800,298 @@ export async function cleanJunkEventChains(
   }
   return { removedChainCount, removedNodeCount };
 }
+
+export interface DeletedEventChainsSnapshot {
+  deletedChains: EventChainRecord[];
+  deletedNodes: EventNodeRecord[];
+  previousSuppressions: EventChainSuppressionRecord[];
+  addedSuppressionIds: string[];
+  affectedItemFlags: Array<{ itemId: string; prevChainSuppressed: boolean }>;
+}
+
+export interface BatchRemoveNodesResult {
+  removedNodeCount: number;
+  unboundEmailIds: string[];
+  chainAutoDeleted: boolean;
+  deletedSnapshot?: DeletedEventChainsSnapshot;
+}
+
+function mergeUniqueStrings(...lists: ReadonlyArray<readonly string[]>): string[] {
+  const output: string[] = [];
+  const seen = new Set<string>();
+  for (const list of lists) {
+    for (const value of list) {
+      if (typeof value !== "string" || value.trim().length === 0 || seen.has(value)) continue;
+      seen.add(value);
+      output.push(value);
+    }
+  }
+  return output;
+}
+
+async function markItemsChainSuppressed(
+  store: CleverInboxStore,
+  emailIds: readonly string[],
+): Promise<Array<{ itemId: string; prevChainSuppressed: boolean }>> {
+  if (emailIds.length === 0) return [];
+  const items = await store.items.where("emailId").anyOf([...emailIds]).toArray();
+  const affected: Array<{ itemId: string; prevChainSuppressed: boolean }> = [];
+  const toPut: ExtractedItem[] = [];
+  for (const item of items) {
+    const prev = item.ext["chain_suppressed"] === true;
+    affected.push({ itemId: item.id, prevChainSuppressed: prev });
+    if (!prev) toPut.push({ ...item, ext: { ...item.ext, chain_suppressed: true } });
+  }
+  if (toPut.length > 0) await store.items.bulkPut(toPut);
+  return affected;
+}
+
+export async function deleteEventChains(
+  store: CleverInboxStore,
+  chainIds: readonly string[],
+): Promise<DeletedEventChainsSnapshot> {
+  const ids = mergeUniqueStrings(chainIds);
+  const empty: DeletedEventChainsSnapshot = {
+    deletedChains: [],
+    deletedNodes: [],
+    previousSuppressions: [],
+    addedSuppressionIds: [],
+    affectedItemFlags: [],
+  };
+  if (ids.length === 0) return empty;
+  const now = Date.now();
+  let snapshot = empty;
+  await store.transaction(
+    "rw",
+    [store.event_chains, store.event_nodes, store.event_chain_suppressions, store.items, store.emails],
+    async () => {
+      const chainRows = await store.event_chains.bulkGet(ids);
+      const foundChains = chainRows.filter((row): row is EventChainRecord => row !== undefined);
+      if (foundChains.length === 0) return;
+      const foundIds = foundChains.map((chain) => chain.id);
+      const foundIdSet = new Set(foundIds);
+      const allNodes = await store.event_nodes.toArray();
+      const deletedNodes = allNodes.filter((node) => foundIdSet.has(node.chainId));
+      const emailIdSet = new Set<string>();
+      for (const chain of foundChains) for (const emailId of chain.boundEmailIds) emailIdSet.add(emailId);
+      for (const node of deletedNodes) if (node.emailId !== null) emailIdSet.add(node.emailId);
+      const emailIds = [...emailIdSet];
+      const emailRows = emailIds.length > 0 ? await store.emails.bulkGet(emailIds) : [];
+      let maxReceivedAt = 0;
+      for (const email of emailRows) {
+        if (email !== undefined && email.receivedAt > maxReceivedAt) maxReceivedAt = email.receivedAt;
+      }
+      const pending = new Map<string, EventChainSuppressionRecord>();
+      const previousSuppressions: EventChainSuppressionRecord[] = [];
+      const addedSuppressionIds: string[] = [];
+      for (const chain of foundChains) {
+        const suppressionId = buildSuppressionId(chain.projectId, chain.topicKey, chain.id);
+        const existing = await store.event_chain_suppressions.get(suppressionId);
+        if (existing !== undefined) {
+          if (!previousSuppressions.some((row) => row.id === suppressionId)) {
+            previousSuppressions.push({ ...existing, suppressedEmailIds: [...existing.suppressedEmailIds] });
+          }
+        } else if (!addedSuppressionIds.includes(suppressionId)) {
+          addedSuppressionIds.push(suppressionId);
+        }
+        const chainEmailIds: string[] = [...chain.boundEmailIds];
+        for (const node of deletedNodes) {
+          if (node.chainId === chain.id && node.emailId !== null) chainEmailIds.push(node.emailId);
+        }
+        const merged = pending.get(suppressionId);
+        const previousEmailIds = merged?.suppressedEmailIds ?? existing?.suppressedEmailIds ?? [];
+        const suppressedEmailIds = mergeUniqueStrings(previousEmailIds, chainEmailIds);
+        const suppressedUpToTimestamp = Math.max(
+          now,
+          maxReceivedAt,
+          chain.lastActivityAt,
+          merged?.suppressedUpToTimestamp ?? 0,
+        );
+        pending.set(suppressionId, {
+          id: suppressionId,
+          projectId: chain.projectId,
+          topicKey: chain.topicKey,
+          titleStem: normalizeTopicKey(chain.title) || chain.topicKey,
+          suppressedUpToTimestamp,
+          suppressedEmailIds,
+          updatedAt: now,
+        });
+      }
+      const affectedItemFlags = await markItemsChainSuppressed(store, emailIds);
+      await store.putEventChainSuppressions([...pending.values()]);
+      if (deletedNodes.length > 0) await store.event_nodes.bulkDelete(deletedNodes.map((node) => node.id));
+      await store.event_chains.bulkDelete(foundIds);
+      snapshot = {
+        deletedChains: foundChains,
+        deletedNodes,
+        previousSuppressions,
+        addedSuppressionIds,
+        affectedItemFlags,
+      };
+    },
+  );
+  return snapshot;
+}
+
+export async function restoreDeletedEventChains(
+  store: CleverInboxStore,
+  snapshot: DeletedEventChainsSnapshot,
+): Promise<void> {
+  await store.transaction(
+    "rw",
+    [store.event_chains, store.event_nodes, store.event_chain_suppressions, store.items],
+    async () => {
+      if (snapshot.deletedChains.length > 0) await store.event_chains.bulkPut([...snapshot.deletedChains]);
+      if (snapshot.deletedNodes.length > 0) await store.event_nodes.bulkPut([...snapshot.deletedNodes]);
+      if (snapshot.addedSuppressionIds.length > 0) {
+        await store.deleteEventChainSuppressions(snapshot.addedSuppressionIds);
+      }
+      if (snapshot.previousSuppressions.length > 0) {
+        await store.putEventChainSuppressions(snapshot.previousSuppressions);
+      }
+      if (snapshot.affectedItemFlags.length > 0) {
+        const itemIds = snapshot.affectedItemFlags.map((flag) => flag.itemId);
+        const rows = await store.items.bulkGet(itemIds);
+        const toPut: ExtractedItem[] = [];
+        for (let index = 0; index < snapshot.affectedItemFlags.length; index += 1) {
+          const flag = snapshot.affectedItemFlags[index];
+          const row = rows[index];
+          if (flag === undefined || row === undefined) continue;
+          const ext = { ...row.ext };
+          if (flag.prevChainSuppressed) ext["chain_suppressed"] = true;
+          else delete ext["chain_suppressed"];
+          toPut.push({ ...row, ext });
+        }
+        if (toPut.length > 0) await store.items.bulkPut(toPut);
+      }
+    },
+  );
+}
+
+export async function batchRemoveNodesFromChain(
+  store: CleverInboxStore,
+  chainId: string,
+  nodeIds: readonly string[],
+): Promise<BatchRemoveNodesResult> {
+  const nodeIdSet = new Set(mergeUniqueStrings(nodeIds));
+  const now = Date.now();
+  let result: BatchRemoveNodesResult = { removedNodeCount: 0, unboundEmailIds: [], chainAutoDeleted: false };
+  if (nodeIdSet.size === 0) return result;
+  await store.transaction(
+    "rw",
+    [store.event_chains, store.event_nodes, store.event_chain_suppressions, store.items, store.emails],
+    async () => {
+      const chain = await store.event_chains.get(chainId);
+      if (chain === undefined) return;
+      const allNodes = await store.event_nodes.where("chainId").equals(chainId).toArray();
+      const removed = allNodes.filter((node) => nodeIdSet.has(node.id));
+      if (removed.length === 0) return;
+      const removedNodeIds = new Set(removed.map((node) => node.id));
+      const remaining = allNodes.filter((node) => !removedNodeIds.has(node.id));
+      const removedEmailIds = mergeUniqueStrings(
+        removed.filter((node) => node.emailId !== null).map((node) => node.emailId as string),
+      );
+      const remainingEmailIds = new Set(
+        remaining.filter((node) => node.emailId !== null).map((node) => node.emailId as string),
+      );
+      if (remaining.length === 0 && chain.isManualChain !== true) {
+        const emailIdSet = new Set<string>(chain.boundEmailIds);
+        for (const emailId of removedEmailIds) emailIdSet.add(emailId);
+        const emailIds = [...emailIdSet];
+        const emailRows = emailIds.length > 0 ? await store.emails.bulkGet(emailIds) : [];
+        let maxReceivedAt = 0;
+        for (const email of emailRows) {
+          if (email !== undefined && email.receivedAt > maxReceivedAt) maxReceivedAt = email.receivedAt;
+        }
+        const suppressionId = buildSuppressionId(chain.projectId, chain.topicKey, chain.id);
+        const existing = await store.event_chain_suppressions.get(suppressionId);
+        const previousSuppressions: EventChainSuppressionRecord[] = existing === undefined
+          ? []
+          : [{ ...existing, suppressedEmailIds: [...existing.suppressedEmailIds] }];
+        const addedSuppressionIds = existing === undefined ? [suppressionId] : [];
+        const suppressedEmailIds = mergeUniqueStrings(
+          existing?.suppressedEmailIds ?? [],
+          chain.boundEmailIds,
+          removedEmailIds,
+        );
+        await store.putEventChainSuppressions([{
+          id: suppressionId,
+          projectId: chain.projectId,
+          topicKey: chain.topicKey,
+          titleStem: normalizeTopicKey(chain.title) || chain.topicKey,
+          suppressedUpToTimestamp: Math.max(now, maxReceivedAt, chain.lastActivityAt),
+          suppressedEmailIds,
+          updatedAt: now,
+        }]);
+        const affectedItemFlags = await markItemsChainSuppressed(store, emailIds);
+        await store.event_nodes.bulkDelete(removed.map((node) => node.id));
+        await store.event_chains.delete(chain.id);
+        result = {
+          removedNodeCount: removed.length,
+          unboundEmailIds: removedEmailIds,
+          chainAutoDeleted: true,
+          deletedSnapshot: {
+            deletedChains: [chain],
+            deletedNodes: removed,
+            previousSuppressions,
+            addedSuppressionIds,
+            affectedItemFlags,
+          },
+        };
+        return;
+      }
+      await store.event_nodes.bulkDelete(removed.map((node) => node.id));
+      const boundEmailIds = chain.boundEmailIds.filter((emailId) => !removedEmailIds.includes(emailId));
+      const unboundEmailIds = mergeUniqueStrings(chain.unboundEmailIds, removedEmailIds)
+        .filter((emailId) => !remainingEmailIds.has(emailId));
+      const lastActivityAt = remaining.reduce((max, node) => Math.max(max, node.occurredAt), 0);
+      await store.event_chains.put({
+        ...chain,
+        boundEmailIds,
+        unboundEmailIds,
+        lastActivityAt: lastActivityAt > 0 ? lastActivityAt : chain.lastActivityAt,
+        updatedAt: now,
+      });
+      result = { removedNodeCount: removed.length, unboundEmailIds: removedEmailIds, chainAutoDeleted: false };
+    },
+  );
+  return result;
+}
+
+async function clearChainSuppressionForEmails(
+  store: CleverInboxStore,
+  emailIds: readonly string[],
+  opts?: { projectId?: string | null; topicKey?: string },
+): Promise<void> {
+  const ids = new Set(mergeUniqueStrings(emailIds));
+  if (ids.size === 0) return;
+  const all = await store.listEventChainSuppressions();
+  const toDelete: string[] = [];
+  const toPut: EventChainSuppressionRecord[] = [];
+  const normalizedTopic = opts?.topicKey !== undefined ? opts.topicKey.trim() : "";
+  for (const row of all) {
+    const topicMatches = normalizedTopic.length > 0
+      && row.topicKey === normalizedTopic
+      && (opts?.projectId === undefined || row.projectId === opts.projectId);
+    if (topicMatches) {
+      toDelete.push(row.id);
+      continue;
+    }
+    const remaining = row.suppressedEmailIds.filter((emailId) => !ids.has(emailId));
+    if (remaining.length === row.suppressedEmailIds.length) continue;
+    if (remaining.length === 0) toDelete.push(row.id);
+    else toPut.push({ ...row, suppressedEmailIds: remaining, updatedAt: Date.now() });
+  }
+  if (toDelete.length > 0) await store.deleteEventChainSuppressions(toDelete);
+  if (toPut.length > 0) await store.putEventChainSuppressions(toPut);
+  const items = await store.items.where("emailId").anyOf([...ids]).toArray();
+  const toPutItems: ExtractedItem[] = [];
+  for (const item of items) {
+    if (item.ext["chain_suppressed"] !== true) continue;
+    const ext = { ...item.ext };
+    delete ext["chain_suppressed"];
+    toPutItems.push({ ...item, ext });
+  }
+  if (toPutItems.length > 0) await store.items.bulkPut(toPutItems);
+}
+

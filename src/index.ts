@@ -38,8 +38,11 @@ export {
   isGovernedFetch,
   withNetworkTimeoutMs,
   readNetworkTimeoutMs,
+  callCopilotLLM,
+  getEndpointNativeToolsSupport,
+  markEndpointNativeToolsUnsupported,
 } from "./core/llmClient";
-export type { ChatMessage, LLMClientOptions, StreamingTextOptions } from "./core/llmClient";
+export type { ChatMessage, ChatContentPart, LLMClientOptions, StreamingTextOptions, OpenAiToolFunctionDef, OpenAiToolDef, CopilotToolCallWire, CopilotChatMessage, CopilotParsedToolCall, CopilotLLMOptions, CopilotLLMResult } from "./core/llmClient";
 
 export { getRunEpoch, bumpRunEpoch } from "./core/runEpoch";
 export { computeRepairPromptSignature } from "./core/repairSignature";

@@ -1,7 +1,9 @@
 import { extractDirtyJson, uiT } from "../../index";
-import type { ChatMessage, EventChainRecord, EventNodeRecord, ExtractedItem, LocaleCode, RulesConfig, StoredEmail } from "../../index";
+import type {
+  CopilotChatMessage, CopilotToolCallWire, EventChainRecord, EventNodeRecord, ExtractedItem, LocaleCode, RulesConfig, StoredEmail,
+} from "../../index";
 import {
-  COPILOT_WATCHDOG_MS, callSlotText, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
+  COPILOT_WATCHDOG_MS, callSlotCopilot, callSlotText, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
 } from "../services/copilotRuntime";
 import { queries, getAccountAiMinDates, store } from "../services/runtime";
 import { chatActions, createTurn, findSession, type ChatTurn, type ReadToolTrace, type ToolName, type ToolProposal } from "../state/chatStore";
@@ -10,12 +12,19 @@ import { getEmailOverride, mergeEmailItemsWithOverride } from "../state/manualOv
 import { listPromptPolicies } from "../services/promptPolicyStore";
 import { getProjectsSnapshot, type TrackedProject } from "../state/projectStore";
 import { getUiSnapshot, type ViewportContext } from "../state/uiStore";
-import { buildCopilotContext, type CopilotContextBundle, type CopilotFocusDiagnostics } from "./copilotContext";
+import { buildCopilotContext, buildLiveScreenDigest, type CopilotContextBundle, type CopilotFocusDiagnostics } from "./copilotContext";
 import { buildDemoStep } from "./copilotDemoResponder";
-import { COPILOT_TOOL_SPECS } from "./copilotToolSpecs";
+import { COPILOT_TOOL_SPECS, buildCopilotOpenAiTools } from "./copilotToolSpecs";
 import { executeToolCall, sanitizeCleanupToolArgs } from "./copilotToolRunner";
+import { sanitizeCopilotDisplayReply } from "./copilotReplySanitizer";
+export { sanitizeCopilotDisplayReply };
 
 export interface PlannedToolCall {
+  tool: ToolName;
+  args: Record<string, unknown>;
+}
+export interface CopilotToolCall {
+  id: string;
   tool: ToolName;
   args: Record<string, unknown>;
 }
@@ -42,9 +51,27 @@ export interface DemoStep {
   reply: string | null;
 }
 
-export const MAX_TOOL_CALLS_PER_TURN = 5;
+export const MAX_TOOL_CALLS_PER_TURN = 6;
 export const COPILOT_TIMEOUT_MS = 65_000;
 export const TOOL_NAMES: readonly ToolName[] = COPILOT_TOOL_SPECS.map((spec) => spec.name);
+
+const TOOL_ALIASES: Readonly<Record<string, string>> = {
+  propose_purge: "propose_local_cleanup",
+};
+
+export function normalizeToolName(value: unknown): ToolName | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  const alias = TOOL_ALIASES[trimmed];
+  const candidate = alias ?? trimmed;
+  return (TOOL_NAMES as readonly string[]).includes(candidate) ? candidate as ToolName : null;
+}
+
+export function isRegisteredTool(value: unknown): boolean {
+  return normalizeToolName(value) !== null;
+}
+
 interface TimedSignal { signal: AbortSignal; dispose: () => void; }
 function createTimedSignal(signal: AbortSignal): TimedSignal {
   const controller = new AbortController();
@@ -53,9 +80,6 @@ function createTimedSignal(signal: AbortSignal): TimedSignal {
   else signal.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), COPILOT_TIMEOUT_MS);
   return { signal: controller.signal, dispose: () => { clearTimeout(timer); signal.removeEventListener("abort", onAbort); } };
-}
-function asToolName(value: unknown): ToolName | null {
-  return typeof value === "string" && TOOL_NAMES.includes(value as ToolName) ? value as ToolName : null;
 }
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
@@ -73,62 +97,239 @@ function buildValidatedCall(tool: ToolName, rawArgs: unknown): PlannedToolCall |
   }
   return { tool, args: argsOf(rawArgs) };
 }
-function parseEnvelope(text: string): ToolCallEnvelope {
+
+/* ------------------------------------------------------------------ */
+/* Mixed DSML / XML / JSON fallback parser                            */
+/* ------------------------------------------------------------------ */
+
+let fallbackCallSerial = 0;
+function nextFallbackId(): string {
+  fallbackCallSerial += 1;
+  return `ftc_${Date.now()}_${fallbackCallSerial}`;
+}
+
+function parseAttributes(attrText: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const re = /([a-zA-Z_][\w-]*)\s*=\s*"([^"]*)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(attrText)) !== null) {
+    attrs[match[1] ?? ""] = match[2] ?? "";
+  }
+  return attrs;
+}
+
+interface StructuredTag {
+  kind: "open" | "close";
+  tag: string;
+  attrs: Record<string, string>;
+  start: number;
+  end: number;
+}
+const STRUCTURED_TAGS = new Set<string>(["calls", "invoke", "parameter", "function_calls", "tool_call", "tool_calls", "tool"]);
+
+function tokenizeStructuredTags(text: string): StructuredTag[] {
+  const tokens: StructuredTag[] = [];
+  const re = /<[^>]*>/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const raw = match[0];
+    const start = match.index;
+    let inner = raw.slice(1, -1).replace(/｜/g, "|").trim();
+    let kind: "open" | "close" = "open";
+    if (inner.startsWith("/")) { kind = "close"; inner = inner.slice(1); }
+    inner = inner.replace(/^[\s|]+/, "");
+    if (/^DSML\b/i.test(inner)) inner = inner.slice(4).replace(/^[\s|]+/, "");
+    const nameMatch = /^([a-zA-Z_][\w-]*)/.exec(inner);
+    if (nameMatch === null) continue;
+    const tag = (nameMatch[1] ?? "").toLowerCase();
+    if (!STRUCTURED_TAGS.has(tag)) continue;
+    tokens.push({ kind, tag, attrs: parseAttributes(inner.slice(nameMatch[0].length)), start, end: start + raw.length });
+  }
+  return tokens;
+}
+
+function parseJsonFromText(text: string): unknown {
   const trimmed = text.trim();
-  if (!trimmed.includes("{")) return { calls: [], reply: trimmed };
-  let parsed: unknown;
-  try {
-    parsed = extractDirtyJson(trimmed);
-  } catch {
-    return { calls: [], reply: trimmed };
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try { return JSON.parse(trimmed) as unknown; } catch { /* fall through to balanced scan */ }
   }
-  if (typeof parsed !== "object" || parsed === null) return { calls: [], reply: trimmed };
+  const startIndex = text.search(/[\{\[]/);
+  if (startIndex < 0) return undefined;
+  const opener = text[startIndex] ?? "{";
+  const closer = opener === "[" ? "]" : "}";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = startIndex; index < text.length; index += 1) {
+    const ch = text[index] ?? "";
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === opener) depth += 1;
+    else if (ch === closer) {
+      depth -= 1;
+      if (depth === 0) {
+        const slice = text.slice(startIndex, index + 1);
+        try { return JSON.parse(slice) as unknown; } catch { try { return extractDirtyJson(slice); } catch { return undefined; } }
+      }
+    }
+  }
+  return undefined;
+}
+
+function smartValue(raw: string): unknown {
+  const text = raw.trim();
+  if (text.length === 0) return "";
+  if (text.startsWith("{") || text.startsWith("[")) {
+    const parsed = parseJsonFromText(text);
+    return parsed === undefined ? text : parsed;
+  }
+  if (text === "true") return true;
+  if (text === "false") return false;
+  if (/^-?\d+(?:\.\d+)?$/.test(text)) return Number(text);
+  return text;
+}
+
+function pushFallbackCall(entry: unknown, out: CopilotToolCall[]): void {
+  const call = recordOf(entry);
+  const nested = recordOf(call["function"]);
+  const tool = normalizeToolName(call["tool"] ?? call["name"] ?? nested["name"]);
+  if (tool === null) return;
+  const built = buildValidatedCall(tool, call["args"] ?? call["arguments"] ?? call["input"] ?? nested["arguments"]);
+  if (built === null) return;
+  out.push({ id: nextFallbackId(), tool: built.tool, args: built.args });
+}
+
+function collectEnvelopeValue(parsed: unknown, calls: CopilotToolCall[], replyOut: { value: string | null }): void {
+  if (typeof parsed !== "object" || parsed === null) return;
   const record = parsed as Record<string, unknown>;
-  const rawCalls = Array.isArray(record["tool_calls"]) ? record["tool_calls"] : [];
-  const calls: PlannedToolCall[] = [];
-  for (const entry of rawCalls) {
-    const call = recordOf(entry);
-    const nested = recordOf(call["function"]);
-    const tool = asToolName(call["tool"] ?? call["name"] ?? nested["name"]);
-    if (tool === null) continue;
-    const built = buildValidatedCall(tool, call["args"] ?? call["arguments"] ?? call["input"] ?? nested["arguments"]);
-    if (built !== null) calls.push(built);
+  const rawCalls = Array.isArray(record["tool_calls"]) ? record["tool_calls"] : Array.isArray(record["calls"]) ? record["calls"] : null;
+  if (rawCalls !== null) {
+    for (const entry of rawCalls) pushFallbackCall(entry, calls);
   }
-  const single = asToolName(record["tool"]);
-  if (calls.length === 0 && single !== null) {
-    const built = buildValidatedCall(single, record["args"]);
-    if (built !== null) calls.push(built);
+  const single = record["tool"] ?? record["name"];
+  if (rawCalls === null && single !== undefined) {
+    pushFallbackCall({ tool: single, args: record["args"] ?? record["arguments"] ?? record["input"] }, calls);
   }
-  const reply = typeof record["reply"] === "string" ? record["reply"] : null;
-  return { calls, reply: reply ?? (calls.length === 0 ? trimmed : null) };
+  const reply = record["reply"];
+  if (replyOut.value === null && typeof reply === "string" && reply.trim().length > 0) replyOut.value = reply.trim();
 }
-function buildLiveMessages(systemPrompt: string, session: ChatTurn[] | null, summary: string, local: readonly ChatMessage[]): ChatMessage[] {
-  const messages: ChatMessage[] = [{ role: "system", content: systemPrompt }];
-  if (summary.trim().length > 0) messages.push({ role: "system", content: `Earlier conversation summary:\n${summary}` });
-  for (const turn of session === null ? [] : session.slice(-10)) {
-    if (turn.error !== undefined && turn.content.trim().length === 0) continue;
-    messages.push({ role: turn.role, content: turn.content });
+
+function collectCallsFromTags(text: string, calls: CopilotToolCall[], replyOut: { value: string | null }): void {
+  const tokens = tokenizeStructuredTags(text);
+  const invokeOpens = tokens.filter((token) => token.tag === "invoke" && token.kind === "open");
+  for (let index = 0; index < invokeOpens.length; index += 1) {
+    const invoke = invokeOpens[index];
+    if (invoke === undefined) continue;
+    const regionEnd = invokeOpens[index + 1]?.start ?? text.length;
+    const invokeName = (invoke.attrs["name"] ?? "").trim();
+    const params = tokens.filter((token) => token.tag === "parameter" && token.kind === "open" && token.start >= invoke.end && token.start < regionEnd);
+    const collected: Record<string, unknown> = {};
+    let invokeReply: string | null = null;
+    let containerCalls: unknown[] | null = null;
+    for (let p = 0; p < params.length; p += 1) {
+      const param = params[p];
+      if (param === undefined) continue;
+      const limit = params[p + 1]?.start ?? regionEnd;
+      let cut = limit;
+      for (const token of tokens) {
+        if (token.start >= param.end && token.start < cut) { cut = token.start; break; }
+      }
+      const rawValue = text.slice(param.end, cut).trim();
+      const paramName = (param.attrs["name"] ?? "").trim();
+      if (paramName === "reply") { invokeReply = rawValue; continue; }
+      if (paramName === "tool_calls" || paramName === "calls") {
+        try {
+          const parsed = extractDirtyJson(rawValue);
+          if (Array.isArray(parsed)) containerCalls = parsed;
+        } catch { /* leave as text */ }
+        continue;
+      }
+      const value = smartValue(rawValue);
+      if (paramName === "args" || paramName === "arguments") {
+        if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+          for (const [key, entry] of Object.entries(value as Record<string, unknown>)) collected[key] = entry;
+        } else if (paramName.length > 0) {
+          collected[paramName] = value;
+        }
+      } else if (paramName.length > 0) {
+        collected[paramName] = value;
+      }
+    }
+    if (invokeReply !== null && invokeReply.trim().length > 0 && replyOut.value === null) replyOut.value = invokeReply.trim();
+    if (containerCalls === null && (invokeName === "tool_calls" || invokeName === "calls")) {
+      const directEnd = params[0]?.start ?? regionEnd;
+      const parsedDirect = parseJsonFromText(text.slice(invoke.end, directEnd));
+      if (Array.isArray(parsedDirect)) containerCalls = parsedDirect;
+    }
+    if (containerCalls !== null) {
+      for (const entry of containerCalls) pushFallbackCall(entry, calls);
+      continue;
+    }
+    const normalized = normalizeToolName(invokeName);
+    if (normalized !== null) calls.push({ id: nextFallbackId(), tool: normalized, args: collected });
   }
-  messages.push(...local);
-  return messages;
 }
-function selectedEmail(emails: readonly StoredEmail[]): StoredEmail | null {
-  const id = getUiSnapshot().viewportContext.selected_email_id;
-  if (id === null) return null;
-  return emails.find((email) => email.id === id) ?? null;
+
+function findJsonSpans(text: string): { start: number; end: number; value: unknown }[] {
+  const spans: { start: number; end: number; value: unknown }[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf("{", cursor);
+    if (start < 0) break;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let index = start; index < text.length; index += 1) {
+      const ch = text[index] ?? "";
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) { end = index; break; }
+      }
+    }
+    if (end < 0) break;
+    try {
+      spans.push({ start, end: end + 1, value: extractDirtyJson(text.slice(start, end + 1)) as unknown });
+    } catch { /* skip unparsable brace runs */ }
+    cursor = end + 1;
+  }
+  return spans;
 }
-function assembleTurn(reply: string, traces: readonly ReadToolTrace[], proposals: readonly ToolProposal[], createdAt: number): ChatTurn {
-  const turn = createTurn("assistant", reply, { createdAt });
-  if (traces.length > 0) turn.traces = [...traces];
-  if (proposals.length > 0) turn.proposals = [...proposals];
-  return turn;
+
+export function parseFallbackToolCallsFromContent(raw: string): { calls: CopilotToolCall[]; reply: string } {
+  const text = typeof raw === "string" ? raw : "";
+  const calls: CopilotToolCall[] = [];
+  const replyOut: { value: string | null } = { value: null };
+  collectCallsFromTags(text, calls, replyOut);
+  if (calls.length === 0) {
+    const blockRe = /<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
+    let blockMatch: RegExpExecArray | null;
+    while ((blockMatch = blockRe.exec(text)) !== null) {
+      try { collectEnvelopeValue(extractDirtyJson(blockMatch[1] ?? ""), calls, replyOut); } catch { /* ignore block */ }
+    }
+  }
+  if (calls.length === 0) {
+    for (const span of findJsonSpans(text)) collectEnvelopeValue(span.value, calls, replyOut);
+  }
+  return { calls, reply: replyOut.value ?? "" };
 }
-function appendStoppedTurn(sessionId: string, locale: LocaleCode, reply: string): void {
-  const content = reply.trim().length > 0 ? reply : uiT(locale, "copilot.stoppedNote");
-  const last = findSession(sessionId)?.turns.slice(-1)[0];
-  if (last !== undefined && last.role === "assistant" && last.content === content) return;
-  chatActions.appendTurn(sessionId, createTurn("assistant", content, { createdAt: Date.now() }));
-}
+
+/* ------------------------------------------------------------------ */
+/* Locked edit scheduling                                             */
+/* ------------------------------------------------------------------ */
 
 export type LockedEditSchedule = "prerequisite_blocking" | "post_summary";
 
@@ -216,7 +417,55 @@ export async function autoApplyLockedEditProposals(
   for (const proposal of pending) {
     await applyProposal(proposal, locale, { sessionId, turnId });
   }
-}export async function runCopilotTurn(params: {
+}
+
+function isReadOnlyTool(tool: ToolName): boolean {
+  const spec = COPILOT_TOOL_SPECS.find((entry) => entry.name === tool);
+  return spec !== undefined && spec.permission === "read-only";
+}
+
+function buildConversation(
+  systemPrompt: string,
+  session: ChatTurn[] | null,
+  summary: string,
+  liveDigest: string,
+  local: readonly CopilotChatMessage[],
+): CopilotChatMessage[] {
+  const messages: CopilotChatMessage[] = [{ role: "system", content: systemPrompt }];
+  if (summary.trim().length > 0) messages.push({ role: "system", content: `Earlier conversation summary:\n${summary}` });
+  const digest = liveDigest.trim();
+  const turns = session === null ? [] : session.slice(-10);
+  for (let index = 0; index < turns.length; index += 1) {
+    const turn = turns[index];
+    if (turn === undefined) continue;
+    if (index === turns.length - 1 && digest.length > 0) messages.push({ role: "system", content: digest });
+    if (turn.error !== undefined && turn.content.trim().length === 0) continue;
+    messages.push({ role: turn.role, content: turn.content });
+  }
+  if (turns.length === 0 && digest.length > 0) messages.push({ role: "system", content: digest });
+  messages.push(...local);
+  return messages;
+}
+
+function selectedEmail(emails: readonly StoredEmail[]): StoredEmail | null {
+  const id = getUiSnapshot().viewportContext.selected_email_id;
+  if (id === null) return null;
+  return emails.find((email) => email.id === id) ?? null;
+}
+function assembleTurn(reply: string, traces: readonly ReadToolTrace[], proposals: readonly ToolProposal[], createdAt: number): ChatTurn {
+  const turn = createTurn("assistant", reply, { createdAt });
+  if (traces.length > 0) turn.traces = [...traces];
+  if (proposals.length > 0) turn.proposals = [...proposals];
+  return turn;
+}
+function appendStoppedTurn(sessionId: string, locale: LocaleCode, reply: string): void {
+  const content = reply.trim().length > 0 ? reply : uiT(locale, "copilot.stoppedNote");
+  const last = findSession(sessionId)?.turns.slice(-1)[0];
+  if (last !== undefined && last.role === "assistant" && last.content === content) return;
+  chatActions.appendTurn(sessionId, createTurn("assistant", content, { createdAt: Date.now() }));
+}
+
+export async function runCopilotTurn(params: {
   sessionId: string;
   userPrompt: string;
   locale: LocaleCode;
@@ -278,18 +527,37 @@ export async function autoApplyLockedEditProposals(
       }
       const context = buildCopilotContext(locale, selected, diagnostics);
       const live = await hasLiveSlotKey("chat");
-      const local: ChatMessage[] = [];
+      const tools = buildCopilotOpenAiTools();
+      const liveDigest = live ? await buildLiveScreenDigest(locale) : "";
+      const local: CopilotChatMessage[] = [];
       let lastResult: { tool: ToolName; content: string } | null = null;
       let executed = 0;
       for (let step = 0; step <= MAX_TOOL_CALLS_PER_TURN; step += 1) {
         if (signal.aborted) return;
-        let envelope: ToolCallEnvelope;
+        let calls: CopilotToolCall[] = [];
+        let stepReply = "";
         if (live) {
           const current = findSession(sessionId);
           const timed = createTimedSignal(signal);
           try {
-            const text = await callSlotText("chat", buildLiveMessages(context.systemPrompt, current?.turns ?? null, current?.compressedSummary ?? "", local), timed.signal);
-            envelope = parseEnvelope(text);
+            const conversation = buildConversation(
+              context.systemPrompt, current?.turns ?? null, current?.compressedSummary ?? "", liveDigest, local,
+            );
+            const result = await callSlotCopilot("chat", conversation, tools, timed.signal);
+            stepReply = result.content ?? "";
+            if (result.toolCalls.length > 0) {
+              for (const nativeCall of result.toolCalls) {
+                const toolName = normalizeToolName(nativeCall.name);
+                if (toolName === null) continue;
+                const built = buildValidatedCall(toolName, nativeCall.parsedArgs);
+                if (built === null) continue;
+                calls.push({ id: nativeCall.id, tool: built.tool, args: built.args });
+              }
+            } else if (result.content !== null && result.content.trim().length > 0) {
+              const parsed = parseFallbackToolCallsFromContent(result.content);
+              calls = parsed.calls;
+              if (parsed.reply.trim().length > 0) stepReply = parsed.reply;
+            }
           } finally {
             timed.dispose();
           }
@@ -299,21 +567,41 @@ export async function autoApplyLockedEditProposals(
             emails: emailList, items: itemList, projects: getProjectsSnapshot(), memory: getMemorySnapshot(),
             priorTraces: traces, proposalCount: proposals.length, lastResult,
           });
-          envelope = { calls: demo.calls, reply: demo.reply };
+          calls = demo.calls.map((call, index) => ({ id: `demo_${step}_${index}`, tool: call.tool, args: call.args }));
+          stepReply = demo.reply ?? "";
         }
-        if (envelope.reply !== null && envelope.reply.trim().length > 0) reply = envelope.reply.trim();
-        if (envelope.calls.length === 0) break;
-        for (const call of envelope.calls) {
+        if (stepReply.trim().length > 0) reply = stepReply.trim();
+        if (calls.length === 0) break;
+        const wireCalls: CopilotToolCallWire[] = [];
+        const executedCallMessages: { id: string; tool: ToolName; content: string }[] = [];
+        let executedReadOnlyThisStep = false;
+        for (const call of calls) {
           if (executed >= MAX_TOOL_CALLS_PER_TURN || signal.aborted) { breaker = executed >= MAX_TOOL_CALLS_PER_TURN; break; }
-          const result = await executeToolCall(call, locale);
+          const result = await executeToolCall({ tool: call.tool, args: call.args }, locale);
           executed += 1;
           if (result.trace !== undefined) traces.push(result.trace);
           if (result.proposal !== undefined) proposals.push(result.proposal);
           lastResult = { tool: call.tool, content: result.content };
-          local.push({ role: "assistant", content: JSON.stringify({ tool_call: { tool: call.tool, args: call.args } }) });
-          local.push({ role: "user", content: `Tool result (${call.tool}):\n${result.content}` });
+          const readOnly = isReadOnlyTool(call.tool);
+          if (readOnly) executedReadOnlyThisStep = true;
+          if (!readOnly && result.proposal === undefined && result.content.trim().length > 0) {
+            reply = result.content.trim();
+          }
+          wireCalls.push({ id: call.id, type: "function", function: { name: call.tool, arguments: JSON.stringify(call.args) } });
+          executedCallMessages.push({
+            id: call.id,
+            tool: call.tool,
+            content: readOnly ? result.content : `Proposal card queued for user confirmation: ${result.proposal?.summary ?? call.tool}`,
+          });
+        }
+        if (live && executedCallMessages.length > 0) {
+          local.push({ role: "assistant", content: stepReply.trim().length > 0 ? stepReply : null, tool_calls: wireCalls });
+          for (const message of executedCallMessages) {
+            local.push({ role: "tool", tool_call_id: message.id, name: message.tool, content: message.content });
+          }
         }
         if (breaker) break;
+        if (live && !executedReadOnlyThisStep) break;
         if (executed >= MAX_TOOL_CALLS_PER_TURN) { breaker = true; break; }
       }
     }, watchdogMs);
@@ -321,13 +609,14 @@ export async function autoApplyLockedEditProposals(
       appendStoppedTurn(sessionId, locale, reply);
       return;
     }
-    if (reply.trim().length === 0 && proposals.length === 0 && traces.length === 0) {
+    const sanitizedReply = sanitizeCopilotDisplayReply(reply, { locale, hasProposals: proposals.length > 0, hasTraces: traces.length > 0 });
+    if (sanitizedReply.trim().length === 0 && proposals.length === 0 && traces.length === 0) {
       throw new Error(uiT(locale, "copilot.emptyReplyError"));
     }
     const scheduled = scheduleLockedEditProposals(proposals);
     proposals.length = 0;
     proposals.push(...scheduled.proposals);
-    const assistantTurn = assembleTurn(reply, traces, proposals, Date.now());
+    const assistantTurn = assembleTurn(sanitizedReply, traces, proposals, Date.now());
     chatActions.appendTurn(sessionId, assistantTurn);
     if (getUiSnapshot().autoApproveLockedEdits) {
       await autoApplyLockedEditProposals(scheduled.proposals, sessionId, assistantTurn.id, locale);
@@ -352,6 +641,8 @@ export async function autoApplyLockedEditProposals(
   } finally {
   }
 }
+
+
 export async function compressCopilotSession(sessionId: string, locale: LocaleCode, signal: AbortSignal): Promise<void> {
   try {
     await withCopilotWatchdog(async () => {
