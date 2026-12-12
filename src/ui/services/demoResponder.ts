@@ -23,6 +23,25 @@ function textFromContent(content: unknown): string {
   return parts.join("\n");
 }
 
+function wantsStream(init?: RequestInit): boolean {
+  try {
+    if (typeof init?.body !== "string") return false;
+    const parsed: unknown = JSON.parse(init.body);
+    return isRecord(parsed) && parsed["stream"] === true;
+  } catch {
+    return false;
+  }
+}
+
+function buildSseBody(content: string, chunkSize = 64): string {
+  let body = "";
+  for (let index = 0; index < content.length; index += chunkSize) {
+    const piece = content.slice(index, index + chunkSize);
+    body += "data: " + JSON.stringify({ choices: [{ index: 0, delta: { content: piece } }] }) + "\n\n";
+  }
+  return body + "data: [DONE]\n\n";
+}
+
 function readMessages(init?: RequestInit): DemoRequestMessage[] {
   try {
     if (typeof init?.body !== "string") return [];
@@ -79,6 +98,9 @@ export async function handleDemoFetch(input: RequestInfo | URL, init?: RequestIn
   await wait(10, init?.signal);
   if (isAborted(init?.signal)) throw abortError();
   const content = buildDemoCompletion(system, user);
+  if (wantsStream(init) && system.includes("Tier 3 executive report writer")) {
+    return new Response(buildSseBody(content), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  }
   const promptTokens = Math.ceil((system.length + user.length) / 4);
   const completionTokens = Math.ceil(content.length / 4);
   const payload = {

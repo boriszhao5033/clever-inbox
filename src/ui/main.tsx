@@ -1,4 +1,4 @@
-﻿import "./styles.css";
+import "./styles.css";
 import { mountApp } from "./bootstrap";
 
 const container = document.getElementById("root");

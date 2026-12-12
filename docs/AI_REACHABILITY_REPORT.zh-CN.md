@@ -1,6 +1,6 @@
-# 智件箱 v0.1.15｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.0.0｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v0.1.15（Phase 5.13，终极吞吐与数据安全封板版）。
+> 适用版本：v1.0.0（Phase 5.14，正式封板收官版）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（19 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -233,7 +233,7 @@
 - **首包与在途进度秒级跳出。** 点击「开始数据修复」后按钮立即进入禁用/准备态（首帧同步 UI 响应 **< 50ms**），运行态与在途计数在 **< 1.5s** 内跳出；「暂停」与「放弃进度」瞬时响应，不再出现约 60s 僵死。
 - **BBR 升降窗修复。** `BbrConcurrencyPool` 在限流放宽时一次性唤醒多个排队任务填满新窗口；在收到 429/503/529 缩小窗口后，只要当前在途数仍 ≥ 收缩后上限就不再继续唤醒，直到在途数回落到新上限以下，避免限流期反向加压。
 
-## 5. v0.1.15 源码与测试清点
+## 5. v1.0.0 源码与测试清点
 
 ### 5.1 新增文件
 
@@ -269,10 +269,22 @@
 
 ---
 
-# 附录：v0.1.15（Phase 5.13）版本与打包
+### 5.5 v1.0.0（Phase 5.14）正式封板增量清点
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `0.1.14`。
-- 打包产物：`clever-inbox-v0.1.15.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+| 文件 / 能力 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| `src/ui/components/finalizingStageLabel.ts`（新增） | 将 `FinalizingStage` 三阶段映射为双语状态栏文案键。 | `tests/phase514BriefingStreamAndFinalize.test.tsx` |
+| `callStreamingTextLLM`（`src/core/llmClient.ts`） | 显式禁思（`thinkingMode: "disabled"`）的 SSE 流式文本请求，含 400/422 能力降级记忆与三级超时。 | `tests/phase514BriefingStreamAndFinalize.test.tsx` |
+| `prepareBriefingCompactPayload`（`src/core/runner.ts`） | 精简载荷去噪（`CompactItem`）、过期验证码过滤与 `32,000` 字符直出预算、大跨度分片浓缩。 | `tests/phase514BriefingStreamAndFinalize.test.tsx` |
+| `FinalizingStage`（`src/types/email.ts`） | 跑批 100% 后的三阶段收尾状态：`reconciling_chains` → `cleaning_tags` → `refreshing_views`。 | `tests/phase514BriefingStreamAndFinalize.test.tsx` |
+| `tests/phase514BriefingStreamAndFinalize.test.tsx`（新增） | 覆盖流式简报逐段渲染与着色、原子中断不落库、索引直查与去噪瘦身、定制简报精简估算，以及三阶段收尾与防误触锁定。 | — |
+
+---
+
+# 附录：v1.0.0（Phase 5.14）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.0`。
+- 打包产物：`clever-inbox-v1.0.0.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 

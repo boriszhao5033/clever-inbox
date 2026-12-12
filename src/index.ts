@@ -31,6 +31,7 @@ export {
   extractBatchResultsArray,
   callTextLLM,
   callStructuredLLM,
+  callStreamingTextLLM,
   GOVERNED_FETCH_MARKER,
   NETWORK_TIMEOUT_MARKER,
   markGovernedFetch,
@@ -38,7 +39,7 @@ export {
   withNetworkTimeoutMs,
   readNetworkTimeoutMs,
 } from "./core/llmClient";
-export type { ChatMessage, LLMClientOptions } from "./core/llmClient";
+export type { ChatMessage, LLMClientOptions, StreamingTextOptions } from "./core/llmClient";
 
 export { getRunEpoch, bumpRunEpoch } from "./core/runEpoch";
 export { computeRepairPromptSignature } from "./core/repairSignature";
@@ -118,7 +119,8 @@ export {
   inspectAndCleanStoreTags,
 } from "./core/tagHygiene";
 export type { DirtyTagAuditReport } from "./core/tagHygiene";
-export { CoreEngineError, selectScopedData } from "./core/scopeFilter";
+export { CoreEngineError, selectScopedData, withPreloadedScopedSelection, readPreloadedScopedSelection } from "./core/scopeFilter";
+export type { ScopedSelection } from "./core/scopeFilter";
 export { exportData } from "./core/exporter";
 export { MockAdapter, DEFAULT_MOCK_EMAILS } from "./adapters/mock";
 export { ThunderbirdAdapter } from "./adapters/thunderbird";
@@ -289,3 +291,6 @@ export type { CandidateEventChain, ReduceCandidateEventChainsOptions } from "./c
 
 export { WriteBehindFlusher } from "./core/writeBehindFlusher";
 export type { WriteBehindBatch, WriteBehindFlusherOptions } from "./core/writeBehindFlusher";
+
+export { BRIEFING_DIRECT_BUDGET_CHARS, prepareBriefingCompactPayload } from "./core/runner";
+export type { BriefingCompactPayloadItem, PreparedBriefingEntry, PreparedBriefingPayload } from "./core/runner";

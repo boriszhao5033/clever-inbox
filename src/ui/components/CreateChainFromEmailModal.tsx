@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CANONICAL_EVENT_STAGES,
   MAX_EVENT_CHAIN_NODES,

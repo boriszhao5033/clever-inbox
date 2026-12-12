@@ -1,4 +1,4 @@
-﻿import type { CleverInboxStore, ExtractedItem, StoredEmail } from "../../index";
+import type { CleverInboxStore, ExtractedItem, StoredEmail } from "../../index";
 
 export interface EmailIndex {
   byId: Map<string, StoredEmail>;

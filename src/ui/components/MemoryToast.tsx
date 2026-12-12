@@ -1,4 +1,4 @@
-﻿import { uiT } from "../../index";
+import { uiT } from "../../index";
 import type { LocaleCode } from "../../index";
 import { memoryActions, useMemoryToast } from "../state/memoryStore";
 

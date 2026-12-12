@@ -1,4 +1,4 @@
-﻿import { parseHtml, removeTrackingPixels, removeUnsafeNodes, stripHiddenMarkup } from "./emailCleanHelpers";
+import { parseHtml, removeTrackingPixels, removeUnsafeNodes, stripHiddenMarkup } from "./emailCleanHelpers";
 import type { CleaningTelemetry } from "./emailContentCleaner";
 
 const KEEP = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD", "H1", "H2", "H3", "H4", "H5", "H6", "P", "UL", "OL", "LI", "BLOCKQUOTE", "STRONG", "EM", "A", "IMG", "BR", "DIV", "SPAN"]);

@@ -10,7 +10,7 @@ import { evaluateIgnoreGate } from "./ignoreGate";
 import { getCleanupEpoch, getLlmSuccessCount } from "./runtimeSupport";
 import {
   adapter, beginJob, DETECTED_BROWSER_LOCALE, engine, formatCoreError, getJobState,
-  handleProgress, isCleanupRunning, releaseJobController, setJobState, store, trackActiveJobPromise,
+  handleFinalizingStage, handleProgress, isCleanupRunning, releaseJobController, setJobState, store, trackActiveJobPromise,
 } from "./runtime";
 
 
@@ -280,7 +280,7 @@ async function forceReprocessEmailsBody(
 
     const llmBefore = getLlmSuccessCount();
     if (!controller.signal.aborted && prepared.length > 0) {
-      await engine.rerunAI(prepared.map((entry) => entry.id), { onProgress: handleProgress });
+      await engine.rerunAI(prepared.map((entry) => entry.id), { onProgress: handleProgress, onFinalizingStage: handleFinalizingStage });
     }
     if (controller.signal.aborted) {
       if (releaseJobController(controller)) {

@@ -71,6 +71,7 @@ import type {
   Stage2BatchTask,
   Tier2Output,
   CanonicalEventStage,
+  FinalizingStage,
 } from "../../index";
 import { buildIgnoreContext } from "./aiPipelineBridge";
 import { computeRangeCutoffTs } from "./historyEstimator";
@@ -95,6 +96,8 @@ import { clearRateGovernorCircuitBreaker, createGovernedFetch, isFatalAuthOrBill
 import { getTokenSnapshot } from "../state/tokenStore";
 import { getProjectsSnapshot } from "../state/projectStore";
 import { reconcileEventChains } from "./eventChainService";
+import { invalidateEmailIndex } from "./emailLookupIndex";
+import { refreshWorkspaceLiveStore } from "../state/workspaceLiveStore";
 import {
   getEmailOverride,
   getOverridesSnapshot,
@@ -151,6 +154,7 @@ export interface DataRepairProgress {
   promptSignature: string | null;
   inFlightAuditCount: number;
   inFlightRecleanCount: number;
+  finalizingStage: FinalizingStage | null;
 }
 
 export interface DataRepairRunOptions {
@@ -202,6 +206,7 @@ const INITIAL_PROGRESS: DataRepairProgress = Object.freeze({
   promptSignature: null,
   inFlightAuditCount: 0,
   inFlightRecleanCount: 0,
+  finalizingStage: null,
 });
 
 const ZERO_COUNTERS = Object.freeze({
@@ -2521,6 +2526,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
     promptSignature: resumeFrom?.promptSignature ?? null,
     inFlightAuditCount: 0,
     inFlightRecleanCount: 0,
+    finalizingStage: null,
   }, opts.onProgress);
 
   try {
@@ -2658,24 +2664,67 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
       && !flags.stoppedBySoftCap
       && !flags.cancelled
       && !flags.fatalError;
-    if (!zeroChangeSmartAudit && !isCleanupRunning() && getRunEpoch() === expectedEpoch) {
-      if (ctx.snapshot !== undefined) {
-        await ctx.snapshot.captureBeforeOverwrite(plan.candidates.map((email) => email.id));
+    const shouldFinalize = !flags.stoppedBySoftCap
+      && !flags.cancelled
+      && !flags.fatalError
+      && !controller.signal.aborted
+      && getRunEpoch() === expectedEpoch;
+    if (shouldFinalize) {
+      const setFinalizing = (stage: FinalizingStage | null): void => {
+        refreshActiveJobWatchdog();
+        publishProgress({ finalizingStage: stage }, opts.onProgress);
+        if (usingDefaultStore) setJobState({ finalizingStage: stage });
+      };
+      try {
+        setFinalizing("reconciling_chains");
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        let allEmails: readonly StoredEmail[] = [];
+        let allItems: readonly ExtractedItem[] = [];
+        const validIds = new Set<string>();
+        if (!zeroChangeSmartAudit && !isCleanupRunning() && getRunEpoch() === expectedEpoch) {
+          if (ctx.snapshot !== undefined) {
+            await ctx.snapshot.captureBeforeOverwrite(plan.candidates.map((email) => email.id));
+          }
+          const [snapshotEmails, snapshotItems] = await Promise.all([
+            targetStore.emails.toArray(),
+            targetStore.items.toArray(),
+          ]);
+          allEmails = snapshotEmails;
+          allItems = snapshotItems;
+          refreshActiveJobWatchdog();
+          for (const email of allEmails) validIds.add(email.id);
+          await reconcileEventChains(targetStore, {
+            projects: usingDefaultStore ? getProjectsSnapshot() : [],
+            outputLanguage: config.global.output_language,
+            preloadedEmails: allEmails,
+            preloadedItems: allItems,
+            onHeartbeat: refreshActiveJobWatchdog,
+          });
+        }
+        setFinalizing("cleaning_tags");
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (!zeroChangeSmartAudit && !isCleanupRunning() && getRunEpoch() === expectedEpoch) {
+          const audit = await inspectAndCleanStoreTags(targetStore, {
+            overridesMap: usingDefaultStore ? getOverridesSnapshot() : undefined,
+            preloadedEmailIds: validIds,
+            preloadedItems: allItems,
+            onHeartbeat: refreshActiveJobWatchdog,
+          });
+          counters.cleanedDirtyTagCount = audit.removedTagCount;
+          if (usingDefaultStore && audit.orphanOverrideEmailIds.length > 0) {
+            pruneOrphanOverrides(validIds);
+          }
+        }
+        setFinalizing("refreshing_views");
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        invalidateEmailIndex(targetStore);
+        if (usingDefaultStore) {
+          try { await refreshWorkspaceLiveStore(); } catch { /* best-effort */ }
+        }
+        refreshActiveJobWatchdog();
+      } finally {
+        setFinalizing(null);
       }
-      const audit = await inspectAndCleanStoreTags(targetStore, {
-        overridesMap: usingDefaultStore ? getOverridesSnapshot() : undefined,
-      });
-      counters.cleanedDirtyTagCount = audit.removedTagCount;
-      if (usingDefaultStore && audit.orphanOverrideEmailIds.length > 0) {
-        const validIds = new Set((await targetStore.emails.toCollection().primaryKeys()).map(String));
-        pruneOrphanOverrides(validIds);
-      }
-    }
-    if (!zeroChangeSmartAudit && !controller.signal.aborted && !flags.fatalError && getRunEpoch() === expectedEpoch) {
-      await reconcileEventChains(targetStore, {
-        projects: usingDefaultStore ? getProjectsSnapshot() : [],
-        outputLanguage: config.global.output_language,
-      });
     }
     if (controller.signal.aborted && !flags.fatalError) flags.cancelled = true;
   } catch (error) {
@@ -2738,6 +2787,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
     promptSignature: pauseReason === null ? null : (ctx?.promptSignature ?? null),
     inFlightAuditCount: 0,
     inFlightRecleanCount: 0,
+    finalizingStage: null,
   }, opts.onProgress);
   if (usingDefaultStore && releaseJobController(controller)) {
     setJobState({
@@ -2797,6 +2847,7 @@ export async function hydrateDataRepairCheckpoint(
     promptSignature: checkpoint.promptSignature,
     inFlightAuditCount: 0,
     inFlightRecleanCount: 0,
+    finalizingStage: null,
   };
   for (const listener of repairListeners) listener();
   return checkpoint;
@@ -2834,6 +2885,7 @@ export async function discardDataRepairCheckpoint(
     remainingCount: 0,
     activeScope: null,
     promptSignature: null,
+    finalizingStage: null,
   };
   for (const listener of repairListeners) listener();
 }
@@ -2867,6 +2919,7 @@ export async function resolveEffectiveRepairModels(
 }
 
 export function stopDataRepairJob(): void {
+  if (repairProgress.running && repairProgress.finalizingStage !== null) return;
   const controller = activeRunController;
   const ctx = activeRepairContext;
   const counters = activeRepairCounters;
@@ -2900,6 +2953,7 @@ export function stopDataRepairJob(): void {
         promptSignature: snapshot.promptSignature,
         inFlightAuditCount: 0,
         inFlightRecleanCount: 0,
+        finalizingStage: null,
       };
       for (const listener of repairListeners) listener();
     }
@@ -2912,6 +2966,7 @@ export function stopDataRepairJob(): void {
       pauseReason: null,
       inFlightAuditCount: 0,
       inFlightRecleanCount: 0,
+      finalizingStage: null,
     };
     for (const listener of repairListeners) listener();
   }

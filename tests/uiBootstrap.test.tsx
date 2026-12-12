@@ -1,4 +1,4 @@
-﻿import { act } from "react";
+import { act } from "react";
 import { describe, expect, it } from "vitest";
 import { t, uiT } from "../src/index";
 import { mountApp } from "../src/ui/bootstrap";

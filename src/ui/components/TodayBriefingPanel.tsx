@@ -137,6 +137,8 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
   const latest = reports[0];
   const hasTodayReport = latest !== undefined && isSameLocalDay(latest.createdAt, new Date());
   const reportRunning = jobState.running && jobState.jobKind === "report";
+  const streamingMarkdown = reportRunning ? (jobState.streamingBriefingMarkdown ?? null) : null;
+  const showStreaming = streamingMarkdown !== null && streamingMarkdown.trim().length > 0;
 
   useEffect(() => {
     writeStorage(COLLAPSED_KEY, collapsed ? "1" : "0");
@@ -185,13 +187,13 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
   }, []);
 
   async function loadStats(value: BriefingScopeValue): Promise<PendingConfirmation> {
-    const [items, emails] = await Promise.all([
-      queries.listItems({ filters: { excludeIgnored: false } }),
-      queries.listEmails({ filters: { excludeIgnored: false } }),
-    ]);
-    const ignoreCtx = await buildIgnoreContext(store);
-    const filtered = filterBriefingCandidates(emails, items, ignoreCtx);
     const window = buildBriefingScopeWindow(value, reports, getSavedReportCheckpointTs());
+    const [items, emails] = await Promise.all([
+      queries.listItems({ timeScope: window.timeScope, filters: { excludeIgnored: false } }),
+      queries.listEmails({ timeScope: window.timeScope, filters: { excludeIgnored: false } }),
+    ]);
+    const ignoreCtx = await buildIgnoreContext(store, { preloadedItems: items });
+    const filtered = filterBriefingCandidates(emails, items, ignoreCtx);
     return { stats: computeBriefingStats(filtered.allowedItems, filtered.allowedEmails, window), window };
   }
 
@@ -262,7 +264,7 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
     </button>
   );
   const stopButton = (
-    <button type="button" onClick={stopActiveJob} className="ci-btn ci-btn-danger ci-btn-sm">
+    <button type="button" onClick={() => stopActiveJob()} className="ci-btn ci-btn-danger ci-btn-sm">
       <CircleStop size={12} />
       {uiT(locale, "top.stop")}
     </button>
@@ -354,7 +356,11 @@ export function TodayBriefingPanel({ reports, hasEmails, locale, autoReportOnSta
                 </div>
               </div>
             ) : null}
-            {latest === undefined ? (
+            {showStreaming && streamingMarkdown !== null ? (
+              <div className="space-y-1.5" data-testid="briefing-streaming-content">
+                <SafeMarkdown content={streamingMarkdown} briefingTagResolver={briefingTagResolver} isDark={isDark} />
+              </div>
+            ) : latest === undefined ? (
               <div className="space-y-1">
                 <p className="text-xs font-medium">{uiT(locale, "briefing.emptyTitle")}</p>
                 <p className="text-[11px] ci-text-muted">{uiT(locale, "briefing.emptyBody")}</p>

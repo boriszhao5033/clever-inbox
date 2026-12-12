@@ -1296,3 +1296,353 @@ export async function callStreamingNdjsonLLM(
     onFirstPayload: undefined,
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Streaming text (SSE token stream) caller                           */
+/* ------------------------------------------------------------------ */
+
+export interface StreamingTextOptions extends LLMClientOptions {
+  /** Time allowed to receive the first meaningful content token. */
+  ttftContentTimeoutMs?: number;
+  /** Idle gap allowed between meaningful content tokens. */
+  interChunkTimeoutMs?: number;
+  /** Fired with each content delta and the accumulated markdown so far. */
+  onTokenChunk?: (delta: string, accumulatedMarkdown: string) => void;
+  /** Optional epoch; a stream reader cancel callback is registered for it. */
+  epoch?: number;
+}
+
+interface StreamingTextTiming {
+  ttftMs: number;
+  idleMs: number;
+  hardMs: number;
+  attemptStartedAt: number;
+  baseUrl: string;
+  model: string;
+  thinkingEnabled: boolean;
+}
+
+function resolveStreamingTextTimeouts(opts?: StreamingTextOptions): { ttftMs: number; idleMs: number; hardMs: number } {
+  const thinking = opts?.thinkingMode === "enabled";
+  const ttftMs = Math.max(1, thinking
+    ? (opts?.ttftContentTimeoutMs ?? opts?.ttftTimeoutMs ?? THINKING_TTFT_TIMEOUT_MS)
+    : (opts?.ttftContentTimeoutMs ?? opts?.ttftTimeoutMs ?? DEFAULT_TTFT_TIMEOUT_MS));
+  const idleMs = Math.max(1, thinking
+    ? (opts?.interChunkTimeoutMs ?? opts?.streamIdleTimeoutMs ?? THINKING_STREAM_IDLE_TIMEOUT_MS)
+    : (opts?.interChunkTimeoutMs ?? opts?.streamIdleTimeoutMs ?? 15_000));
+  const hardMs = Math.max(1, thinking
+    ? (opts?.hardTimeoutMs ?? opts?.timeoutMs ?? THINKING_HARD_TIMEOUT_MS)
+    : (opts?.hardTimeoutMs ?? opts?.timeoutMs ?? 90_000));
+  return { ttftMs, idleMs, hardMs };
+}
+
+async function readStreamingTextResponse(
+  response: Response,
+  contentType: string,
+  controller: AbortController,
+  requestSignal: AbortSignal,
+  externalSignal: AbortSignal | undefined,
+  epoch: number | undefined,
+  onHeartbeat: (() => void) | undefined,
+  onTokenChunk: ((delta: string, accumulatedMarkdown: string) => void) | undefined,
+  timing: StreamingTextTiming,
+): Promise<string> {
+  const body = response.body;
+  if (body === null || body === undefined) return "";
+  const isEventStream = contentType.includes("text/event-stream");
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let accumulated = "";
+  let lineCarry = "";
+  let firstContentSeen = false;
+  let triggeredTimeoutMs: number | null = null;
+  let done = false;
+  let ttftTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let hardTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelReader = (): void => { void reader.cancel().catch(() => undefined); };
+  const clearTimers = (): void => {
+    if (ttftTimer !== null) { clearTimeout(ttftTimer); ttftTimer = null; }
+    if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+    if (hardTimer !== null) { clearTimeout(hardTimer); hardTimer = null; }
+  };
+  const triggerTimeout = (timeoutMs: number): void => {
+    if (triggeredTimeoutMs !== null) return;
+    triggeredTimeoutMs = Math.max(1, timeoutMs);
+    clearTimers();
+    cancelReader();
+    try { controller.abort("LLM_TIMEOUT"); } catch { /* already aborted */ }
+  };
+  const touchIdle = (): void => {
+    if (triggeredTimeoutMs !== null) return;
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => triggerTimeout(timing.idleMs), Math.max(1, timing.idleMs));
+  };
+  const fireHeartbeat = (): void => {
+    if (onHeartbeat === undefined) return;
+    try { onHeartbeat(); } catch { /* heartbeat must never break streaming */ }
+  };
+  const onValidContent = (delta: string): void => {
+    if (triggeredTimeoutMs !== null) return;
+    accumulated += delta;
+    if (!firstContentSeen) {
+      firstContentSeen = true;
+      if (ttftTimer !== null) { clearTimeout(ttftTimer); ttftTimer = null; }
+      recordEndpointTtftSample(timing.baseUrl, timing.model, Math.max(1, Date.now() - timing.attemptStartedAt));
+    }
+    touchIdle();
+    fireHeartbeat();
+    if (onTokenChunk !== undefined) {
+      try { onTokenChunk(delta, accumulated); } catch { /* consumer callback must never break streaming */ }
+    }
+  };
+  const onReasoningContent = (): void => {
+    if (triggeredTimeoutMs !== null) return;
+    touchIdle();
+    fireHeartbeat();
+  };
+  const processLine = (rawLine: string): void => {
+    const line = rawLine.replace(/\r$/, "");
+    if (!isEventStream) return;
+    const trimmed = line.trim();
+    if (trimmed.length === 0 || trimmed.startsWith(":")) return;
+    if (!trimmed.startsWith("data:")) return;
+    const data = trimmed.slice(5).trim();
+    if (data.length === 0) return;
+    if (data === "[DONE]") { done = true; return; }
+    const parsed = tryParseLooseObject(data);
+    if (parsed === undefined) return;
+    const delta = extractDeltaContent(parsed);
+    if (delta !== undefined && delta.length > 0) { onValidContent(delta); return; }
+    if (timing.thinkingEnabled) {
+      const reasoning = extractDeltaReasoningContent(parsed);
+      if (reasoning !== undefined && reasoning.length > 0) { onReasoningContent(); return; }
+    }
+    const messageContent = extractAssistantContent(parsed);
+    if (messageContent !== undefined && messageContent.length > 0) onValidContent(messageContent);
+  };
+  const registration = epoch === undefined ? undefined : registerStreamReaderCancel(epoch, cancelReader);
+  const onRequestAbort = (): void => { cancelReader(); };
+  requestSignal.addEventListener("abort", onRequestAbort, { once: true });
+  ttftTimer = setTimeout(() => triggerTimeout(timing.ttftMs), Math.max(1, timing.ttftMs));
+  hardTimer = setTimeout(() => triggerTimeout(timing.hardMs), Math.max(1, timing.hardMs));
+  try {
+    for (;;) {
+      if (externalSignal?.aborted === true) {
+        cancelReader();
+        throw abortError();
+      }
+      if (triggeredTimeoutMs !== null || done) break;
+      const chunk = await reader.read();
+      if (chunk.done === true) break;
+      const value = chunk.value;
+      if (value === undefined) continue;
+      const text = decoder.decode(value, { stream: true });
+      lineCarry += text;
+      let newlineIndex = lineCarry.indexOf("\n");
+      while (newlineIndex >= 0) {
+        const rawLine = lineCarry.slice(0, newlineIndex);
+        lineCarry = lineCarry.slice(newlineIndex + 1);
+        processLine(rawLine);
+        if (done) break;
+        newlineIndex = lineCarry.indexOf("\n");
+      }
+    }
+    if (triggeredTimeoutMs === null && !done && lineCarry.trim().length > 0) processLine(lineCarry);
+  } catch (error) {
+    if (externalSignal?.aborted === true) {
+      cancelReader();
+      throw abortError();
+    }
+    if (triggeredTimeoutMs !== null) throw new LLMTimeoutError(triggeredTimeoutMs);
+    throw error;
+  } finally {
+    clearTimers();
+    requestSignal.removeEventListener("abort", onRequestAbort);
+    registration?.dispose();
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+  if (triggeredTimeoutMs !== null) throw new LLMTimeoutError(triggeredTimeoutMs);
+  if (isSignalAborted(externalSignal)) throw abortError();
+  return accumulated;
+}
+
+/**
+ * Streams an OpenAI-compatible chat completion, forwarding each content token
+ * through `onTokenChunk` and returning the full accumulated text. Falls back
+ * transparently to a normal JSON completion (the shape used by existing unit-test
+ * mocks) and to non-streaming when an endpoint rejects `stream: true` (400/422).
+ */
+export async function callStreamingTextLLM(
+  slot: ModelSlotConfig,
+  messages: readonly ChatMessage[],
+  opts?: StreamingTextOptions,
+): Promise<string> {
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+  const url = slot.baseUrl.replace(/\/+$/, "") + "/chat/completions";
+  const baseBackoffMs = Math.max(0, opts?.baseBackoffMs ?? 1000);
+  const maxRetries = Math.max(0, opts?.maxRetries ?? 3);
+  const temperature = opts?.temperature ?? 0.1;
+  const externalSignal = opts?.signal;
+  const governed = isGovernedFetch(fetchImpl);
+  const { ttftMs, idleMs, hardMs } = resolveStreamingTextTimeouts(opts);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer " + slot.apiKey,
+  };
+  let thinkingMode: ThinkingMode | undefined = opts?.thinkingMode;
+  let useStream = opts?.stream !== false;
+  let includeStreamUsage = true;
+  let attempts = 0;
+  let response: Response | undefined;
+  let attemptStartedAt = Date.now();
+
+  for (let guard = 0; guard < 12 && response === undefined; guard += 1) {
+    if (externalSignal?.aborted === true) throw abortError();
+    const controller = new AbortController();
+    const plan = resolveThinkingFields(slot, thinkingMode);
+    const body: Record<string, unknown> = { model: slot.model, messages };
+    if (plan === null || !plan.omitTemperature) body["temperature"] = temperature;
+    if (useStream) {
+      body["stream"] = true;
+      if (includeStreamUsage) body["stream_options"] = { include_usage: true };
+    }
+    if (plan !== null) Object.assign(body, plan.fields);
+    attemptStartedAt = Date.now();
+    const requestSignal = externalSignal === undefined
+      ? controller.signal
+      : AbortSignal.any([externalSignal, controller.signal]);
+    const requestInit: RequestInit = {
+      method: "POST",
+      headers,
+      signal: requestSignal,
+      body: JSON.stringify(body),
+    };
+    let headerTimer: ReturnType<typeof setTimeout> | null = null;
+    let headerTimedOut = false;
+    if (!governed) {
+      headerTimer = setTimeout(() => {
+        headerTimedOut = true;
+        try { controller.abort("TTFT_TIMEOUT"); } catch { /* already aborted */ }
+      }, ttftMs);
+    }
+    let current: Response;
+    try {
+      current = await fetchImpl(url, governed ? withNetworkTimeoutMs(requestInit, ttftMs) : requestInit);
+    } catch (error) {
+      if (externalSignal?.aborted) throw abortError();
+      if (headerTimedOut || isTimeoutError(error)) {
+        if (attempts < maxRetries) {
+          await wait(backoffDelay(attempts, baseBackoffMs));
+          attempts += 1;
+          continue;
+        }
+        throw new LLMTimeoutError(hardMs);
+      }
+      if (attempts < maxRetries) {
+        await wait(backoffDelay(attempts, baseBackoffMs));
+        attempts += 1;
+        continue;
+      }
+      throw new Error("LLM request failed after retries: network error");
+    } finally {
+      if (headerTimer !== null) clearTimeout(headerTimer);
+    }
+    if ((current.status === 400 || current.status === 422) && plan !== null) {
+      markEndpointZeroThinkingUnsupported(slot.baseUrl, slot.model);
+      thinkingMode = undefined;
+      continue;
+    }
+    if ((current.status === 400 || current.status === 422) && useStream && includeStreamUsage) {
+      includeStreamUsage = false;
+      continue;
+    }
+    if ((current.status === 400 || current.status === 422) && useStream) {
+      useStream = false;
+      continue;
+    }
+    if (!governed) {
+      if (current.status === 401 || current.status === 402) {
+        throw new LLMHttpError(current.status, "LLM HTTP " + String(current.status));
+      }
+      if (current.status === 403 && (opts?.maxRetries ?? 1) > 0) {
+        const streak = noteAuth403Streak(slot.baseUrl, slot.model);
+        if (streak <= 2) {
+          await waitWithSignal(opts?.auth403CooldownMs ?? 10_000, externalSignal);
+          continue;
+        }
+        throw new LLMHttpError(403, "LLM HTTP 403");
+      }
+    }
+    if (current.ok) clearAuth403Streak(slot.baseUrl, slot.model);
+    if (isRetryableStatus(current.status) && attempts < maxRetries) {
+      await wait(backoffDelay(attempts, baseBackoffMs));
+      attempts += 1;
+      continue;
+    }
+    response = current;
+  }
+
+  if (response === undefined) throw new Error("LLM request failed");
+  if (!response.ok) throw new LLMHttpError(response.status, "LLM HTTP " + String(response.status));
+
+  const contentType = readContentType(response);
+  const bodyStream = response.body;
+  const canStream = bodyStream !== null && bodyStream !== undefined
+    && (contentType.includes("text/event-stream") || contentType.includes("application/x-ndjson"));
+  const controller = new AbortController();
+  const requestSignal = externalSignal === undefined
+    ? controller.signal
+    : AbortSignal.any([externalSignal, controller.signal]);
+  const timing: StreamingTextTiming = {
+    ttftMs,
+    idleMs,
+    hardMs,
+    attemptStartedAt,
+    baseUrl: slot.baseUrl,
+    model: slot.model,
+    thinkingEnabled: opts?.thinkingMode === "enabled",
+  };
+  if (canStream) {
+    return readStreamingTextResponse(
+      response,
+      contentType,
+      controller,
+      requestSignal,
+      externalSignal,
+      opts?.epoch,
+      opts?.onHeartbeat,
+      opts?.onTokenChunk,
+      timing,
+    );
+  }
+
+  let bodyTimedOut = false;
+  const bodyTimer = setTimeout(() => {
+    bodyTimedOut = true;
+    try { controller.abort("HARD_TIMEOUT"); } catch { /* already aborted */ }
+  }, Math.max(1, hardMs - (Date.now() - attemptStartedAt)));
+  let rawText: string;
+  try {
+    rawText = await response.text();
+  } catch (error) {
+    if (externalSignal?.aborted) throw abortError();
+    if (bodyTimedOut) throw new LLMTimeoutError(hardMs);
+    throw error;
+  } finally {
+    clearTimeout(bodyTimer);
+  }
+  recordEndpointTtftSample(slot.baseUrl, slot.model, Math.max(1, Date.now() - attemptStartedAt));
+  const envelope = tryParseLooseObject(rawText);
+  const content = (envelope !== undefined ? extractAssistantContent(envelope) : undefined) ?? rawText.trim();
+  if (content.length === 0) {
+    throw new StructuredParseError("LLM response did not contain assistant content", redactSecret(rawText, slot.apiKey));
+  }
+  if (opts?.onHeartbeat !== undefined) {
+    try { opts.onHeartbeat(); } catch { /* heartbeat must never break streaming */ }
+  }
+  if (opts?.onTokenChunk !== undefined) {
+    try { opts.onTokenChunk(content, content); } catch { /* consumer callback must never break streaming */ }
+  }
+  return content;
+}

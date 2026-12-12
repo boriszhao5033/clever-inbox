@@ -156,7 +156,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **DoD**: Copilot reads current viewport state, reads built-in manual, proposes rule patches & project tables with confirmation cards, reads/writes scoped memory notes, and passes `npx tsc --noEmit`, `npm test`, and `npm run build`.
 
 ### Phase 5: Thunderbird `.xpi` Packaging & Final Smoke Check
-- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v0.1.15.xpi`.
+- Add `npm run package:xpi` script to zip `dist/` into `clever-inbox-v1.0.0.xpi`.
 - Verify `background.js` opens `dashboard.html` cleanly in Thunderbird 128+, update `README.md` and `README.zh-CN.md` with `.xpi` installation steps.
 
 ---
@@ -183,12 +183,12 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
    - `DataCenterPage` includes a 1-click **Export / Import Workspace Profile (.json)** covering rules, memory notes, and projects (strictly excluding `secrets`).
 7. **Execution Boundary / 运行边界**：
    - `dashboard.html` invokes `CoreEngineAPI` directly (shared IndexedDB with MV3 extension origin, 100% dev-mode parity with `MockAdapter`). Attach a `beforeunload` confirmation guard whenever a sync/rerun job is actively running.
-﻿
+
 ---
 
 ## 8. v0.1.6 Implementation Update / v0.1.6 实现更新
 
-**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 added the Phase 5.6 surfaces in §8.7; v0.1.9 added the Phase 5.8 surfaces in §8.9; v0.1.10 added the Phase 5.9 surfaces in §8.10; v0.1.11 adds the Phase 5.10 surfaces in §8.11; v0.1.12 added the Phase 5.10.1 surfaces in §8.12; v0.1.13 added the Phase 5.11 surfaces in §8.13; v0.1.14 added the Phase 5.12 surfaces in §8.14; v0.1.15 adds the Phase 5.13 surfaces in §8.15. Where the earlier phase text differs, the current code and this section win.
+**Status / 状态：** The specification above describes the Phase 4A–4C design. v0.1.5 shipped the baseline below; v0.1.6 added the Phase 5.5 surfaces in §8.6; v0.1.7 added the Phase 5.6 surfaces in §8.7; v0.1.9 added the Phase 5.8 surfaces in §8.9; v0.1.10 added the Phase 5.9 surfaces in §8.10; v0.1.11 adds the Phase 5.10 surfaces in §8.11; v0.1.12 added the Phase 5.10.1 surfaces in §8.12; v0.1.13 added the Phase 5.11 surfaces in §8.13; v0.1.14 added the Phase 5.12 surfaces in §8.14; v0.1.15 added the Phase 5.13 surfaces in §8.15; v1.0.0 adds the Phase 5.14 surfaces in §8.16. Where the earlier phase text differs, the current code and this section win.
 
 ### 8.1 Carbon Theme and Layout / Carbon 主题与布局
 
@@ -243,7 +243,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 ### 8.5 Documentation Index / 文档索引
 
 - [`docs/AI_INTERFACE_SPEC.md`](./docs/AI_INTERFACE_SPEC.md) — authoritative AI tool, data, pipeline, and export contract.
-- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v0.1.15 addenda.
+- [`UI_CONTRACT.md`](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v1.0.0 addenda.
 - `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` — built-in bilingual manuals, zero developer jargon.
 ### 8.7 v0.1.7 Phase 5.6 Surfaces / v0.1.7 阶段 5.6 接口面
 
@@ -312,3 +312,9 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **Dual-bucket Stage 1 and Stage 2 aggregation.** `clusterAndPackStage1Batches` packs light and heavy buckets under `<= 6,500` tokens with 3:1 WRR interleave; `packStage2DynamicBatches` aggregates by `email.id`, dedupes repeated bodies, auto-dispatches near 350ms, and routes hard items through an independent `slowThinkingLane` capped at 2.5% of the run with concurrency `<= 2`.
 - **Fact-anchor correction and atomic write-behind.** `verifyEmailFactAnchors` accepts multilingual and quantifier anchors and issues exactly one targeted correction retry; `WriteBehindFlusher` commits atomic 32-mail/500ms micro-batches, retries transient lock errors, and protects an in-flight manual lock inside the transaction so a concurrent lock cannot be overwritten (TOCTOU-safe).
 - **Run-scoped caches and quiet scans.** The dehydration cache is a run-scoped 256-entry LRU over a 320-mail sliding window, and `workspaceLiveStore` performs zero full-table scans while a batch run is active and refreshes once idle. Packaging produces `clever-inbox-v0.1.15.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+### 8.16 v1.0.0 Phase 5.14 Surfaces / v1.0.0 阶段 5.14 接口面
+- **Streaming briefing panel.** `TodayBriefingPanel` renders SSE deltas into `data-testid="briefing-streaming-content"` section by section and colors `- [tag]` pills; a mid-stream stop drops the partial draft, restores the previous complete report, persists nothing, and does not advance the everyday checkpoint.
+- **Explicit zero-thinking and atomic abort.** `callStreamingTextLLM` injects `thinkingMode: "disabled"` and memory-degrades a rejected field once after HTTP 400/422; the request aborts atomically without a late write.
+- **Indexed selection and compact payload.** `selectScopedData` / `applyIgnoreGateToReportParams` read only the `receivedAt` index range and reuse the same-turn selection; expired OTPs older than 30 minutes are filtered and `prepareBriefingCompactPayload` trims items into `CompactItem` under a `32,000`-character direct budget with `2~3` concurrent shards for very large ranges.
+- **Transparent three-stage finalization.** `finalizingStageLabel.ts` maps `FinalizingStage` (`reconciling_chains` → `cleaning_tags` → `refreshing_views`) to bilingual status keys; `DataRepairSection`, `StatusBar`, and `TopSyncControls` show the three-step progress, lock pause and stop as `Finalizing…`, and reuse one table snapshot. Packaging produces `clever-inbox-v1.0.0.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.

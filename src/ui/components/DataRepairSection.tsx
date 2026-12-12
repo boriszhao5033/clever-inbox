@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Loader } from "lucide-react";
 import {
   inspectAndCleanStoreTags,
   uiT,
@@ -34,6 +35,7 @@ import { store, useCleanupRunning, useJobState } from "../services/runtime";
 import { useRateGovernorState } from "../services/llmRateGovernor";
 import { uiActions, useUiState } from "../state/uiStore";
 import { matchesMailFilters, type MailFilterState } from "./ruleFormHelpers";
+import { finalizingStageKey } from "./finalizingStageLabel";
 
 export interface DataRepairSectionProps {
   locale: LocaleCode;
@@ -289,6 +291,9 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
     : 0;
   const showProgress = started || running || repairState.lastCompletedAt !== null || repairState.paused
     || repairState.auditedCount > 0 || repairState.repairedCount > 0;
+  const finalizingStage = running ? (repairState.finalizingStage ?? null) : null;
+  const isFinalizing = finalizingStage !== null;
+  const finalizingLabelKey = finalizingStageKey(finalizingStage);
   const effectiveError = runError ?? repairState.errorMessage
     ?? (checkpoint?.pauseReason === "fatal_error" ? (checkpoint.fatalErrorMessage ?? null) : null);
   const fatalErrorText = ((): string | null => {
@@ -630,8 +635,14 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {running ? (
-                <button type="button" data-testid="data-repair-stop-btn" onClick={stopDataRepairJob} className="ci-btn ci-btn-danger ci-btn-sm">
-                  {uiT(locale, "data.repairPause")}
+                <button
+                  type="button"
+                  data-testid="data-repair-stop-btn"
+                  disabled={isFinalizing}
+                  onClick={stopDataRepairJob}
+                  className="ci-btn ci-btn-danger ci-btn-sm disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  {uiT(locale, isFinalizing ? "status.finalizingButton" : "data.repairPause")}
                 </button>
               ) : (
                 <button
@@ -689,6 +700,12 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
               <p className="text-[11px] tabular-nums ci-text-secondary" data-testid="data-repair-progress-fraction">
                 {uiT(locale, "data.repairProgressFraction", { processed, total, percent })}
               </p>
+              {isFinalizing && finalizingLabelKey !== null ? (
+                <p className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ci-text-primary)]" data-testid="data-repair-finalizing-stage">
+                  <Loader size={12} className="shrink-0 animate-spin" />
+                  {uiT(locale, finalizingLabelKey)}
+                </p>
+              ) : null}
               {running ? (
                 <p className="text-[11px] tabular-nums ci-text-muted" data-testid="data-repair-inflight-heartbeat">
                   {uiT(locale, "data.repairInflightHeartbeat", {

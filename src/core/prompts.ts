@@ -531,6 +531,16 @@ export interface Tier3Options {
   activeEventChains?: string;
 }
 
+export const MAX_PREVIOUS_REPORT_CHARS = 3_000;
+
+function truncatePreviousReportMarkdown(markdown: string): string {
+  if (markdown.length <= MAX_PREVIOUS_REPORT_CHARS) return markdown;
+  const cut = markdown.slice(0, MAX_PREVIOUS_REPORT_CHARS);
+  const lastNewline = cut.lastIndexOf("\n");
+  const trimmed = lastNewline > 0 ? cut.slice(0, lastNewline) : cut;
+  return trimmed.trimEnd();
+}
+
 export function buildTier3Messages(
   compactItemsJson: string,
   config: RulesConfig,
@@ -562,7 +572,7 @@ export function buildTier3Messages(
   const notices = [injectionNotice(itemsBlock.token)];
   const sections = [`Compact items JSON:\n${itemsBlock.block}`];
   if (opts.previousReport !== undefined) {
-    const previousBlock = makeUntrustedBlock(opts.previousReport.markdown);
+    const previousBlock = makeUntrustedBlock(truncatePreviousReportMarkdown(opts.previousReport.markdown));
     notices.push(injectionNotice(previousBlock.token));
     sections.push(`Previous report (for deltas):\n${previousBlock.block}`);
   }

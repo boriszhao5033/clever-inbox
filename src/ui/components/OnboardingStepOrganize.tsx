@@ -178,7 +178,7 @@ export function OnboardingStepOrganize({ locale, config }: OnboardingStepOrganiz
             <span className="text-[var(--ci-text-muted)]">{uiT(locale, jobState.phaseKey)}</span>
             <span className="tabular-nums text-[var(--ci-text-muted)]">{uiT(locale, "status.progress", { completed: jobState.completed, total: jobState.total })}</span>
           </span>
-          <button type="button" onClick={stopActiveJob} className={`ml-auto ${stopClass}`}>
+          <button type="button" onClick={() => stopActiveJob()} className={`ml-auto ${stopClass}`}>
             <CircleStop size={12} />
             {uiT(locale, "onboarding.step3.cancel")}
           </button>

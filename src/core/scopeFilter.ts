@@ -1,5 +1,5 @@
-﻿import type { CleverInboxStore } from "./store";
-import type { ExtractedItem, ReportFilters, ReportTimeScope, StoredEmail, StoredReport } from "../types/email";
+import type { CleverInboxStore } from "./store";
+import type { ExtractedItem, GenerateReportParams, ReportFilters, ReportTimeScope, StoredEmail, StoredReport } from "../types/email";
 import type { I18nKey, I18nParams } from "../types/i18n";
 import { t } from "../i18n";
 
@@ -51,8 +51,6 @@ export async function selectScopedData(
   filters?: ReportFilters,
 ): Promise<ScopedSelection> {
   const scope: ReportTimeScope = timeScope ?? { mode: "date_range", fromTs: 0, toTs: Number.MAX_SAFE_INTEGER };
-  const allEmails = await store.emails.toArray();
-  const allItems = await store.items.toArray();
   const reports = await store.reports.toArray();
   let latestPreviousReport: StoredReport | undefined;
   for (const report of reports) {
@@ -60,7 +58,37 @@ export async function selectScopedData(
     if (latestPreviousReport === undefined || report.createdAt > latestPreviousReport.createdAt) latestPreviousReport = report;
   }
   const prevTo = latestPreviousReport?.coveredToTs ?? 0;
-  const emailMap = new Map(allEmails.map((email) => [email.id, email] as const));
+
+  let scopedEmails: StoredEmail[];
+  let scopedItems: ExtractedItem[];
+  if (scope.mode === "since_last_report") {
+    scopedEmails = await store.emails.where("receivedAt").aboveOrEqual(prevTo).toArray();
+    scopedItems = await store.items.where("receivedAt").aboveOrEqual(prevTo).toArray();
+  } else if (scope.mode === "date_range") {
+    const hasFrom = scope.fromTs > 0;
+    const boundedTo = scope.toTs < Number.MAX_SAFE_INTEGER;
+    if (hasFrom && boundedTo) {
+      scopedEmails = await store.emails.where("receivedAt").between(scope.fromTs, scope.toTs, true, true).toArray();
+      scopedItems = await store.items.where("receivedAt").between(scope.fromTs, scope.toTs, true, true).toArray();
+    } else if (hasFrom) {
+      scopedEmails = await store.emails.where("receivedAt").aboveOrEqual(scope.fromTs).toArray();
+      scopedItems = await store.items.where("receivedAt").aboveOrEqual(scope.fromTs).toArray();
+    } else if (boundedTo) {
+      scopedEmails = await store.emails.where("receivedAt").between(0, scope.toTs, true, true).toArray();
+      scopedItems = await store.items.where("receivedAt").between(0, scope.toTs, true, true).toArray();
+    } else {
+      scopedEmails = await store.emails.toArray();
+      scopedItems = await store.items.toArray();
+    }
+  } else {
+    scopedEmails = await store.emails.where("syncBatchId").equals(scope.batchId).toArray();
+    const batchEmailIds = scopedEmails.map((email) => email.id);
+    scopedItems = batchEmailIds.length > 0
+      ? await store.items.where("emailId").anyOf(batchEmailIds).toArray()
+      : [];
+  }
+
+  const emailMap = new Map(scopedEmails.map((email) => [email.id, email] as const));
   const excludeIgnored = filters?.excludeIgnored ?? true;
   const accountIds = filters?.accountIds;
   const senderQueries = filters?.senderQueries;
@@ -83,7 +111,7 @@ export async function selectScopedData(
   };
 
   const items: ExtractedItem[] = [];
-  for (const item of allItems) {
+  for (const item of scopedItems) {
     if (item.ext["tier1Pending"] === true) continue;
     const parent = emailMap.get(item.emailId);
     if (parent === undefined) continue;
@@ -96,7 +124,7 @@ export async function selectScopedData(
 
   const hasItemFilters = ruleIdSet !== null || (keyword !== undefined && keyword.length > 0);
   const matchingEmailIds = new Set(items.map((item) => item.emailId));
-  const emails = allEmails.filter((email) =>
+  const emails = scopedEmails.filter((email) =>
     inScope(email.receivedAt, email.syncBatchId, scope, prevTo) && baseOk(email) && (!hasItemFilters || matchingEmailIds.has(email.id)),
   );
 
@@ -120,4 +148,30 @@ export async function selectScopedData(
     coveredToTs: hasTime ? maxTs : now,
     latestPreviousReport,
   };
+}
+
+const PRELOADED_SCOPED_SELECTION: unique symbol = Symbol("ci.preloadedScopedSelection");
+
+function isScopedSelection(value: unknown): value is ScopedSelection {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as { emails?: unknown; items?: unknown; emailMap?: unknown };
+  return Array.isArray(candidate.emails) && Array.isArray(candidate.items) && candidate.emailMap instanceof Map;
+}
+
+export function withPreloadedScopedSelection(
+  params: GenerateReportParams,
+  selection: ScopedSelection,
+): GenerateReportParams {
+  const next: GenerateReportParams = { ...params };
+  Object.defineProperty(next, PRELOADED_SCOPED_SELECTION, {
+    value: selection,
+    enumerable: false,
+    configurable: true,
+  });
+  return next;
+}
+
+export function readPreloadedScopedSelection(params: GenerateReportParams): ScopedSelection | undefined {
+  const value: unknown = (params as { [PRELOADED_SCOPED_SELECTION]?: unknown })[PRELOADED_SCOPED_SELECTION];
+  return isScopedSelection(value) ? value : undefined;
 }

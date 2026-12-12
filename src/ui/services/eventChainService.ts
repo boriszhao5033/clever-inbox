@@ -38,6 +38,9 @@ export interface ReconcileEventChainsOptions {
   outputLanguage?: string;
   nowMs?: number;
   mode?: EventChainGenerationMode;
+  preloadedEmails?: readonly StoredEmail[];
+  preloadedItems?: readonly ExtractedItem[];
+  onHeartbeat?: () => void;
 }
 
 export interface ReconcileEventChainsResult {
@@ -574,17 +577,67 @@ export function reconcileEventChains(
   return task;
 }
 
-async function pruneEmptyGhostChains(store: CleverInboxStore): Promise<void> {
-  const [chains, nodes] = await Promise.all([
-    store.listEventChains({ includeArchived: true }),
-    store.event_nodes.toArray(),
-  ]);
-  const counts = new Map<string, number>();
-  for (const node of nodes) counts.set(node.chainId, (counts.get(node.chainId) ?? 0) + 1);
+interface CleanupJunkChainsParams {
+  store: CleverInboxStore;
+  chains: readonly EventChainRecord[];
+  nodes: readonly EventNodeRecord[];
+  emails: readonly StoredEmail[];
+  items: readonly ExtractedItem[];
+  onHeartbeat?: () => void;
+}
+
+async function cleanupJunkChainsInMemory(params: CleanupJunkChainsParams): Promise<void> {
+  const { store, chains, nodes, emails, items, onHeartbeat } = params;
+  const nodesByChain = new Map<string, EventNodeRecord[]>();
+  for (const node of nodes) {
+    const bucket = nodesByChain.get(node.chainId);
+    if (bucket === undefined) nodesByChain.set(node.chainId, [node]);
+    else bucket.push(node);
+  }
+  const emailById = new Map(emails.map((email) => [email.id, email] as const));
+  const itemsByEmail = new Map<string, ExtractedItem[]>();
+  for (const item of items) {
+    const bucket = itemsByEmail.get(item.emailId);
+    if (bucket === undefined) itemsByEmail.set(item.emailId, [item]);
+    else bucket.push(item);
+  }
+  const chainIdsToDelete: string[] = [];
+  const nodeIdsByChain = new Map<string, string[]>();
   for (const chain of chains) {
-    if ((counts.get(chain.id) ?? 0) === 0 && chain.isManualChain !== true) {
-      await store.event_chains.delete(chain.id);
+    if (chain.isManualChain === true) continue;
+    const chainNodes = nodesByChain.get(chain.id) ?? [];
+    if (chainNodes.length === 0) {
+      chainIdsToDelete.push(chain.id);
+      continue;
     }
+    if (chainNodes.length !== 1) continue;
+    const only = chainNodes[0];
+    if (only === undefined || only.emailId === null) continue;
+    const email = emailById.get(only.emailId);
+    const emailItems = email === undefined ? [] : itemsByEmail.get(email.id) ?? [];
+    const item = emailItems.find((entry) => entry.id === only.itemId) ?? emailItems[0];
+    const noise = chain.projectId === null && email !== undefined && item !== undefined
+      ? isAutoChainNoiseCandidate(email, item)
+      : false;
+    const settledOrphan = chain.canonicalStage === "completed" && chain.projectId === null && chain.boundEmailIds.length === 0;
+    if (!noise && !settledOrphan) continue;
+    chainIdsToDelete.push(chain.id);
+    nodeIdsByChain.set(chain.id, chainNodes.map((node) => node.id));
+  }
+  if (chainIdsToDelete.length === 0) return;
+  for (let offset = 0; offset < chainIdsToDelete.length; offset += 256) {
+    const chainChunk = chainIdsToDelete.slice(offset, offset + 256);
+    const nodeIds: string[] = [];
+    for (const chainId of chainChunk) {
+      const ids = nodeIdsByChain.get(chainId);
+      if (ids !== undefined) nodeIds.push(...ids);
+    }
+    await store.transaction("rw", store.event_nodes, store.event_chains, async () => {
+      if (nodeIds.length > 0) await store.event_nodes.bulkDelete(nodeIds);
+      await store.event_chains.bulkDelete(chainChunk);
+    });
+    onHeartbeat?.();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 }
 
@@ -599,11 +652,11 @@ async function reconcileEventChainsBody(
   const mode = opts?.mode ?? config.global.event_chain_mode ?? "auto";
   const projects = (opts?.projects ?? []).filter((project) => project.isIgnored !== true);
   const tombstones = await store.getTombstoneIdSet();
-  const allEmails = await store.emails.toArray();
+  const allEmails: readonly StoredEmail[] = opts?.preloadedEmails ?? await store.emails.toArray();
   const emails = allEmails.filter((email) => !email.isIgnored && !tombstones.has(email.id));
   const useOverrides = store === runtimeStore;
   const overrides = useOverrides ? getOverridesSnapshot() : {};
-  const rawItems = await store.items.toArray();
+  const rawItems: readonly ExtractedItem[] = opts?.preloadedItems ?? await store.items.toArray();
   const rawByEmail = new Map<string, ExtractedItem[]>();
   for (const item of rawItems) {
     if (item.ext["tier1Pending"] === true) continue;
@@ -623,7 +676,8 @@ async function reconcileEventChainsBody(
     }
   }
 
-  const chains = await store.listEventChains({ includeArchived: false });
+  const allChains = await store.listEventChains({ includeArchived: true });
+  const chains = allChains.filter((chain) => chain.isArchived !== true);
   const chainById = new Map(chains.map((chain) => [chain.id, chain] as const));
   const chainByKey = new Map<string, EventChainRecord>();
   for (const chain of chains) chainByKey.set(chainKey(chain.projectId, chain.topicKey), chain);
@@ -814,6 +868,7 @@ async function reconcileEventChainsBody(
       await store.transaction("rw", store.event_nodes, store.event_chains, async () => {
         await store.event_nodes.bulkPut(chunk);
       });
+      opts?.onHeartbeat?.();
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
@@ -848,12 +903,25 @@ async function reconcileEventChainsBody(
       await store.transaction("rw", store.event_nodes, store.event_chains, async () => {
         await store.event_chains.bulkPut(chunk);
       });
+      opts?.onHeartbeat?.();
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
 
-  await pruneEmptyGhostChains(store);
-  await cleanJunkEventChains(store);
+  const finalChainById = new Map<string, EventChainRecord>();
+  for (const chain of allChains) finalChainById.set(chain.id, chain);
+  for (const [chainId, chain] of chainsToWrite) finalChainById.set(chainId, chain);
+  const finalNodeById = new Map<string, EventNodeRecord>();
+  for (const node of existingNodes) finalNodeById.set(node.id, node);
+  for (const node of nodesToWrite) finalNodeById.set(node.id, node);
+  await cleanupJunkChainsInMemory({
+    store,
+    chains: [...finalChainById.values()],
+    nodes: [...finalNodeById.values()],
+    emails: allEmails,
+    items: rawItems,
+    onHeartbeat: opts?.onHeartbeat,
+  });
 
   return { chainCount: affectedChainIds.size, nodeCount: assignments.length };
 }
@@ -1638,17 +1706,35 @@ export async function cleanJunkEventChains(
 ): Promise<{ removedChainCount: number; removedNodeCount: number }> {
   const allowed = chainIds === undefined ? null : new Set(chainIds);
   const preview = await previewJunkEventChains(store);
+  const targets = preview.filter((entry) => allowed === null || allowed.has(entry.chain.id));
+  if (targets.length === 0) return { removedChainCount: 0, removedNodeCount: 0 };
+  const targetChainIds = targets.map((entry) => entry.chain.id);
+  const targetChainIdSet = new Set(targetChainIds);
+  const nodes = await store.event_nodes.toArray();
+  const nodeIdsByChain = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (!targetChainIdSet.has(node.chainId)) continue;
+    const bucket = nodeIdsByChain.get(node.chainId);
+    if (bucket === undefined) nodeIdsByChain.set(node.chainId, [node.id]);
+    else bucket.push(node.id);
+  }
   let removedChainCount = 0;
   let removedNodeCount = 0;
-  for (const entry of preview) {
-    if (allowed !== null && !allowed.has(entry.chain.id)) continue;
-    const nodes = await store.listEventNodes(entry.chain.id);
-    for (const node of nodes) {
-      await store.event_nodes.delete(node.id);
-      removedNodeCount += 1;
+  for (let offset = 0; offset < targetChainIds.length; offset += 256) {
+    const chainChunk = targetChainIds.slice(offset, offset + 256);
+    const nodeIds: string[] = [];
+    for (const chainId of chainChunk) {
+      const ids = nodeIdsByChain.get(chainId);
+      if (ids !== undefined) nodeIds.push(...ids);
     }
-    await store.event_chains.delete(entry.chain.id);
-    removedChainCount += 1;
+    await store.transaction("rw", store.event_nodes, store.event_chains, async () => {
+      for (let nodeOffset = 0; nodeOffset < nodeIds.length; nodeOffset += 256) {
+        await store.event_nodes.bulkDelete(nodeIds.slice(nodeOffset, nodeOffset + 256));
+      }
+      await store.event_chains.bulkDelete(chainChunk);
+    });
+    removedChainCount += chainChunk.length;
+    removedNodeCount += nodeIds.length;
   }
   return { removedChainCount, removedNodeCount };
 }

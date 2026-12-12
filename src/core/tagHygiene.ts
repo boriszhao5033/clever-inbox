@@ -218,11 +218,15 @@ export async function inspectAndCleanStoreTags(
     dryRun?: boolean;
     overridesMap?: Record<string, { extraTags?: readonly string[] }>;
     activeRuleNames?: Iterable<string>;
+    preloadedEmailIds?: ReadonlySet<string>;
+    preloadedItems?: readonly ExtractedItem[];
+    onHeartbeat?: () => void;
   },
 ): Promise<DirtyTagAuditReport> {
   const maxTagsPerEmail = (await store.config.get("active"))?.config.global.max_tags_per_email ?? MAX_TAGS_PER_EMAIL;
-  const emailIds = new Set<string>(await store.emails.toCollection().primaryKeys());
-  const items = await store.items.toArray();
+  const emailIds: ReadonlySet<string> = opts?.preloadedEmailIds
+    ?? new Set<string>(await store.emails.toCollection().primaryKeys());
+  const items = opts?.preloadedItems ?? await store.items.toArray();
   const groups = new Map<string, ExtractedItem[]>();
   for (const item of items) {
     const bucket = groups.get(item.emailId);
@@ -272,10 +276,22 @@ export async function inspectAndCleanStoreTags(
     }
   }
   if (opts?.dryRun !== true) {
-    await store.transaction("rw", store.items, async () => {
-      if (orphanItemIds.length > 0) await store.items.bulkDelete(orphanItemIds);
-      if (changedItems.length > 0) await store.items.bulkPut(changedItems);
-    });
+    for (let offset = 0; offset < orphanItemIds.length; offset += 500) {
+      const chunk = orphanItemIds.slice(offset, offset + 500);
+      await store.transaction("rw", store.items, async () => {
+        await store.items.bulkDelete(chunk);
+      });
+      opts?.onHeartbeat?.();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    for (let offset = 0; offset < changedItems.length; offset += 500) {
+      const chunk = changedItems.slice(offset, offset + 500);
+      await store.transaction("rw", store.items, async () => {
+        await store.items.bulkPut(chunk);
+      });
+      opts?.onHeartbeat?.();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
   }
   const seen = new Set<string>();
   const activeTags: string[] = [];

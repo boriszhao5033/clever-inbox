@@ -1,9 +1,11 @@
 import { z } from "zod";
-import { CANONICAL_EVENT_STAGES, MAX_EVENT_CHAIN_NODES, computeProjectEffectiveStatus, defaultStageLabel, getFactoryStageDirective, isChainInactive14Days, isCanonicalEventStage, neutralizeFenceMarkers, normalizeTopicKey, PROMPT_STAGE_IDS, SlotNameSchema, sortPartitionedChains, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT, wrapUntrustedEmail } from "../../index";
-import type { CanonicalEventStage, CleanupTombstoneRecord, EventChainRecord, EventNodeRecord, LocaleCode, MailAccountInfo, PromptStageId, RulesConfig, SlotName } from "../../index";
+import { CANONICAL_EVENT_STAGES, MAX_EVENT_CHAIN_NODES, computeProjectEffectiveStatus, defaultStageLabel, getFactoryStageDirective, isChainInactive14Days, isCanonicalEventStage, neutralizeFenceMarkers, normalizeTopicKey, PROMPT_STAGE_IDS, SlotNameSchema, sortPartitionedChains, inspectAndCleanStoreTags, sanitizeEditableDirective, t, uiT, wrapUntrustedEmail, prepareBriefingCompactPayload, BRIEFING_DIRECT_BUDGET_CHARS, estimatePromptTokens } from "../../index";
+import type { CanonicalEventStage, CleanupTombstoneRecord, EventChainRecord, EventNodeRecord, LocaleCode, MailAccountInfo, PromptStageId, ReportTimeScope, RulesConfig, SlotName } from "../../index";
 import { getAiInterfaceSpecMarkdown, getManualMarkdown } from "../../docs";
 import { runLocalEmailSearchTool } from "../services/emailSearch";
 import { adapter, queries, store } from "../services/runtime";
+import { buildIgnoreContext } from "../services/aiPipelineBridge";
+import { filterBriefingCandidates } from "../services/ignoreGate";
 import { collectAvailableAccounts, getAccountAiMinDates } from "../services/runtimeSupport";
 import { listGlobalCheckpoints, previewCheckpointDiff } from "../services/checkpointService";
 import type { CheckpointDiffPreview } from "../services/checkpointService";
@@ -262,33 +264,49 @@ async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promi
   proposalSnapshotMap.set(proposal.id, plan.matchedEmailIds);
   return { content: "Prepared a pending local cleanup proposal for confirmation.", proposal };
 }
-function estimateReportScope(
-  timeScope: unknown,
-  emails: readonly { id: string; receivedAt: number; syncBatchId: string; cleanMarkdown: string }[],
-  items: readonly { emailId: string }[],
-): { entries: number; tokensMin: number; tokensMax: number } {
-  const scope = isRecord(timeScope) ? timeScope : {};
-  const mode = asString(scope["mode"], "since_last_report");
-  const batchId = asString(scope["batchId"]);
-  const rawFrom = scope["fromTs"];
-  const rawTo = scope["toTs"];
-  const fromTs = typeof rawFrom === "number" && Number.isFinite(rawFrom) ? rawFrom : Number.NEGATIVE_INFINITY;
-  const toTs = typeof rawTo === "number" && Number.isFinite(rawTo) ? rawTo : Number.POSITIVE_INFINITY;
-  const inScope = (email: { receivedAt: number; syncBatchId: string }): boolean => {
-    if (mode === "batch") return email.syncBatchId === batchId;
-    if (mode === "date_range") return email.receivedAt >= fromTs && email.receivedAt <= toTs;
-    return true;
-  };
-  const candidates = emails.filter(inScope);
-  const candidateIds = new Set(candidates.map((email) => email.id));
-  let entries = 0;
-  for (const item of items) if (candidateIds.has(item.emailId)) entries += 1;
-  let tokensMin = 0;
-  let tokensMax = 0;
-  for (const email of candidates) {
-    const chars = email.cleanMarkdown.trim().length;
-    tokensMin += 120 + Math.floor(chars / 6);
-    tokensMax += 320 + Math.ceil(chars / 2);
+function resolveEstimateReportScope(timeScope: unknown): ReportTimeScope {
+  if (!isRecord(timeScope)) return { mode: "since_last_report" };
+  const mode = asString(timeScope["mode"], "since_last_report");
+  if (mode === "batch") {
+    const batchId = asString(timeScope["batchId"]);
+    return batchId.length > 0 ? { mode: "batch", batchId } : { mode: "since_last_report" };
+  }
+  if (mode === "date_range") {
+    const rawFrom = timeScope["fromTs"];
+    const rawTo = timeScope["toTs"];
+    const fromTs = typeof rawFrom === "number" && Number.isFinite(rawFrom) ? rawFrom : 0;
+    const toTs = typeof rawTo === "number" && Number.isFinite(rawTo) ? rawTo : Number.MAX_SAFE_INTEGER;
+    return { mode: "date_range", fromTs, toTs };
+  }
+  return { mode: "since_last_report" };
+}
+
+async function estimateReportScope(
+  resolvedScope: ReportTimeScope,
+): Promise<{ entries: number; tokensMin: number; tokensMax: number }> {
+  const [reportEmails, reportItems] = await Promise.all([
+    queries.listEmails({ timeScope: resolvedScope, filters: { excludeIgnored: false } }),
+    queries.listItems({ timeScope: resolvedScope, filters: { excludeIgnored: false } }),
+  ]);
+  const ctx = await buildIgnoreContext(store, { preloadedItems: reportItems });
+  const { allowedEmails, allowedItems } = filterBriefingCandidates(reportEmails, reportItems, ctx);
+  if (allowedItems.length === 0) return { entries: 0, tokensMin: 0, tokensMax: 0 };
+  const config = await queries.getConfig();
+  const emailMap = new Map(allowedEmails.map((email) => [email.id, email] as const));
+  const prepared = prepareBriefingCompactPayload(allowedItems, emailMap, config, []);
+  const entries = prepared.entries.length;
+  if (entries === 0) return { entries: 0, tokensMin: 0, tokensMax: 0 };
+  const compactJson = JSON.stringify(prepared.compact);
+  const payloadTokens = estimatePromptTokens(compactJson);
+  const systemOverhead = 900;
+  const outputOverhead = 1_200;
+  let tokensMin = payloadTokens + systemOverhead;
+  let tokensMax = Math.ceil(payloadTokens * 1.6) + outputOverhead;
+  if (compactJson.length > BRIEFING_DIRECT_BUDGET_CHARS) {
+    const shardCount = compactJson.length <= BRIEFING_DIRECT_BUDGET_CHARS * 2 ? 2 : 3;
+    const shardOverhead = shardCount * 500;
+    tokensMin += shardOverhead;
+    tokensMax += shardOverhead + Math.ceil(payloadTokens * 0.5);
   }
   return { entries, tokensMin, tokensMax };
 }
@@ -1705,13 +1723,10 @@ export async function executeToolCall(call: PlannedToolCall, locale: LocaleCode)
     const toTs = typeof rawToTs === "number" && Number.isFinite(rawToTs) ? rawToTs : undefined;
     let timeScope: unknown = isRecord(rawTimeScope) ? rawTimeScope : { mode: "since_last_report" };
     if (!isRecord(rawTimeScope) && fromTs !== undefined && toTs !== undefined) timeScope = { mode: "date_range", fromTs, toTs };
-    const [reportEmails, reportItems] = await Promise.all([
-      queries.listEmails({ filters: { excludeIgnored: false } }),
-      queries.listItems({ filters: { excludeIgnored: false } }),
-    ]);
-    const estimate = estimateReportScope(timeScope, reportEmails, reportItems);
+    const resolvedScope = resolveEstimateReportScope(timeScope);
+    const estimate = await estimateReportScope(resolvedScope);
     const payload = {
-      timeScope,
+      timeScope: resolvedScope,
       filters: call.args["filters"],
       customInstruction: asString(call.args["customInstruction"]),
       scopeLabel: asString(call.args["scopeLabel"], "Since the last briefing"),

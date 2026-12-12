@@ -1,8 +1,13 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v0.1.15. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v1.0.0. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
-## What's New in v0.1.15
+## What's New in v1.0.0
+
+- **Today briefing streams to the screen in seconds, section by section.** After you click generate or refresh, the first points begin to appear live within a second or two, and the colored category tags light up in step. If you press stop while it is still writing, the app immediately drops the unfinished draft and restores the previous complete briefing, so it never leaves a broken briefing and never advances the everyday briefing progress anchor. The briefing automatically ignores one-time verification codes older than 30 minutes and favors important to-dos, bills, and ongoing matters; very large topic briefings are split into parallel sections that are refined and then combined into one finished piece.
+- **A transparent three-step finish and mis-click protection after bulk organizing and repair reach 100%.** Once every message is fully processed at 100%, the Data Center and the bottom status bar show, in order, "Emails processed · Reconciling event chains (1/3)…", "Cleaning redundant and orphan tags (2/3)…", and "Refreshing workspace views (3/3)…", while the pause and stop buttons are temporarily locked to "Finalizing…" so a last-second mis-click cannot interrupt the local save. The whole finish is also noticeably faster.
+
+### Carried over from v0.1.15
 
 - **Faster, steadier bulk organizing and repair.** Light and heavy mail are now sorted into smart buckets, and several items from the same message are handled together, so thousands of messages finish in far less time with more consistent results.
 - **Safe automatic pause when throttled or out of allowance.** When the service keeps limiting requests, or your account runs out of allowance and the task cannot move forward, the app now pauses safely and saves the full checkpoint. The status bar and Data Center explain why, and once your allowance is restored you can continue from the breakpoint in one click.

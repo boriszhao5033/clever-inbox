@@ -5,13 +5,14 @@ import {
   getRunEpoch, uiT,
 } from "../../index";
 import type {
-  ChatMessage, CoreEngineAPI, GenerateReportParams, GlobalConfig, LLMClientOptions,
+  ChatMessage, CoreEngineAPI, FinalizingStage, GenerateReportParams, GlobalConfig, LLMClientOptions,
   MailAccountInfo, MailAdapter, ModelSlotConfig, RulesConfig, SlotName, StoredReport, SyncProgressEvent, UiKey,
 } from "../../index";
 import { getTokenSnapshot, tokenActions } from "../state/tokenStore";
 import { buildScopedBackgroundMemory } from "../state/memoryStore";
 import { monitoredFetch } from "./runtimeSupport";
 import { getAccountAiMinTimestamps, getSavedReportCheckpointTs, saveReportCheckpointTs } from "./runtimeSupport";
+import { refreshWorkspaceLiveStore } from "../state/workspaceLiveStore";
 import { WindowedAdapter } from "./windowedAdapter";
 import { createPipelineFetch } from "./aiPipelineBridge";
 import { createPipelineEngine } from "./pipelineEngine";
@@ -130,9 +131,12 @@ export type JobKind = "sync" | "report" | "rerun" | "backfill" | "repair";
 export interface JobState {
   running: boolean; jobKind: JobKind | null; phaseKey: UiKey; completed: number; total: number;
   cancelled: boolean; errorMessage: string | null;
+  streamingBriefingMarkdown?: string | null;
+  finalizingStage?: FinalizingStage | null;
 }
 const INITIAL_JOB_STATE: JobState = Object.freeze({
   running: false, jobKind: null, phaseKey: "status.ready", completed: 0, total: 0, cancelled: false, errorMessage: null,
+  streamingBriefingMarkdown: null, finalizingStage: null,
 });
 const jobListeners = new Set<() => void>();
 let jobState: JobState = INITIAL_JOB_STATE;
@@ -174,11 +178,16 @@ function refreshJobTimeout(controller: AbortController): void {
     if (activeController !== controller) return;
     controller.abort();
     clearProgressFlush();
-    setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+    setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null, finalizingStage: null });
   }, 180_000);
 }
 export function refreshActiveJobWatchdog(): void {
   if (activeController !== null) refreshJobTimeout(activeController);
+}
+export function handleFinalizingStage(stage: FinalizingStage | null): void {
+  refreshActiveJobWatchdog();
+  setJobState({ finalizingStage: stage });
+  if (stage === "refreshing_views") void refreshWorkspaceLiveStore();
 }
 registerWatchdogHeartbeat(refreshActiveJobWatchdog);
 let progressFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -241,6 +250,7 @@ function handleRuntimeRateCircuit(): void {
     phaseKey: "status.rateCircuitPaused",
     cancelled: false,
     errorMessage: uiT(DETECTED_BROWSER_LOCALE, "status.rateCircuitPaused"),
+    finalizingStage: null,
   });
 }
 registerRateGovernorCircuitBreakerListener(handleRuntimeRateCircuit);
@@ -254,7 +264,7 @@ export function beginJob(kind: JobKind): AbortController {
   windowedAdapter.setAccountMinTimestamps(getAccountAiMinTimestamps());
   const controller = new AbortController();
   activeController = controller;
-  setJobState({ running: true, jobKind: kind, phaseKey: "status.fetching", completed: 0, total: 0, cancelled: false, errorMessage: null });
+  setJobState({ running: true, jobKind: kind, phaseKey: "status.fetching", completed: 0, total: 0, cancelled: false, errorMessage: null, streamingBriefingMarkdown: null, finalizingStage: null });
   refreshJobTimeout(controller);
   return controller;
 }
@@ -275,20 +285,20 @@ async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise
       if (controller.signal.aborted) {
         await cleanupAbortedEmails(store);
         if (getRunEpoch() !== expectedEpoch || activeController !== controller) return false;
-        setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+        setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null, finalizingStage: null });
         return false;
       }
-      setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null });
+      setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null, finalizingStage: null });
       return true;
     } catch (error) {
       if (controller.signal.aborted) await cleanupAbortedEmails(store);
       if (getRunEpoch() !== expectedEpoch || activeController !== controller) return false;
       if (controller.signal.aborted) {
-        setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+        setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null, finalizingStage: null });
         return false;
       }
       console.error("[CleverInbox]", error);
-      setJobState({ running: false, jobKind: null, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE) });
+      setJobState({ running: false, jobKind: null, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE), finalizingStage: null });
       return false;
     } finally {
       if (activeController === controller) { activeController = null; clearJobTimeout(); clearProgressFlush(); }
@@ -316,7 +326,7 @@ export async function runSyncJob(opts: {
   windowedAdapter.setIncludedAccountIds(opts.accountIds ?? null);
   windowedAdapter.setAccountMinTimestamps(getAccountAiMinTimestamps());
   try {
-    return await runJob("sync", () => engine.syncNew({ onProgress: handleProgress }));
+    return await runJob("sync", () => engine.syncNew({ onProgress: handleProgress, onFinalizingStage: handleFinalizingStage }));
   } finally {
     windowedAdapter.setMinTimestampFloor(0);
     windowedAdapter.setIncludedAccountIds(null);
@@ -328,7 +338,8 @@ export async function runBackgroundAutoSyncIfIdle(): Promise<boolean> {
 }export async function runRerunJob(emailIds: string[]): Promise<boolean> {
   return (await forceReprocessEmails(emailIds)).ok;
 }
-export function stopActiveJob(): void {
+export function stopActiveJob(opts?: { force?: boolean }): void {
+  if (opts?.force !== true && jobState.running && (jobState.finalizingStage ?? null) !== null) return;
   const controller = activeController;
   const hadActive = controller !== null || jobState.running;
   abortActiveEpoch("USER_PAUSED");
@@ -339,7 +350,7 @@ export function stopActiveJob(): void {
   clearProgressFlush();
   if (!hadActive) return;
   if (controller !== null) releaseJobController(controller);
-  setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null });
+  setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null, streamingBriefingMarkdown: null, finalizingStage: null });
   void cleanupAbortedEmails(store);
 }
 export function trackActiveJobPromise<T>(task: Promise<T>): Promise<T> {
@@ -352,7 +363,7 @@ export function trackActiveJobPromise<T>(task: Promise<T>): Promise<T> {
 }
 export async function stopAndDrainActiveJob(): Promise<void> {
   cancelAllActiveTranslations();
-  stopActiveJob();
+  stopActiveJob({ force: true });
   const pending = [...activeJobPromises];
   if (pending.length > 0) await Promise.allSettled(pending);
   await drainLocalCleanup();
@@ -395,6 +406,37 @@ export async function runReportJob(params: GenerateReportParams): Promise<Stored
 }
 async function runReportJobBody(params: GenerateReportParams): Promise<StoredReport | null> {
   const controller = beginJob("report");
+  let throttleTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingStreaming: string | null = null;
+  let lastStreamingPushAt = 0;
+  let firstStreamChunkHandled = false;
+  const clearStreamingThrottle = (): void => {
+    if (throttleTimer !== null) { clearTimeout(throttleTimer); throttleTimer = null; }
+    pendingStreaming = null;
+  };
+  const pushStreamingMarkdown = (accumulated: string, immediate: boolean): void => {
+    if (activeController !== controller || controller.signal.aborted) return;
+    const now = Date.now();
+    if (immediate || now - lastStreamingPushAt >= 120) {
+      clearStreamingThrottle();
+      lastStreamingPushAt = now;
+      setJobState({ streamingBriefingMarkdown: accumulated });
+      refreshActiveJobWatchdog();
+      return;
+    }
+    pendingStreaming = accumulated;
+    if (throttleTimer !== null) return;
+    throttleTimer = setTimeout(() => {
+      throttleTimer = null;
+      const value = pendingStreaming;
+      pendingStreaming = null;
+      if (value === null) return;
+      if (activeController !== controller || controller.signal.aborted) return;
+      lastStreamingPushAt = Date.now();
+      setJobState({ streamingBriefingMarkdown: value });
+      refreshActiveJobWatchdog();
+    }, Math.max(0, 120 - (Date.now() - lastStreamingPushAt)));
+  };
   try {
     const effective = await resolveReportScope(params, {
       getCheckpoint: getSavedReportCheckpointTs,
@@ -404,22 +446,39 @@ async function runReportJobBody(params: GenerateReportParams): Promise<StoredRep
     const enriched = scopeMemory.trim().length > 0
       ? { ...effective, customInstruction: [effective.customInstruction, `Background memory:\n${scopeMemory}`].filter((part) => typeof part === "string" && part.length > 0).join("\n\n") }
       : effective;
-    const report = await engine.generateReport(enriched);
+    const report = await engine.generateReport({
+      ...enriched,
+      signal: controller.signal,
+      onStreamChunk: (_delta: string, accumulated: string) => {
+        const immediate = !firstStreamChunkHandled;
+        firstStreamChunkHandled = true;
+        pushStreamingMarkdown(accumulated, immediate);
+      },
+    });
+    clearStreamingThrottle();
+    if (controller.signal.aborted) await cleanupAbortedEmails(store);
+    if (activeController !== controller) return null;
+    if (controller.signal.aborted) {
+      setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null, streamingBriefingMarkdown: null });
+      return null;
+    }
     if (report.checkpointEligible || (params.timeScope.mode === "since_last_report" && params.filters === undefined)) {
       saveReportCheckpointTs(report.coveredToTs);
     }
-    if (controller.signal.aborted) await cleanupAbortedEmails(store);
-    if (activeController !== controller) return null;
-    setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null });
+    try { await refreshWorkspaceLiveStore(); } catch { /* workspace snapshot refresh is best-effort */ }
+    setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null, streamingBriefingMarkdown: null });
     return report;
   } catch (error) {
+    clearStreamingThrottle();
     if (controller.signal.aborted) await cleanupAbortedEmails(store);
     if (activeController !== controller) return null;
+    setJobState({ streamingBriefingMarkdown: null });
     if (controller.signal.aborted) { setJobState({ running: false, jobKind: null, cancelled: true, errorMessage: null }); return null; }
     console.error("[CleverInbox]", error);
     setJobState({ running: false, jobKind: null, phaseKey: "status.failed", errorMessage: formatCoreError(error, DETECTED_BROWSER_LOCALE) });
     return null;
   } finally {
+    clearStreamingThrottle();
     if (activeController === controller) { activeController = null; clearJobTimeout(); clearProgressFlush(); }
   }
 }

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { uiT, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
 import {
   EMPTY_INBOX_FILTERS, countActiveInboxFilters, filterAndRankEmails, type InboxFilterState,

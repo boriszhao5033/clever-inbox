@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v0.1.15
+**Version / 版本:** v1.0.0
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -168,6 +168,16 @@ interface PromptPolicyRecord {
 - **FactAnchor multilingual quantifier whitelist and single correction retry.** `verifyEmailFactAnchors` accepts multilingual and quantifier anchors without false positives and issues exactly one targeted correction retry for a hallucinated amount.
 - **Write-behind atomic flush with TOCTOU-safe manual-lock protection.** `WriteBehindFlusher` commits atomic 32-mail / 500ms micro-batches, retries a transient lock error, and protects an in-flight manual lock inside the transaction so a concurrent lock cannot be overwritten.
 - **320-mail sliding window, 256-entry LRU dehydration cache, and quiet scans.** The dehydration cache is a run-scoped 256-entry LRU over a 320-mail sliding window, and `workspaceLiveStore` performs zero full-table scans while a batch run is active and refreshes once idle. Packaging produces `clever-inbox-v0.1.15.xpi`.
+
+### 1.16 v1.0.0 Runtime Additions / v1.0.0 运行时新增
+
+- **Real-time streaming briefings with explicit thinking-off.** `callStreamingTextLLM` injects `thinkingMode: "disabled"` (DeepSeek `thinking: { type: "disabled" }`, Gemini `thinkingConfig: { thinkingBudget: 0 }`, OpenAI-compatible `reasoning_effort: "none"`) and remembers a per-endpoint capability downgrade after HTTP 400/422 so a rejected field is stripped once and never retried. The briefing panel renders SSE deltas section by section and colors `- [tag]` pills as they arrive.
+- **Atomic mid-stream abort.** Aborting a briefing mid-stream discards the unfinished draft, keeps the previous complete report on screen, persists nothing new to the report table, and never advances the everyday briefing checkpoint.
+- **Indexed scoped reads and same-turn reuse.** `selectScopedData` reads only the `receivedAt` range through the index, and `applyIgnoreGateToReportParams` reuses the same-turn selection instead of rescanning whole tables.
+- **Expired-OTP filtering and compact-item payloads.** One-time verification codes older than 30 minutes are dropped from the model input. `prepareBriefingCompactPayload` strips internal field noise into `CompactItem` shape under a `32,000`-character direct budget, and very large ranges are split into `2~3` concurrently condensed shards before a final digest.
+- **Copilot custom-report sizing.** `generate_custom_report` estimates token cost from the trimmed compact payload instead of raw email bodies.
+- **Transparent three-stage finalization after 100%.** Reaching 100% emits `FinalizingStage` (`reconciling_chains` → `cleaning_tags` → `refreshing_views`) to the Data Center and the status bar, locks pause/stop as `Finalizing…` to prevent a last-second mis-click, and reuses a single-pass table snapshot across stages. Packaging produces `clever-inbox-v1.0.0.xpi`.
+
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **19** registered tools: 6 read-only tools and 13 propose-then-confirm tools.

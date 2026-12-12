@@ -1,4 +1,4 @@
-﻿import { cleanEmail, isSenderBlocked } from "../../index";
+import { cleanEmail, isSenderBlocked } from "../../index";
 import type { AttachmentMeta, CalendarEventMeta, ForwardedMessageSummary, RawEmail, SpecialEmailType } from "../../index";
 import {
   convertTables, domToMarkdown, foldQuoteChains, foldTextQuotes, normalizeBlock, normalizeInline, parseHtml,

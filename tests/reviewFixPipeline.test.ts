@@ -1,4 +1,4 @@
-﻿import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CleverInboxStore } from "../src/core/store";
 import type { StoredEmail } from "../src/types/email";
 import { clearEmailBodyExts, saveEmailBodyExt, type StoredEmailBodyExt } from "../src/ui/services/emailBodyStore";

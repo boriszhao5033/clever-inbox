@@ -5,6 +5,8 @@ import type { CanonicalEventStage } from "../core/prompts";
 
 export type SpecialEmailType = "normal" | "otp_fasttrack" | "image_only";
 
+export type FinalizingStage = "reconciling_chains" | "cleaning_tags" | "refreshing_views";
+
 export type EmailProcessStatus =
   | "fetched"
   | "tier1_done"
@@ -178,6 +180,8 @@ export interface GenerateReportParams {
   filters?: ReportFilters;
   customInstruction?: string;
   maxInputChars?: number;
+  onStreamChunk?: (delta: string, accumulatedMarkdown: string) => void;
+  signal?: AbortSignal;
 }
 
 export type ExportKind =
@@ -217,6 +221,7 @@ export interface CoreEngineAPI {
     beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
     onHeartbeat?: () => void;
     onItemsCompleted?: (count: number) => void;
+    onFinalizingStage?: (stage: FinalizingStage | null) => void;
   }): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean }>;
 
   rerunAI(
@@ -236,6 +241,7 @@ export interface CoreEngineAPI {
       beforeFlushCommit?: (emailIds: readonly string[]) => Promise<void>;
       onHeartbeat?: () => void;
       onItemsCompleted?: (count: number) => void;
+      onFinalizingStage?: (stage: FinalizingStage | null) => void;
     }
   ): Promise<{ batchId: string; processedCount: number; failedCount: number; aborted?: boolean; committedEmailIds?: readonly string[] }>;
 

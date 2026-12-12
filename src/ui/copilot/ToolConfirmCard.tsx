@@ -714,7 +714,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       {proposal.status === "applied" ? (
         <div className="flex flex-wrap items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
           {jobState.running ? (
-            <button type="button" className={DANGER} onClick={stopActiveJob}>
+            <button type="button" className={DANGER} onClick={() => stopActiveJob()}>
               {uiT(locale, "rerun.stop")}
             </button>
           ) : null}

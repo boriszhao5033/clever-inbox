@@ -1,4 +1,4 @@
-﻿import { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 const TOKEN_KEY = "ci.tokenTelemetry";
 const DEFAULT_SOFT_CAP = 200_000;
 export interface TokenSnapshot {

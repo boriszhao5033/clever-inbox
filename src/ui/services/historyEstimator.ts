@@ -1,4 +1,4 @@
-﻿import { cleanEmail, isSenderBlocked } from "../../index";
+import { cleanEmail, isSenderBlocked } from "../../index";
 import type { EmailMeta, MailAdapter, RulesConfig } from "../../index";
 import { WindowedAdapter } from "./windowedAdapter";
 

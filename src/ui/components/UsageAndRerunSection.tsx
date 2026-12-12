@@ -133,7 +133,7 @@ export function UsageAndRerunSection({ locale, mode = "all" }: UsageAndRerunSect
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="text-[11px] ci-text-secondary">{uiT(locale, "rerun.matched", { count: matched.length })}</span>
             {jobState.running ? (
-              <button type="button" onClick={stopActiveJob} className="ci-btn ci-btn-danger ci-btn-sm">
+              <button type="button" onClick={() => stopActiveJob()} className="ci-btn ci-btn-danger ci-btn-sm">
                 <CircleStop size={12} />
                 {uiT(locale, "rerun.stop")}
               </button>

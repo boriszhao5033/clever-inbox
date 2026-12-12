@@ -1,7 +1,7 @@
-import { computeEmailId, computeDualRepairSignatures, getRunEpoch, inspectAndCleanStoreTags } from "../../index";
+import { computeEmailId, computeDualRepairSignatures, getRunEpoch } from "../../index";
 import type {
   CleverInboxStore, CoreEngineAPI, EmailMeta, GenerateReportParams, LocaleCode, MailAdapter, RawEmail,
-  StoredEmail, SyncProgressEvent, DualRepairSignatures,
+  StoredEmail, SyncProgressEvent, DualRepairSignatures, ExtractedItem, FinalizingStage,
 } from "../../index";
 import {
   applyIgnoreGateToReportParams, applyPreQueueIgnoreGate, buildIgnoreContext, evictPipelineBridgeCache, finalizePipelineBatch, hasManualReprocessContext,
@@ -11,6 +11,7 @@ import {
 } from "./bodyBackfillService";
 import { invalidateEmailIndex } from "./emailLookupIndex";
 import { getProjectsSnapshot } from "../state/projectStore";
+import { getOverridesSnapshot } from "../state/manualOverrideStore";
 import { evaluateIgnoreGate, type IgnoreGateContext } from "./ignoreGate";
 import { buildStoredEmail } from "./pipelineSupport";
 import { getEffectiveBootstrapGuidance } from "./promptPolicyStore";
@@ -59,6 +60,16 @@ function collectProjectEmailIds(): ReadonlySet<string> {
     }
   }
   return ids;
+}
+
+async function readFinalizationSnapshot(
+  store: CleverInboxStore,
+  onFinalizingStage?: (stage: FinalizingStage | null) => void,
+): Promise<{ emails: StoredEmail[]; items: ExtractedItem[] }> {
+  onFinalizingStage?.("reconciling_chains");
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const [emails, items] = await Promise.all([store.emails.toArray(), store.items.toArray()]);
+  return { emails, items };
 }
 
 interface PipelineEngineDeps {
@@ -189,7 +200,7 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
             opts.onProgress?.({ ...event, completed: offset + event.completed, total: scopedTotal });
           },
           onWindowCompleted: async (emailIds) => {
-            await finalizePipelineBatch(deps.store, deps.locale, emailIds, undefined, { repairSignature, dualSignatures });
+            await finalizePipelineBatch(deps.store, deps.locale, emailIds, undefined, { skipReconcile: true, repairSignature, dualSignatures });
             await opts?.onWindowCompleted?.(emailIds);
           },
           onItemsCompleted: (count) => noteRateGovernorItemsCompleted(count),
@@ -255,7 +266,21 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
       if (rawEngineCalls === 0) await runScoped([], 0, total);
       const remainingResumable = await collectResumableIds(deps.store, blockedIds);
       const targetIds = [...new Set([...allTargetIds, ...remainingResumable])];
-      await finalizePipelineBatch(deps.store, deps.locale, targetIds, undefined, { repairSignature, dualSignatures });
+      const snapshot = await readFinalizationSnapshot(deps.store, opts?.onFinalizingStage);
+      try {
+        await finalizePipelineBatch(deps.store, deps.locale, targetIds, undefined, {
+          repairSignature,
+          dualSignatures,
+          preloadedEmails: snapshot.emails,
+          preloadedItems: snapshot.items,
+          onFinalizingStage: opts?.onFinalizingStage,
+          runTagCleanup: true,
+          overridesMap: getOverridesSnapshot(),
+          onHeartbeat: opts?.onHeartbeat,
+        });
+      } finally {
+        opts?.onFinalizingStage?.(null);
+      }
       invalidateEmailIndex(deps.store);
       return { batchId: lastBatchId, processedCount: processed, failedCount: failed };
     },
@@ -322,16 +347,32 @@ export function createPipelineEngine(deps: PipelineEngineDeps): CoreEngineAPI {
         ...(aborted ? { aborted: true } : {}),
       };
       if (aborted) return aggregated;
-      if (opts?.skipReconcile !== true) {
-        try { await inspectAndCleanStoreTags(deps.store); } catch { /* tag sweep must never break a rerun */ }
+      if (opts?.skipReconcile === true) {
+        await finalizePipelineBatch(deps.store, deps.locale, allowedIds, opts?.signal, {
+          skipReconcile: true,
+          expectedEpoch,
+          repairSignature,
+          dualSignatures,
+          onHeartbeat: opts?.onHeartbeat,
+        });
+        return aggregated;
       }
-      await finalizePipelineBatch(deps.store, deps.locale, allowedIds, opts?.signal, {
-        skipReconcile: opts?.skipReconcile === true,
-        expectedEpoch,
-        repairSignature,
-        dualSignatures,
-        onHeartbeat: opts?.onHeartbeat,
-      });
+      const snapshot = await readFinalizationSnapshot(deps.store, opts?.onFinalizingStage);
+      try {
+        await finalizePipelineBatch(deps.store, deps.locale, allowedIds, opts?.signal, {
+          expectedEpoch,
+          repairSignature,
+          dualSignatures,
+          onHeartbeat: opts?.onHeartbeat,
+          preloadedEmails: snapshot.emails,
+          preloadedItems: snapshot.items,
+          onFinalizingStage: opts?.onFinalizingStage,
+          runTagCleanup: true,
+          overridesMap: getOverridesSnapshot(),
+        });
+      } finally {
+        opts?.onFinalizingStage?.(null);
+      }
       return aggregated;
     },
     async generateReport(params: GenerateReportParams) {

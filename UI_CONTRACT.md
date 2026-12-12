@@ -1,6 +1,6 @@
 # Clever Inbox (智件箱) — v2 UI Integration Contract
 
-**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v0.1.15 verified / 核心已冻结，v0.1.15 已验证** · Target: **v0.1.15 workspace and Copilot / v0.1.15 工作区与 Copilot**
+**Bilingual Contract / 双语接口契约** · Status: **Frozen core, v1.0.0 verified / 核心已冻结，v1.0.0 已验证** · Target: **v1.0.0 workspace and Copilot / v1.0.0 工作区与 Copilot**
 
 > **EN:** This document is the binding contract between the frozen core and any future v2 UI. The UI may read the core surface described here and may mutate state only through the six `CoreEngineAPI` commands plus the designated secret, rollback, and purge methods. It must not change core signatures, weaken validation, or bypass the facade.
 >
@@ -538,7 +538,7 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 - [ ] 重试入口对带 `errorCode` 的行调用 `rerunAI`，包括 `status: "tier1_done"` 的行。
 - [ ] `checkpointEligible: false` 的报告绝不作为 `since_last_report` 游标。
 - [ ] 核心签名、Schema 与 `tsconfig.json` 保持不变。
-﻿
+
 ## 7. v0.1.5 Addendum (Historical) / v0.1.5 补充契约（历史）
 
 **EN:** This addendum records the shipped v0.1.5 surface without changing the frozen core contract in §2. The six `CoreEngineAPI` commands, `MailAdapter`, database schema, and i18n key set remain compatible. v0.1.10 additions are recorded in §12.
@@ -701,3 +701,9 @@ t(locale: LocaleCode, key: I18nKey, params?: I18nParams): string;
 **EN:** v0.1.15 keeps the frozen core contract and adds the Phase 5.13 ultimate throughput and data-safety engine. The rate governor deduplicates a same-generation 429 storm into one window shrink and recovers through a single half-open probe, and a safe paused circuit trips after six consecutive zero-progress congestion epochs while keeping the checkpoint. Streaming requests use three-tier TTFT, idle, and total timeouts plus bounded hedging at `<= 4%` of primaries via `HedgeBudgetTracker`, aborting the losing lane with `HEDGE_SETTLED` and preserving parsed objects on a partial disconnect. Stage 1 packs light and heavy buckets under `<= 6,500` tokens with 3:1 WRR interleave; Stage 2 aggregates by `email.id`, dedupes repeated bodies, and routes hard items through an independent `slowThinkingLane`. `verifyEmailFactAnchors` accepts multilingual and quantifier anchors with exactly one targeted correction retry. `WriteBehindFlusher` commits atomic 32-mail/500ms micro-batches and protects an in-flight manual lock inside the transaction. A 320-mail sliding window and a 256-entry LRU dehydration cache bound memory, and `workspaceLiveStore` suspends full-table scans while a run is active. Packaging produces `clever-inbox-v0.1.15.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
 
 **ZH：** v0.1.15 保持冻结的核心契约，并新增 Phase 5.13 终极吞吐与数据安全引擎。限流治理器把同世代 429 限流风暴去重为一次窗口收缩，并通过单次半开探测恢复；连续 6 个世代零进展时触发安全暂停熔断并保留断点。流式请求采用首字节、空闲与总时长三级超时，并通过 `HedgeBudgetTracker` 将对冲控制在不超过主请求的 `<= 4%`，落败通道以 `HEDGE_SETTLED` 中止，断流时保留已解析对象。Stage 1 将轻重双桶在 `<= 6,500` 词元内装箱并按 3:1 交错；Stage 2 按 `email.id` 聚合、去重重复正文，并把困难条目路由到独立 `slowThinkingLane`。`verifyEmailFactAnchors` 接受多语种与量词锚点，并恰好执行一次定向纠偏重试。`WriteBehindFlusher` 以 32 封/500ms 原子微批提交，并在事务内保护在途手动锁。320 封滑动窗口与 256 条 LRU 脱水缓存约束内存，`workspaceLiveStore` 在跑批期间暂停全表扫描。打包产物为 `clever-inbox-v0.1.15.xpi`；源码清点报告为 `docs/AI_REACHABILITY_REPORT.zh-CN.md`。
+
+## 18. v1.0.0 Addendum / v1.0.0 补充契约
+
+**EN:** v1.0.0 keeps the frozen core contract and adds the Phase 5.14 streaming briefing and finalization layer. `callStreamingTextLLM` requests explicit zero-thinking and memory-degrades a rejected field once after HTTP 400/422; `TodayBriefingPanel` renders SSE deltas section by section with colored tag pills, and a mid-stream abort drops the draft, keeps the previous complete report, persists nothing, and never advances the everyday checkpoint. `selectScopedData` / `applyIgnoreGateToReportParams` read only the `receivedAt` index range and reuse the same-turn selection; expired OTPs older than 30 minutes are filtered, and `prepareBriefingCompactPayload` trims items into `CompactItem` under a `32,000`-character direct budget with `2~3` concurrent shards for very large ranges. After a run reaches 100%, `FinalizingStage` (`reconciling_chains` → `cleaning_tags` → `refreshing_views`) drives a three-step status, locks pause and stop as `Finalizing…`, and reuses one table snapshot. Packaging produces `clever-inbox-v1.0.0.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+**ZH：** v1.0.0 保持冻结的核心契约，并新增 Phase 5.14 流式简报与收尾层。`callStreamingTextLLM` 显式请求禁思，并在 HTTP 400/422 后对被拒字段做一次能力降级记忆；`TodayBriefingPanel` 逐段流式渲染 SSE 增量并同步着色标签，中途中断会丢弃草稿、保留上一份完整简报、不写库且不推进日常检查点。`selectScopedData` / `applyIgnoreGateToReportParams` 只按 `receivedAt` 索引范围直查并复用同轮选择；超过 30 分钟的过期验证码被过滤，`prepareBriefingCompactPayload` 把条目去噪为 `CompactItem` 并在 `32,000` 字符直出预算下裁剪，超大范围按 `2~3` 片并发浓缩。跑批到达 100% 后，`FinalizingStage`（`reconciling_chains` → `cleaning_tags` → `refreshing_views`）驱动三步状态，把暂停与停止锁定为「正在收尾保存…」，并复用单遍表快照。打包产物为 `clever-inbox-v1.0.0.xpi`；源码清点报告为 `docs/AI_REACHABILITY_REPORT.zh-CN.md`。

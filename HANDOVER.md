@@ -1,7 +1,13 @@
-# Clever Inbox — v0.1.15 Handover Update / v0.1.15 交接更新
+# Clever Inbox — v1.0.0 Handover Update / v1.0.0 交接更新
 
-> **v0.1.15 update / v0.1.15 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v0.1.15 (Phase 5.13 ultimate throughput and data-safety seal) with 19 Copilot tools, the locked-modification workflow, fully reversible local cleanup, mail governance, project lifecycle management, transparent workspace preferences, the ultimate throughput and data-safety engine, and the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
-> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v0.1.15（Phase 5.13 终极吞吐与数据安全封板），包含 19 个助手工具、锁定修改工作流、100% 可回滚的本地清理、邮件治理、项目全生命周期管理、工作区外观与阅读偏好透明回显、终极吞吐与数据安全引擎，以及完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+> **v0.1.15 update / v0.1.15 更新：** This handover retains the original Phase 1–3.5 freeze context below for historical reference. The current shipped product is v1.0.0 (Phase 5.14 official v1.0.0 seal) with 19 Copilot tools, the locked-modification workflow, fully reversible local cleanup, mail governance, project lifecycle management, transparent workspace preferences, the ultimate throughput and data-safety engine, and the full Carbon workspace UI, global Copilot, dual local databases, four-stage cleanup, per-account AI date gates, editable pipeline instructions with a locked safety envelope, configuration checkpoints with chat-turn rollback, and parallel Data Repair with persistent resume checkpoints. Read this update first; the detailed core sections below remain accurate for `src/core/` and `src/types/`.
+> **本交接保留下方 Phase 1–3.5 的冻结背景作为历史参考。当前交付为 v1.0.0（Phase 5.14 正式封板收官），包含 19 个助手工具、锁定修改工作流、100% 可回滚的本地清理、邮件治理、项目全生命周期管理、工作区外观与阅读偏好透明回显、终极吞吐与数据安全引擎，以及完整 Carbon 工作区 UI、全局 Copilot、双本地数据库、四阶段清理、按账户 AI 日期闸门、带锁定安全保护的可编辑流水线指令、配置存档与对话回滚，以及带持久化断点续跑的并行数据修复。请先阅读本节更新；下文关于 `src/core/` 与 `src/types/` 的细节仍然准确。**
+
+## v1.0.0 Delta / v1.0.0 增量说明
+
+**v1.0.0 delta / v1.0.0 增量：** The Phase 5.14 official v1.0.0 seal turns briefings into a real-time streaming experience. `callStreamingTextLLM` sends explicit thinking-off parameters and memory-degrades a rejected field once after HTTP 400/422; briefings stream section by section with colored tag pills, and a mid-stream abort drops the draft, keeps the previous complete report, persists nothing, and never advances the everyday briefing checkpoint. `selectScopedData` / `applyIgnoreGateToReportParams` read only the `receivedAt` index range and reuse the same-turn selection; expired OTPs older than 30 minutes are filtered, and `prepareBriefingCompactPayload` trims items into `CompactItem` under a `32,000`-character direct budget with `2~3` concurrent shards for very large ranges, while `generate_custom_report` sizes from the trimmed payload. After a run reaches 100%, a transparent `FinalizingStage` sequence (`reconciling_chains` → `cleaning_tags` → `refreshing_views`) shows three-step progress, locks pause and stop as `Finalizing…`, and reuses one table snapshot. Packaging produces `clever-inbox-v1.0.0.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+**v1.0.0 增量：** Phase 5.14 正式封板把简报升级为实时流式体验。`callStreamingTextLLM` 显式发送禁思参数，并在 HTTP 400/422 后对一次被拒字段做能力降级记忆；简报逐段流式渲染并同步着色标签，中途中断会丢弃草稿、保留上一份完整简报、不写库且不推进日常简报检查点。`selectScopedData` / `applyIgnoreGateToReportParams` 只按 `receivedAt` 索引范围直查并复用同轮选择；超过 30 分钟的过期验证码被过滤，`prepareBriefingCompactPayload` 把条目去噪为 `CompactItem` 并在 `32,000` 字符直出预算下裁剪，超大范围按 `2~3` 片并发浓缩，`generate_custom_report` 基于精简载荷估算。跑批到达 100% 后，透明的 `FinalizingStage` 序列（`reconciling_chains` → `cleaning_tags` → `refreshing_views`）展示三步进度、把暂停与停止锁定为「正在收尾保存…」，并复用单遍表快照。打包产物为 `clever-inbox-v1.0.0.xpi`；源码清点报告为 `docs/AI_REACHABILITY_REPORT.zh-CN.md`。
 
 ## v0.1.15 Delta / v0.1.15 增量说明
 
@@ -42,7 +48,7 @@
 - Workspace design: `UI_SPEC.md`; core/UI contract: `UI_CONTRACT.md`; overview: `README.md` / `README.zh-CN.md`.
 - Runtime tool registry: `src/ui/copilot/copilotToolSpecs.ts` (`COPILOT_TOOL_SPECS`).
 
-### v0.1.1 → v0.1.15 Evolution / 演进
+### v0.1.1 → v1.0.0 Evolution / 演进
 
 | Version | Scope / 范围 |
 | --- | --- |
@@ -61,6 +67,7 @@
 | v0.1.13 | Phase 5.11: dual-mode maximum-throughput engine (zero-CoT injection, byte-identical prefix cache with single-flight canary warmup, line-by-line streaming NDJSON), sub-ms fact anchors with single-email isolation, RFC 5322 pre-structuring with zero-loss dehydration and broadcast clone, BBR adaptive concurrency and an optional masked accelerator pool, lock-free Map-Reduce chains, ~400ms write-behind flush, Mode B `stage1_sig`/`stage2_sig` three-tier audit funnel, `<50ms` `TaskAbortRegistry` hard-interrupt pause with atomic commit, and incremental scroll loading for Rules tags and project chains. |
 | v0.1.14 | Phase 5.12: 19 Copilot tools, the locked-modification workflow with in-app/fullscreen/standalone review, Dexie v10 reversible cleanup snapshots, mail governance, project lifecycle management, transparent preferences, maintenance with diff-preview restore, event-chain write fencing with atomic commit, hard write limits, CoW repair snapshots, 500-row IDB batching, and BBR refill with 429 backoff. |
 | v0.1.15 | Phase 5.13: same-generation 429 dedup with a 6-epoch zero-progress safe-pause circuit, three-tier streaming timeouts with `<= 4%` bounded hedging, Stage 1 dual-bucket `<= 6,500`-token packing with 3:1 WRR, Stage 2 `email.id` aggregation with a slow thinking lane, multilingual quantifier fact anchors with one correction retry, atomic 32-mail/500ms write-behind with TOCTOU-safe manual locks, a 320-mail sliding window, a 256-entry LRU cache, and quiet scans. |
+| v1.0.0 | Phase 5.14: real-time SSE streaming briefings with explicit thinking-off and a 400/422 capability-degrade memory, an atomic mid-stream abort without persisting a partial report or advancing the checkpoint, indexed `receivedAt` reads with same-turn reuse, expired-OTP filtering and a `CompactItem` payload with a `32,000`-char direct budget and `2~3` shards, Copilot sizing from the trimmed payload, and a three-stage `FinalizingStage` finish with locked mis-click protection. Packaging produces `clever-inbox-v1.0.0.xpi`. |
 
 ### Current Source Tree / 当前源码目录树
 

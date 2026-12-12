@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { BookOpen, X } from "lucide-react";
 import { uiT, type LocaleCode } from "../../index";
 import { getManualMarkdown } from "../../docs";

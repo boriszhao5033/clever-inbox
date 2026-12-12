@@ -189,7 +189,7 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
           {uiT(locale, email.isIgnored ? "detail.unignoreMail" : "detail.ignoreMail")}
         </button>
         {jobState.running ? (
-          <button type="button" onClick={stopActiveJob} className={STOP_CLASS}>
+          <button type="button" onClick={() => stopActiveJob()} className={STOP_CLASS}>
             <CircleStop size={11} />
             {uiT(locale, "top.stop")}
           </button>

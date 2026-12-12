@@ -1,4 +1,4 @@
-﻿import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { t, type LocaleCode } from "../../index";
 import { DETECTED_BROWSER_LOCALE } from "../services/runtime";
 

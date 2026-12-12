@@ -9,6 +9,7 @@ import { useRateGovernorState } from "../services/llmRateGovernor";
 import { useDataRepairState } from "../services/dataRepairEngine";
 import { uiActions, useUiState } from "../state/uiStore";
 import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
+import { finalizingStageKey } from "./finalizingStageLabel";
 
 export interface StatusBarProps {
   locale: LocaleCode;
@@ -35,7 +36,7 @@ function errorReason(locale: LocaleCode, email: StoredEmail): string {
   }
 }
 
-const stopClass = "ci-btn ci-btn-danger ci-btn-xs";
+const stopClass = "ci-btn ci-btn-danger ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
 const retryClass = "ci-btn ci-btn-xs shrink-0 disabled:cursor-not-allowed disabled:opacity-50";
 const iconClass = "ci-btn ci-btn-icon-xs";
 const EMPTY_EMAILS: readonly StoredEmail[] = [];
@@ -51,6 +52,9 @@ export function StatusBar({ locale }: StatusBarProps) {
   const drawerOpen = uiState.failedDrawerOpen;
   const data = useWorkspaceLiveData();
   const running = jobState.running;
+  const activeFinalizingStage = running ? (repair.finalizingStage ?? jobState.finalizingStage ?? null) : null;
+  const isFinalizing = activeFinalizingStage !== null;
+  const finalizingLabelKey = finalizingStageKey(activeFinalizingStage);
   const emails = data?.emails ?? EMPTY_EMAILS;
   const failed = useMemo(() => emails.filter((email) =>
     email.errorCode !== undefined ||
@@ -98,9 +102,9 @@ export function StatusBar({ locale }: StatusBarProps) {
             <span className="text-xs font-semibold text-[var(--ci-text-primary)]">{uiT(locale, "status.failedTitle")}</span>
             <div className="flex items-center gap-1">
               {running ? (
-                <button type="button" onClick={stopActiveJob} className={stopClass}>
+                <button type="button" disabled={isFinalizing} onClick={() => stopActiveJob()} className={stopClass}>
                   <CircleStop size={12} />
-                  {uiT(locale, jobState.jobKind === "sync" ? "sync.stop" : "top.stop")}
+                  {uiT(locale, isFinalizing ? "status.finalizingButton" : jobState.jobKind === "sync" ? "sync.stop" : "top.stop")}
                 </button>
               ) : (
                 <button
@@ -149,10 +153,17 @@ export function StatusBar({ locale }: StatusBarProps) {
       <div className="flex min-w-0 items-center gap-2">
         {running ? (
           <>
-            <span className="flex min-w-0 items-center gap-1 truncate">
-              <Loader size={12} className="shrink-0 animate-spin" />
-              {uiT(locale, jobState.phaseKey)}
-            </span>
+            {isFinalizing && finalizingLabelKey !== null ? (
+              <span className="flex min-w-0 items-center gap-1 truncate font-medium" data-testid="status-finalizing-stage">
+                <Loader size={12} className="shrink-0 animate-spin" />
+                {uiT(locale, finalizingLabelKey)}
+              </span>
+            ) : (
+              <span className="flex min-w-0 items-center gap-1 truncate">
+                <Loader size={12} className="shrink-0 animate-spin" />
+                {uiT(locale, jobState.phaseKey)}
+              </span>
+            )}
             <span className="shrink-0 tabular-nums text-[var(--ci-text-muted)]">
               {uiT(locale, "status.progress", { completed: jobState.completed, total: jobState.total })}
             </span>
@@ -171,9 +182,9 @@ export function StatusBar({ locale }: StatusBarProps) {
                 {uiT(locale, "status.rateLimitCooldown", { seconds: governor.remainingSeconds })}
               </span>
             ) : null}
-            <button type="button" onClick={stopActiveJob} className={stopClass}>
+            <button type="button" disabled={isFinalizing} onClick={() => stopActiveJob()} className={stopClass}>
               <CircleStop size={12} />
-              {uiT(locale, jobState.jobKind === "sync" ? "sync.stop" : "top.stop")}
+              {uiT(locale, isFinalizing ? "status.finalizingButton" : jobState.jobKind === "sync" ? "sync.stop" : "top.stop")}
             </button>
           </>
         ) : (
