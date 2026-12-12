@@ -21,7 +21,7 @@ import { setAccountAiMinDate } from "../src/ui/services/runtimeSupport";
 import { getLlmSuccessCount } from "../src/ui/services/runtimeSupport";
 import { createMicroSummaryItem } from "../src/ui/services/microSummaryService";
 import { stopActiveJob, store } from "../src/ui/services/runtime";
-import { chatActions, getChatSnapshot } from "../src/ui/state/chatStore";
+import { chatActions, flushChatPersistence, getChatSnapshot } from "../src/ui/state/chatStore";
 import { CHAT_STORAGE_KEY } from "../src/ui/state/chatStore";
 import { getProjectsSnapshot, projectActions, type TrackedProject } from "../src/ui/state/projectStore";
 
@@ -486,15 +486,18 @@ describe("Phase 5.2 unified ignoreGate dual interception", () => {
 });
 
 describe("Phase 5.2 copilot anti-lockup resilience", () => {
-  it("never persists transient send flags and resets dirty hydration to idle", () => {
-    chatActions.createSession();
+  it("never persists transient send flags and resets dirty hydration to idle", async () => {
+    const session = chatActions.createSession();
     chatActions.setSending(true);
     chatActions.setCompacting(true);
-    const raw = localStorage.getItem(CHAT_STORAGE_KEY) ?? "";
+    await flushChatPersistence();
+    const storedRow = await store.chat_sessions.get(session.id);
+    const raw = JSON.stringify(storedRow ?? {});
     expect(raw.length).toBeGreaterThan(0);
     expect(raw).not.toContain("isSending");
     expect(raw).not.toContain("isCompacting");
     expect(raw).not.toContain("copilotPhase");
+    expect(raw).not.toContain("copilotStage");
     chatActions.resetTransientState();
     localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify({
       sessions: [{ id: "dirty-session", title: "Session 1", compressedSummary: "", turns: [], createdAt: 1 }],

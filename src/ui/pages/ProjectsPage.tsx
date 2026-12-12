@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import {
   CANONICAL_EVENT_STAGES,
   computeProjectEffectiveStatus,
@@ -283,7 +283,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
               </div>
               {renderChainForms()}
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
               <EventChainListPanel
                 locale={locale}
                 chains={freeChains}
@@ -356,7 +356,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
               {view === "chains" ? renderChainForms() : null}
             </header>
             <ProjectManualAdjustDrawer project={project} emails={emails} linkedEmails={linkedEmails} locale={locale} open={showAdjust} />
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
               {view === "comparison" ? <ProjectComparisonTable project={project} locale={locale} /> : view === "chains" ? (
                 <EventChainListPanel
                   locale={locale}

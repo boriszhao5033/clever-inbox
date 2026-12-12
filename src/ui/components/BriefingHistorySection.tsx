@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+﻿import { useMemo, useState } from "react";
 import { uiT, type LocaleCode, type StoredReport, type UiKey } from "../../index";
-import { clearSavedReportCheckpointTs, saveReportCheckpointTs } from "../services/runtimeSupport";
+import { clearSavedReportCheckpointTs, getSavedReportCheckpointTs, saveReportCheckpointTs } from "../services/runtimeSupport";
 import { store } from "../services/runtime";
 import { downloadTextFile } from "../services/workspaceBackup";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { createBriefingTagResolver } from "./briefingTagColorResolver";
+import { ActionUndoToast, ConfirmDeleteModal, type BatchProgress } from "./ActionFeedbackOverlay";
 import { useProjectState } from "../state/projectStore";
 import { resolveIsDarkTheme, useUiState } from "../state/uiStore";
 import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
@@ -15,6 +16,11 @@ export interface BriefingHistorySectionProps {
 }
 
 type CleanupAge = "30d" | "90d" | "180d" | "all";
+
+interface BriefingUndoState {
+  reports: StoredReport[];
+  previousCheckpoint: number;
+}
 
 const CLEANUP_AGES: readonly { id: CleanupAge; key: UiKey; days: number }[] = [
   { id: "30d", key: "briefing.historyAge30", days: 30 },
@@ -47,6 +53,8 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
   const [cleanupAge, setCleanupAge] = useState<CleanupAge>("90d");
   const [clearCheckpoint, setClearCheckpoint] = useState(false);
   const [pending, setPending] = useState<readonly StoredReport[] | null>(null);
+  const [deleteProgress] = useState<BatchProgress | null>(null);
+  const [undoState, setUndoState] = useState<BriefingUndoState | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const workspace = useWorkspaceLiveData();
   const liveItems = workspace?.items;
@@ -76,27 +84,34 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
       setNote(uiT(locale, "briefing.historyNoneMatched"));
       return;
     }
+    const previousCheckpoint = getSavedReportCheckpointTs();
     const maxCovered = checkpointMax(targets);
-    saveReportCheckpointTs(maxCovered);
+    if (maxCovered > 0) saveReportCheckpointTs(maxCovered);
     await Promise.all(targets.map((report) => store.reports.delete(report.id)));
     if (clearCheckpoint) clearSavedReportCheckpointTs();
     setPending(null);
     setExpandedId(null);
+    setUndoState({ reports: [...targets], previousCheckpoint });
     setNote(uiT(locale, "briefing.historyDeleted", { count: targets.length }));
+  }
+
+  async function undoDelete(): Promise<void> {
+    if (undoState === null) return;
+    if (undoState.reports.length > 0) await store.reports.bulkPut([...undoState.reports]);
+    if (undoState.previousCheckpoint > 0) saveReportCheckpointTs(undoState.previousCheckpoint);
+    else clearSavedReportCheckpointTs();
+    setUndoState(null);
+    setNote(null);
   }
 
   function requestDelete(targets: readonly StoredReport[]): void {
     if (targets.length === 0) {
-      setPending(null);
       setNote(uiT(locale, "briefing.historyNoneMatched"));
       return;
     }
-    if (clearCheckpoint) {
-      setNote(null);
-      setPending(targets);
-      return;
-    }
-    void performDelete(targets);
+    setUndoState(null);
+    setNote(null);
+    setPending(targets);
   }
 
   function cleanOld(): void {
@@ -118,6 +133,8 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
     }
   }
 
+  const pendingTitles = (pending ?? []).map((report) => `${new Date(report.createdAt).toLocaleString(locale)} · ${formatRange(report, locale)}`);
+
   return (
     <section className="mt-4 border border-[var(--ci-border-default)]">
       <div className="border-b border-[var(--ci-border-default)] px-3 py-2 text-xs font-semibold uppercase tracking-wide dark:border-[var(--ci-border-default)]">{uiT(locale, "briefing.historyTitle")}</div>
@@ -134,15 +151,6 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
           {uiT(locale, "briefing.historyClearCheckpoint")}
         </label>
       </div>
-      {pending ? (
-        <div className="border-b border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-3 py-2 text-[11px] text-[var(--ci-warn-text)]  text-[var(--ci-warn-text)]">
-          <p>{uiT(locale, "briefing.historyCheckpointWarn")}</p>
-          <div className="mt-1 flex flex-wrap items-center gap-1">
-            <button type="button" onClick={() => void performDelete(pending)} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyConfirmClear")}</button>
-            <button type="button" onClick={() => setPending(null)} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyCancel")}</button>
-          </div>
-        </div>
-      ) : null}
       {note ? <p className="px-3 py-1 text-[11px] text-[var(--ci-success-text)] text-[var(--ci-success-text)]">{note}</p> : null}
       {sorted.length === 0 ? (
         <p className="px-3 py-3 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "briefing.historyEmpty")}</p>
@@ -159,7 +167,7 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
                   <button type="button" onClick={() => setExpandedId(expandedId === report.id ? null : report.id)} className={BUTTON_CLASS}>{uiT(locale, expandedId === report.id ? "briefing.historyCollapse" : "briefing.historyPreview")}</button>
                   <button type="button" onClick={() => download(report)} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyDownload")}</button>
                   <button type="button" onClick={() => void copy(report)} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyCopy")}</button>
-                  <button type="button" onClick={() => requestDelete([report])} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyDelete")}</button>
+                  <button type="button" data-testid={`briefing-history-delete-btn-${report.id}`} onClick={() => requestDelete([report])} className={BUTTON_CLASS}>{uiT(locale, "briefing.historyDelete")}</button>
                 </div>
               </div>
               {expandedId === report.id ? <div className="mt-1"><SafeMarkdown content={report.markdown} briefingTagResolver={resolvers.get(report.id)} isDark={isDark} /></div> : null}
@@ -167,6 +175,36 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
           ))}
         </ul>
       )}
+      {pending !== null ? (
+        <ConfirmDeleteModal
+          locale={locale}
+          title={uiT(locale, "briefing.historyDeleteTitle")}
+          countLabel={uiT(locale, "briefing.historyDeleteCount", { count: pending.length })}
+          items={pendingTitles}
+          safetyNote={uiT(locale, "briefing.historyDeleteSafety")}
+          warning={clearCheckpoint ? uiT(locale, "briefing.historyCheckpointWarn") : undefined}
+          confirmLabel={uiT(locale, "briefing.historyConfirmClear")}
+          cancelLabel={uiT(locale, "briefing.historyCancel")}
+          progress={deleteProgress}
+          testId="briefing-history-delete-confirm"
+          confirmBtnTestId="briefing-history-confirm-delete-btn"
+          cancelBtnTestId="briefing-history-cancel-delete-btn"
+          onConfirm={() => { if (pending !== null) void performDelete(pending); }}
+          onCancel={() => setPending(null)}
+        />
+      ) : null}
+      {undoState !== null ? (
+        <ActionUndoToast
+          locale={locale}
+          message={uiT(locale, "briefing.historyDeletedToast", { count: undoState.reports.length })}
+          undoLabel={uiT(locale, "briefing.historyUndoDelete")}
+          onUndo={() => void undoDelete()}
+          onDismiss={() => setUndoState(null)}
+          testId="briefing-history-undo-toast"
+          undoBtnTestId="briefing-history-undo-btn"
+          dismissBtnTestId="briefing-history-dismiss-btn"
+        />
+      ) : null}
     </section>
   );
 }

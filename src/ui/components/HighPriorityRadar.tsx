@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 import { Check, Copy } from "lucide-react";
 import { uiT, type EventChainRecord, type EventNodeRecord, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
 import { acknowledgeRadarEntries, useDismissedRadarIds } from "../state/radarStore";
-import { selectActiveRadarCards, type RadarResolvedEntry } from "../services/radarSelector";
+import { HOME_RADAR_DISPLAY_LIMIT, selectActiveRadarCards, type RadarResolvedEntry } from "../services/radarSelector";
 
 export { clearDismissedRadarItems } from "../state/radarStore";
 export { isExpiredOtpRadarItem, isResolvedByEventChain } from "../services/radarSelector";
@@ -227,7 +227,7 @@ export function HighPriorityRadar({
     eventChains,
     eventNodes,
     nowMs: effectiveNow,
-    limit: 6,
+    limit: HOME_RADAR_DISPLAY_LIMIT,
   }), [emails, effectiveItems, rules, effectiveNow, dismissed, eventChains, eventNodes]);
   const compactEmpty = visible.length === 0;
   const isCollapsed = compactEmpty || collapsed;

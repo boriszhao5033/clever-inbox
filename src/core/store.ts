@@ -1,10 +1,11 @@
-import Dexie, { type Table } from "dexie";
+﻿import Dexie, { type Table } from "dexie";
 import {
   ModelSlotConfigSchema, PROMPT_STAGE_IDS, RulesConfigSchema,
   type ChatDeltaEmailChunkRecord, type ChatDeltaRecord, type ConfigSnapshot, type DataRepairCheckpointRecord, type GlobalCheckpointRecord, type ModelSlotConfig,
   type NamedKeyMeta, type NamedKeySecretRow, type NamedKeySummary, type PromptPolicyRecord,
   type PromptStageId, type PromptUpdateSource, type RulePriority, type RulesConfig, type SlotBinding,
-  type SlotName,
+  type SlotName, type ScopedEventChainInverseDelta, type StoredChatSessionRow, type StoredManualOverrideRow,
+  type StoredTrackedProjectRow,
 } from "../types/config";
 import type { EmailCursor } from "../types/adapter";
 import type { EmailTranslationRecord, EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, ExtractedItem, StoredEmail, StoredReport } from "../types/email";
@@ -112,6 +113,9 @@ export class CleverInboxStore extends Dexie {
   repair_checkpoints!: Table<DataRepairCheckpointRecord, "active">;
   cleanup_recycle_snapshots!: Table<CleanupRecycleSnapshotRecord, string>;
   cleanup_recycle_chunks!: Table<CleanupRecycleChunkRecord, string>;
+  chat_sessions!: Table<StoredChatSessionRow, string>;
+  tracked_projects!: Table<StoredTrackedProjectRow, string>;
+  manual_overrides!: Table<StoredManualOverrideRow, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -298,6 +302,33 @@ export class CleverInboxStore extends Dexie {
       cleanup_recycle_snapshots: "&id, proposalId, deltaId, expiresAt, createdAt",
       cleanup_recycle_chunks: "&id, snapshotId, [snapshotId+chunkIndex]",
       event_chain_suppressions: "&id, topicKey, projectId, updatedAt",
+    });
+    this.version(12).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+      event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
+      event_nodes: "&id, chainId, emailId, source, occurredAt",
+      email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
+      repair_checkpoints: "&id, updatedAt",
+      cleanup_recycle_snapshots: "&id, proposalId, deltaId, expiresAt, createdAt",
+      cleanup_recycle_chunks: "&id, snapshotId, [snapshotId+chunkIndex]",
+      event_chain_suppressions: "&id, topicKey, projectId, updatedAt",
+      chat_sessions: "&id, updatedAt, createdAt",
+      tracked_projects: "&id, setName, updatedAt",
+      manual_overrides: "&emailId, updatedAt",
     });
   }
 
@@ -961,6 +992,97 @@ export class CleverInboxStore extends Dexie {
       }
     });
   }
+  async putChatSessionRow(row: StoredChatSessionRow): Promise<void> {
+    await this.chat_sessions.put(row);
+  }
+  async bulkPutChatSessionRows(rows: readonly StoredChatSessionRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.chat_sessions.bulkPut([...rows]);
+  }
+  async deleteChatSessionRow(id: string): Promise<void> {
+    await this.chat_sessions.delete(id);
+  }
+  async listChatSessionRows(): Promise<StoredChatSessionRow[]> {
+    const rows = await this.chat_sessions.toArray();
+    return rows.sort((a, b) => a.createdAt - b.createdAt);
+  }
+  async clearChatSessionRows(): Promise<void> {
+    await this.chat_sessions.clear();
+  }
+  async putTrackedProjectRow(row: StoredTrackedProjectRow): Promise<void> {
+    await this.tracked_projects.put(row);
+  }
+  async bulkPutTrackedProjectRows(rows: readonly StoredTrackedProjectRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.tracked_projects.bulkPut([...rows]);
+  }
+  async deleteTrackedProjectRow(id: string): Promise<void> {
+    await this.tracked_projects.delete(id);
+  }
+  async listTrackedProjectRows(): Promise<StoredTrackedProjectRow[]> {
+    const rows = await this.tracked_projects.toArray();
+    return rows.sort((a, b) => a.updatedAt - b.updatedAt);
+  }
+  async replaceTrackedProjectRows(rows: readonly StoredTrackedProjectRow[]): Promise<void> {
+    await this.transaction("rw", this.tracked_projects, async () => {
+      await this.tracked_projects.clear();
+      if (rows.length > 0) await this.tracked_projects.bulkPut([...rows]);
+    });
+  }
+  async putManualOverrideRow(row: StoredManualOverrideRow): Promise<void> {
+    await this.manual_overrides.put(row);
+  }
+  async bulkPutManualOverrideRows(rows: readonly StoredManualOverrideRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.manual_overrides.bulkPut([...rows]);
+  }
+  async deleteManualOverrideRow(emailId: string): Promise<void> {
+    await this.manual_overrides.delete(emailId);
+  }
+  async bulkDeleteManualOverrideRows(emailIds: readonly string[]): Promise<void> {
+    const ids = [...new Set(emailIds.filter((id) => typeof id === "string" && id.trim().length > 0))];
+    if (ids.length === 0) return;
+    await this.manual_overrides.bulkDelete(ids);
+  }
+  async listManualOverrideRows(): Promise<StoredManualOverrideRow[]> {
+    return this.manual_overrides.toArray();
+  }
+  async replaceManualOverrideRows(rows: readonly StoredManualOverrideRow[]): Promise<void> {
+    await this.transaction("rw", this.manual_overrides, async () => {
+      await this.manual_overrides.clear();
+      if (rows.length > 0) await this.manual_overrides.bulkPut([...rows]);
+    });
+  }
+  async applyScopedEventChainDelta(delta: ScopedEventChainInverseDelta): Promise<void> {
+    await this.transaction(
+      "rw",
+      [this.event_chains, this.event_nodes, this.event_chain_suppressions, this.items],
+      async () => {
+        if (delta.createdNodeIds.length > 0) await this.event_nodes.bulkDelete([...delta.createdNodeIds]);
+        if (delta.upsertedNodesBefore.length > 0) await this.event_nodes.bulkPut([...delta.upsertedNodesBefore]);
+        if (delta.createdChainIds.length > 0) await this.event_chains.bulkDelete([...delta.createdChainIds]);
+        if (delta.upsertedChainsBefore.length > 0) await this.event_chains.bulkPut([...delta.upsertedChainsBefore]);
+        if (delta.createdSuppressionIds.length > 0) await this.event_chain_suppressions.bulkDelete([...delta.createdSuppressionIds]);
+        if (delta.upsertedSuppressionsBefore.length > 0) await this.event_chain_suppressions.bulkPut([...delta.upsertedSuppressionsBefore]);
+        if (delta.affectedItemFlags.length > 0) {
+          const flags = new Map(delta.affectedItemFlags.map((entry) => [entry.itemId, entry.prevChainSuppressed] as const));
+          const rows = await this.items.bulkGet([...flags.keys()]);
+          const puts: ExtractedItem[] = [];
+          for (const item of rows) {
+            if (item === undefined) continue;
+            const shouldSuppress = flags.get(item.id) === true;
+            const isSuppressed = item.ext["chain_suppressed"] === true;
+            if (shouldSuppress === isSuppressed) continue;
+            const ext = { ...item.ext };
+            if (shouldSuppress) ext["chain_suppressed"] = true;
+            else delete ext["chain_suppressed"];
+            puts.push({ ...item, ext });
+          }
+          if (puts.length > 0) await this.items.bulkPut(puts);
+        }
+      },
+    );
+  }
   private async pruneEventChainsForDeletedEmails(deletedEmailIds: ReadonlySet<string>): Promise<void> {
     if (deletedEmailIds.size === 0) return;
     const affectedChainIds = new Set<string>();
@@ -990,4 +1112,78 @@ export class CleverInboxStore extends Dexie {
       await this.event_chains.put({ ...chain, boundEmailIds, unboundEmailIds, lastActivityAt: lastActivityAt > 0 ? lastActivityAt : chain.lastActivityAt, updatedAt: Date.now() });
     }
   }
+}
+
+
+
+
+export function computeScopedEventChainInverseDelta(
+  before: {
+    chains: readonly EventChainRecord[];
+    nodes: readonly EventNodeRecord[];
+    suppressions: readonly EventChainSuppressionRecord[];
+    items?: readonly ExtractedItem[];
+  },
+  after: {
+    chains: readonly EventChainRecord[];
+    nodes: readonly EventNodeRecord[];
+    suppressions: readonly EventChainSuppressionRecord[];
+    items?: readonly ExtractedItem[];
+  },
+): ScopedEventChainInverseDelta {
+  const indexById = <T extends { id: string }>(rows: readonly T[]): Map<string, T> => {
+    const map = new Map<string, T>();
+    for (const row of rows) map.set(row.id, row);
+    return map;
+  };
+  const beforeChains = indexById(before.chains);
+  const afterChains = indexById(after.chains);
+  const beforeNodes = indexById(before.nodes);
+  const afterNodes = indexById(after.nodes);
+  const beforeSuppressions = indexById(before.suppressions);
+  const afterSuppressions = indexById(after.suppressions);
+  const delta: ScopedEventChainInverseDelta = {
+    upsertedChainsBefore: [],
+    createdChainIds: [],
+    upsertedNodesBefore: [],
+    createdNodeIds: [],
+    upsertedSuppressionsBefore: [],
+    createdSuppressionIds: [],
+    affectedItemFlags: [],
+  };
+  for (const [id, row] of afterChains) {
+    const previous = beforeChains.get(id);
+    if (previous === undefined) delta.createdChainIds.push(id);
+    else if (JSON.stringify(previous) !== JSON.stringify(row)) delta.upsertedChainsBefore.push(previous);
+  }
+  for (const [id, row] of beforeChains) {
+    if (!afterChains.has(id)) delta.upsertedChainsBefore.push(row);
+  }
+  for (const [id, row] of afterNodes) {
+    const previous = beforeNodes.get(id);
+    if (previous === undefined) delta.createdNodeIds.push(id);
+    else if (JSON.stringify(previous) !== JSON.stringify(row)) delta.upsertedNodesBefore.push(previous);
+  }
+  for (const [id, row] of beforeNodes) {
+    if (!afterNodes.has(id)) delta.upsertedNodesBefore.push(row);
+  }
+  for (const [id, row] of afterSuppressions) {
+    const previous = beforeSuppressions.get(id);
+    if (previous === undefined) delta.createdSuppressionIds.push(id);
+    else if (JSON.stringify(previous) !== JSON.stringify(row)) delta.upsertedSuppressionsBefore.push(previous);
+  }
+  for (const [id, row] of beforeSuppressions) {
+    if (!afterSuppressions.has(id)) delta.upsertedSuppressionsBefore.push(row);
+  }
+  if (before.items !== undefined && after.items !== undefined) {
+    const beforeItems = indexById(before.items);
+    for (const item of after.items) {
+      const previous = beforeItems.get(item.id);
+      if (previous === undefined) continue;
+      const previousFlag = previous.ext["chain_suppressed"] === true;
+      const nextFlag = item.ext["chain_suppressed"] === true;
+      if (previousFlag !== nextFlag) delta.affectedItemFlags.push({ itemId: item.id, prevChainSuppressed: previousFlag });
+    }
+  }
+  return delta;
 }

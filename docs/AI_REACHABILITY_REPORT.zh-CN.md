@@ -1,6 +1,6 @@
-# 智件箱 v1.0.1｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.0.2｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v1.0.1（Phase 5.15，收尾增强版）。
+> 适用版本：v1.0.2（Phase 5.16）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（20 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -249,6 +249,9 @@
 | `src/ui/copilot/copilotReplySanitizer.ts`（v1.0.1 新增） | 助手回复硬消毒：剥离 DSML/XML/JSON 工具调用残片、围栏标记与控制载荷，只保留自然语言正文。 | `tests/phase515CopilotChainsAndReachability.test.tsx` / `tests/phase515LiveDeepSeek25Gate.test.ts` |
 | `src/ui/services/radarSelector.ts`（v1.0.1 新增） | 首页高优雷达统一选取与读取：给 `read_radar`、口语排除式消警与首页雷达提供同一数据源，保证读取与执行一致。 | `tests/phase515CopilotChainsAndReachability.test.tsx` |
 | `src/ui/services/currentFilterResolver.ts`（v1.0.1 新增） | 统一解析「当前筛选结果」范围，供数据修复、邮件治理、锁定修改与本地清理复用，避免各工具各自扩大范围。 | `tests/phase515CopilotChainsAndReachability.test.tsx` |
+| `src/ui/copilot/copilotEntityResolver.ts`（v1.0.2 新增） | 统一外键校验与同回合自愈：项目、分类规则、事件链、节点、邮件与记忆的真实存在性核对，返回可选项供助手当场纠正；自由事件链别名准确解析为未归入项目的独立链。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` / `tests/phase516LiveDeepSeekGate.test.ts` |
+| `src/ui/services/orphanSelfHealService.ts`（v1.0.2 新增） | 启动期孤儿外键自愈：清理悬空的事件链项目归属、孤儿手动覆盖与已消失提醒的雷达已读记录，避免陈旧引用阻断后续写入。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| `src/ui/components/ActionFeedbackOverlay.tsx`（v1.0.2 新增） | 居中删除确认与底部操作反馈：悬停暂停倒计时、随时关闭与一键撤销，本地保存与撤销响应更快更稳。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
 
 ### 5.2 新增测试
 
@@ -257,6 +260,8 @@
 | `tests/phase512Milestone1PerfAndEncoding.test.ts`（新增） | BBR 升降窗与 429 回退、single-pass 脱水缓存、CoW 快照初始化与恢复、3,501 封批量预载 < 30 次、心跳回调。 |
 | `tests/phase512Milestone2LockedEditsAndSecurity.test.tsx`（新增） | 锁定修改语义（解锁保留当前值）、200 项上限、依赖时序分类、弹窗/独立标签页/广播、清理回收快照 100% 恢复、`propose_purge` 别名归一、事件链写侧围栏与单事务回滚、全写工具硬上限。 |
 | `tests/phase512Milestone3AiReachability.test.tsx`（新增） | 邮件忽略/恢复与雷达消警及回滚、项目生命周期（元数据/绑定/忽略/高风险删除）、`read_pipeline_prompts` 全字段回显、工作区偏好应用与安全闸门拒绝、留痕检索与存档差异预览恢复。 |
+| `tests/phase516DomainAuditAndIncrementalUx.test.tsx`（v1.0.2 新增） | 领域外键核对与同回合自愈、孤儿外键启动自愈、大批量删链（含 `onlyInactive14d` / `inactiveDays` 与 5000 上限）、`patch_table` 增量改表与锁定单元格保护、雷达范围切换、超 50 条确认卡明细展开、消息列表翻看历史不跳屏、专项追踪固定批量工具栏、删除确认弹窗与可暂停通知条、本地持久化与范围化逆增量撤销。 |
+| `tests/phase516LiveDeepSeekGate.test.ts`（v1.0.2 新增） | 真实模型实弹闸门：领域核对自愈、批量删链与冻结、增量改表、雷达范围、当前筛选与完整撤销恢复；测试内不写临时文件。 |
 
 ### 5.3 关键修改文件
 
@@ -301,10 +306,25 @@
 
 ---
 
-# 附录：v1.0.1（Phase 5.15）版本与打包
+### 5.7 v1.0.2（Phase 5.16）增量清点
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.1`。
-- 打包产物：`clever-inbox-v1.0.1.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+| 文件 / 能力 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| 领域外键核对与同回合自愈（`copilotEntityResolver.ts`） | 项目、分类规则、事件链、节点、邮件与记忆在提案生成前统一核对真实存在性；不存在时返回 `errorCode`、`field`、`userFriendlyMessage` 与 `validCandidates` 可选项，助手可在同一回合改对；「自由事件链」别名准确归为 `projectId: null` 的独立链。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` / `tests/phase516LiveDeepSeekGate.test.ts` |
+| 孤儿外键启动自愈（`orphanSelfHealService.ts`） | 启动期尽力清理悬空的事件链项目归属、孤儿手动覆盖与已消失提醒的雷达已读记录，非阻塞且绝不阻断启动。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| 大批量删链与陈旧筛选（`delete_chains`） | 新增 `onlyInactive14d` 与 `inactiveDays`（别名 `olderThanDays`、`staleOnly`），单次上限提升至 5000 条，分块事务提交并继续写入抑制标记；邮件治理上限同步为 5000。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| 对比表增量补丁（`organize_project_table` 的 `patch_table`） | 支持 `upsertColumns`、`deleteColumnKeys`、`upsertRows`、`updateCells`、`deleteRowIds` 增量更新；`lockedCells` 保护单元格在刷新时原样保留，模型仍不可自行标记锁定。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| 雷达范围切换（`radarScope`） | `propose_email_governance` 与 `read_radar` 接受 `displayed` / `all_unacknowledged`，确认卡可在「首页当前展示」与「全部未处理」之间切换，排除条件始终作用于完整目标集。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| 只读检索首行摘要（`Summary:`） | 只读检索工具在正文前输出首行 `Summary:` 结构化计数与范围元数据，便于模型判断结果规模，控制行不作为对话正文展示。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| 主库 Dexie v12（25 张表） | 新增 `chat_sessions`、`tracked_projects`、`manual_overrides`，让会话、专项项目与手动覆盖跨刷新持久化；撤销改用 `Scoped Inverse Delta`（`computeScopedEventChainInverseDelta` / `applyScopedEventChainDelta`），仅回滚本次改动涉及的行，撤销过程零整表 `clear()`。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| 增量交互与透明反馈（`ActionFeedbackOverlay.tsx` 等） | 助手思考/查询阶段实时可见；超时、密钥失效、额度不足与网络中断给出通俗原因及重试或打开设置入口；翻看历史不被强制拉底并带「回到底部」；超 50 条确认卡可展开完整明细；专项追踪批量工具栏滚动固定；删除确认居中弹窗，底部通知条支持悬停暂停、关闭与一键撤销。 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx` |
+| 打包产物 | 根目录生成 `clever-inbox-v1.0.2.xpi`，生产包零开发靶场残留、零 `U+FFFD`。 | `tests/phase5Packaging.test.ts` |
+
+---
+# 附录：v1.0.2（Phase 5.16）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.2`。
+- 打包产物：`clever-inbox-v1.0.2.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 

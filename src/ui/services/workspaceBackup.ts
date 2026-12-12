@@ -1,38 +1,17 @@
-import { isStockFactoryDirective, PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
+﻿import { isStockFactoryDirective, PROMPT_STAGE_IDS, RulesConfigSchema } from "../../index";
+import { getMemorySnapshot, memoryActions } from "../state/memoryStore";
 import { getOverridesSnapshot, replaceAllOverrides, type ManualOverrideMap } from "../state/manualOverrideStore";
+import { getProjectsSnapshot, projectActions } from "../state/projectStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
 import { engine, queries, store, stopAndDrainActiveJob } from "./runtime";
 import { normalizeEventChainRecords } from "./eventChainService";
 
-const MEMORIES_KEY = "ci.memories";
-const PROJECTS_KEY = "ci.projects";
 const IMPORT_EVENT = "ci:workspace-imported";
 const INVALID_PROFILE = "INVALID_WORKSPACE_PROFILE";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function readArray(key: string): unknown[] {
-  try {
-    if (typeof localStorage === "undefined") return [];
-    const raw = localStorage.getItem(key);
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeArray(key: string, value: unknown): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(key, JSON.stringify(Array.isArray(value) ? value : []));
-  } catch {
-    return;
-  }
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
@@ -66,8 +45,8 @@ export async function exportWorkspaceProfileJson(): Promise<string> {
       promptPolicies,
       bootstrapPrompt: getUiSnapshot().bootstrapPrompt,
       manualOverrides: getOverridesSnapshot(),
-      memories: readArray(MEMORIES_KEY),
-      projects: readArray(PROJECTS_KEY),
+      memories: getMemorySnapshot(),
+      projects: getProjectsSnapshot(),
       eventChains,
       eventNodes,
     },
@@ -132,8 +111,10 @@ export async function importWorkspaceProfileJson(rawText: string): Promise<void>
     const normalized = normalizeEventChainRecords(eventChains, eventNodes);
     await store.replaceAllEventChainsAndNodes(normalized.chains, normalized.nodes);
   }
-  writeArray(MEMORIES_KEY, parsed["memories"]);
-  writeArray(PROJECTS_KEY, parsed["projects"]);
+  const memories = parsed["memories"];
+  if (Array.isArray(memories)) memoryActions.replaceAll(memories);
+  const projects = parsed["projects"];
+  if (Array.isArray(projects)) projectActions.replaceAllProjects(projects);
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
     window.dispatchEvent(new Event(IMPORT_EVENT));
     window.dispatchEvent(new Event("ci:prompt-policy-updated"));

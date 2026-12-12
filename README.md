@@ -2,7 +2,7 @@
 
 [简体中文](./README.zh-CN.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md) | [UI Contract](./UI_CONTRACT.md)
 
-**Version:** v1.0.1 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
+**Version:** v1.0.2 · **Runtime:** Thunderbird 128+ Manifest V3 · **Mode:** local-first, zero-server, BYOK
 
 ## Overview
 
@@ -10,7 +10,7 @@
 
 Every email is fetched, cleaned, classified, and extracted on the local machine. Model requests go directly from the local runtime to the OpenAI-compatible endpoints configured by the user. There is no backend service, no telemetry pipeline, and no cloud database.
 
-## What changed from v0.1.1 to v1.0.1
+## What changed from v0.1.1 to v1.0.2
 
 | Version | Milestone |
 | --- | --- |
@@ -31,6 +31,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 | v0.1.15 | **Phase 5.13 (ultimate throughput and data-safety seal):** same-generation 429 dedup with a one-probe half-open recovery and a 6-epoch zero-progress safe-pause circuit that keeps the checkpoint; three-tier streaming timeouts with `<= 4%` bounded hedging; Stage 1 light/heavy dual buckets packed under `<= 6,500` tokens with 3:1 WRR interleave; Stage 2 aggregation by `email.id` with an independent `slowThinkingLane`; multilingual quantifier fact-anchor whitelist with a single targeted correction retry; atomic 32-mail/500ms write-behind flush with in-transaction TOCTOU manual-lock protection; a 320-mail sliding window, a 256-entry LRU dehydration cache, and suspended full-table scans during runs. |
 | v1.0.0 | **Phase 5.14 (v1.0.0 official seal):** real-time SSE streaming briefings with an explicit thinking-off request and a 400/422 capability-degrade memory; atomic mid-stream abort that never persists a partial report or advances the daily checkpoint; indexed `receivedAt` range reads with same-turn result reuse; expired-OTP filtering and a compact-item payload (`32,000`-char direct budget plus `2~3` concurrent shards for very large ranges); Copilot `generate_custom_report` sizing from the trimmed payload; and a transparent three-stage `FinalizingStage` finish (`reconciling_chains` → `cleaning_tags` → `refreshing_views`) with locked mis-click-prevention controls and single-pass snapshot reuse. |
 | v1.0.1 | **Phase 5.15 (v1.0.1 seal):** 20 Copilot tools (7 read-only + 13 propose-then-confirm); native OpenAI `tools` with endpoint-adaptive 400/422/501 JSON fallback; mixed DSML/XML/JSON rescue parsing and hard `sanitizeCopilotDisplayReply` display cleanup; a bounded 880-token live screen digest; Dexie v11 (22 tables) `event_chain_suppressions` with batch chain deletion that never auto-revives and archived chains that never spawn parallels; `read_radar`; `delete_chains` / `batch_remove_nodes` with merge removal only when explicitly requested; `delete_briefings`; unified `useCurrentFilter` current-filter resolution; one `propose_workspace_preferences` route; and `clever-inbox-v1.0.1.xpi`. |
+| v1.0.2 | **Phase 5.16 (v1.0.2 seal):** unified foreign-key validation and same-turn self-heal through `copilotEntityResolver.ts`; startup orphan self-heal (`orphanSelfHealService.ts`); `delete_chains` with `onlyInactive14d` / `inactiveDays` and a 5000-chain chunked bound; incremental `patch_table` updates with `lockedCells` protection; `radarScope` switching between the Home subset and the full backlog; first-line `Summary:` metadata on read-only tools; Dexie v12 with **25 tables** adding `chat_sessions` / `tracked_projects` / `manual_overrides` and a zero-`clear()` Scoped Inverse Delta; transparent stage status, classified error reasons with retry or open-settings, scroll-safe history with Back to Bottom, expandable confirm cards above 50 items, a fixed Project Tracking batch toolbar, a centered delete dialog, and a hover-pausable undo notice; and `clever-inbox-v1.0.2.xpi`. |
 
 ## Workspace & Copilot Capabilities
 
@@ -42,7 +43,7 @@ Every email is fetched, cleaned, classified, and extracted on the local machine.
 - **Projects** — Project-set tree grouping, ignored-project folding, timeline and comparison-table views, protected inline edits, and manual column/email management. Event chains support auto and update-only modes, strict chronological order, one-email seed with related backfill, a detailed manage window, split/merge, batch selection with batch delete/archive and one-click undo, permanent-delete suppression that stops automatic revival, archived-chain viewing with unarchive, bulk node removal, and one-click junk cleanup.
 - **Data Center** — Secret-free exports, body backfill, briefing history read and keep-latest-N cleanup, four-stage local cleanup, duplicate-prevention records, workspace backup, smart layered or full Data Repair (including the current filter set), and one-click tag cleanup.
 - **Settings** — Kilo-style two-column searchable settings across seven modules: keys, models, appearance, account AI scope, usage guard, local rerun maintenance, and Cleaning & Briefing Instructions.
-- **Global Copilot** — Multi-session chat, context watermark and compression, scoped long-term memory, twenty registered tools (7 read-only + 13 propose-then-confirm), instruction diagnosis with visual diffs, configuration checkpoints, chat-turn rollback, confirmation cards, and undo.
+- **Global Copilot** — Multi-session chat, context watermark and compression, scoped long-term memory, twenty registered tools (7 read-only + 13 propose-then-confirm), instruction diagnosis with visual diffs, configuration checkpoints, chat-turn rollback, confirmation cards, domain-checked proposals with same-turn self-heal, live stage status, scroll-safe history, and undo.
 
 ## Visual Tokens & Layout
 
@@ -62,7 +63,7 @@ The v1.0.0 theme keeps a sharp editorial workspace with a neutral dark base:
 - The platform stays monochrome. Category colors come from user configuration; only verified, mismatch, and urgent states use semantic colors.
 - Appearance supports Light, Dark, and Follow System. `Ctrl/Cmd + Shift + L` cycles them.
 
-## Real Source Tree (v1.0.1)
+## Real Source Tree (v1.0.2)
 
 ```text
 clever-inbox/
@@ -72,7 +73,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 manifest
 ├── scripts/
 │   ├── smoke.ts                      # Offline/live CLI smoke run
-│   ├── package-xpi.mjs               # Builds clever-inbox-v1.0.1.xpi
+│   ├── package-xpi.mjs               # Builds clever-inbox-v1.0.2.xpi
 │   ├── harnessDataset.ts             # DEV-only synthetic dataset for the local web harness
 │   └── viteHarnessPlugin.ts          # DEV-only Vite plugin for the local web harness
 ├── src/
@@ -108,8 +109,8 @@ clever-inbox/
 │   ├── types/                        # Config, email, adapter and i18n contracts
 │   └── ui/
 │       ├── App.tsx / main.tsx        # Workspace shell and entry
-│       ├── components/               # Panes, reading views, drawers, settings, prompt/checkpoint/repair editors, EventChainManageModal, CreateChainFromEmailModal, BatchAcceleratorPoolSection, finalizingStageLabel.ts
-│       ├── copilot/                  # Sidebar, tool specs, tool runner, apply/undo, confirm card, reply sanitizer
+│       ├── components/               # Panes, reading views, drawers, settings, prompt/checkpoint/repair editors, EventChainManageModal, CreateChainFromEmailModal, BatchAcceleratorPoolSection, ActionFeedbackOverlay, finalizingStageLabel.ts
+│       ├── copilot/                  # Sidebar, tool specs, tool runner, apply/undo, confirm card, reply sanitizer, entity resolver
 │       │   ├── copilotToolSpecs.ts   # Single source of truth: COPILOT_TOOL_SPECS
 │       │   ├── copilotContext.ts     # System prompt + generated tool protocol
 │       │   ├── copilotToolRunner.ts  # Executes read-only tools and builds proposals
@@ -117,11 +118,12 @@ clever-inbox/
 │       │   ├── LockedEditsReviewModal.tsx    # Locked-edit review window (fullscreen + standalone tab)
 │       │   ├── LockedEditsStandalonePage.tsx # Standalone wide-screen locked-edit review page
 │       │   ├── lockedEditsReviewBus.ts       # Cross-window review open/resolution bus
-│       │   └── copilotReplySanitizer.ts      # Strips DSML/XML/JSON tool debris from rendered replies
+│       │   ├── copilotReplySanitizer.ts      # Strips DSML/XML/JSON tool debris from rendered replies
+│       │   └── copilotEntityResolver.ts      # Unified foreign-key validation and same-turn self-heal
 │       ├── pages/                    # Home, Rules, Projects, Data Center, Settings
-│       ├── services/                 # Pipeline bridge, micro-batch prompt enrichment, rate governor, checkpoints, chat deltas, repair, search, exports, htmlDomTranslation, BBR batch pool, batch accelerator pool, cleanup recycle snapshots, radar selector, current-filter resolver, dev harness client
+│       ├── services/                 # Pipeline bridge, micro-batch prompt enrichment, rate governor, checkpoints, chat deltas, repair, search, exports, htmlDomTranslation, BBR batch pool, batch accelerator pool, cleanup recycle snapshots, radar selector, current-filter resolver, orphan self-heal, dev harness client
 │       └── state/                    # UI, chat, memory, project, token, override, radar, and workspaceLiveStore
-└── tests/                            # Vitest: core, pipeline, cleanup, packaging, UI, Copilot, Phase 5.12 locked edits, governance, performance, Phase 5.14 briefing stream and finalize (tests/phase514BriefingStreamAndFinalize.test.tsx), and Phase 5.15 chains and reachability (tests/phase515CopilotChainsAndReachability.test.tsx)
+└── tests/                            # Vitest: core, pipeline, cleanup, packaging, UI, Copilot, Phase 5.12 locked edits, governance, performance, Phase 5.14 briefing stream and finalize (tests/phase514BriefingStreamAndFinalize.test.tsx), and Phase 5.15 chains and reachability (tests/phase515CopilotChainsAndReachability.test.tsx), and Phase 5.16 domain audit and incremental UX (tests/phase516DomainAuditAndIncrementalUx.test.tsx, tests/phase516LiveDeepSeekGate.test.ts)
 ```
 
 ## Quickstart: Browser Offline Demo Mode
@@ -139,11 +141,11 @@ Open `http://localhost:5173/dashboard.html`. The built-in `MockAdapter` and offl
 npm run package:xpi
 ```
 
-This builds `dist/` and writes `clever-inbox-v1.0.1.xpi` to the project root. Install it in Thunderbird:
+This builds `dist/` and writes `clever-inbox-v1.0.2.xpi` to the project root. Install it in Thunderbird:
 
 1. Open **Add-ons and Themes**.
 2. Open the gear menu and choose **Install Add-on From File...**.
-3. Select `clever-inbox-v1.0.1.xpi`.
+3. Select `clever-inbox-v1.0.2.xpi`.
 4. Click the toolbar button **Clever Inbox (智件箱)** to open `dashboard.html`.
 
 Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browser it falls back to the offline demo adapter.
@@ -157,7 +159,7 @@ Inside Thunderbird the UI uses the real `ThunderbirdAdapter`; in a normal browse
 5. **Prompt-injection delimiters** — every untrusted body is wrapped in fresh `<<<UNTRUSTED_EMAIL_<token>>>` fences, and tool calls triggered by fenced content are forbidden.
 6. **Untrusted content never writes silently** — state-changing Copilot tools are propose-then-confirm; rule snapshots, memory, and project tables support undo.
 7. **Ignore gate with zero-cost skips** — ignored mail, blocked senders, ignored projects/sets, and mail older than an account's earliest AI date consume no model requests.
-8. **Two local databases** — `CleverInboxDB` holds mail metadata, items, reports, config, snapshots, and duplicate-prevention records; `CleverInboxBodyDB` holds the schema-v2 extended body. Both are local-only.
+8. **Two local databases** — `CleverInboxDB` is Dexie v12 with 25 tables holding mail metadata, items, reports, config, snapshots, chat sessions, tracked projects, manual overrides, and duplicate-prevention records; `CleverInboxBodyDB` holds the schema-v2 extended body. Both are local-only.
 9. **Ten-snapshot configuration rollback** — every applied patch snapshots the previous config, keeping the newest 10 for atomic rollback.
 10. **Five secret-free exports** — `cleaned_md`, `ai_processed_md`, `ai_processed_json`, `report_md`, and `llm_knowledge_bundle`.
 
@@ -240,7 +242,7 @@ npm run smoke
 - `npm run typecheck` enforces strict TypeScript with zero errors.
 - `npm test` runs the full Vitest suite, including UI static compliance, cleanup, pipeline, Copilot, and `.xpi` packaging checks.
 - `npm run build` emits a clean MV3 `dist/` directory.
-- `npm run package:xpi` builds and writes `clever-inbox-v1.0.1.xpi` to the project root.
+- `npm run package:xpi` builds and writes `clever-inbox-v1.0.2.xpi` to the project root.
 - `npm run smoke` runs the CLI smoke test with the `MockAdapter` and an offline mock responder by default.
 
 For live BYOK smoke testing against an OpenAI-compatible endpoint:
@@ -254,8 +256,8 @@ $env:API_KEY="sk-..."; $env:BASE_URL="https://api.openai.com/v1"; $env:MODEL="gp
 ## Documentation Index
 
 - [docs/AI_INTERFACE_SPEC.md](./docs/AI_INTERFACE_SPEC.md) — AI tool, data, pipeline, and export contract.
-- [SPEC.md](./SPEC.md) — original architecture specification plus the v1.0.1 update notes.
+- [SPEC.md](./SPEC.md) — original architecture specification plus the v1.0.2 update notes.
 - [UI_SPEC.md](./UI_SPEC.md) — workspace, dark tokens, pages, onboarding, and phases.
-- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v1.0.1 addenda.
+- [UI_CONTRACT.md](./UI_CONTRACT.md) — frozen core/UI integration contract plus v0.1.5 through v1.0.2 addenda.
 - [HANDOVER.md](./HANDOVER.md) — maintainer handover and freeze notes.
 - [AGENTS.md](./AGENTS.md) — engineering red lines and documentation index.

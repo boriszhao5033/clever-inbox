@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { sanitizeEmailTags, sanitizeExtractedItemsForEmail, type CleverInboxStore, type ExtractedItem, type RulePriority, type StoredEmail, type VerifyStatus } from "../../index";
+import { sanitizeEmailTags, sanitizeExtractedItemsForEmail, type CleverInboxStore, type ExtractedItem, type RulePriority, type StoredEmail, type StoredManualOverrideRow, type VerifyStatus } from "../../index";
 
 export interface EmailManualOverride {
   emailId: string;
@@ -49,13 +49,104 @@ function readOverrides(): ManualOverrideMap {
   }
 }
 
-function persist(): void {
+let persistenceStore: CleverInboxStore | null = null;
+let pendingTasks: Array<(store: CleverInboxStore) => Promise<void>> = [];
+let drainPromise: Promise<void> = Promise.resolve();
+let drainStarted = false;
+let drainTimer: ReturnType<typeof setTimeout> | null = null;
+
+function resolvePersistenceStore(): Promise<CleverInboxStore> {
+  if (persistenceStore !== null) return Promise.resolve(persistenceStore);
+  return import("../services/runtime").then((module) => {
+    persistenceStore = module.store;
+    return module.store;
+  });
+}
+function scheduleDrain(): void {
+  if (drainStarted || drainTimer !== null) return;
+  drainTimer = setTimeout(() => {
+    drainTimer = null;
+    void startDrain();
+  }, 0);
+}
+function startDrain(): Promise<void> {
+  if (drainTimer !== null) {
+    clearTimeout(drainTimer);
+    drainTimer = null;
+  }
+  if (drainStarted) return drainPromise;
+  drainStarted = true;
+  drainPromise = (async () => {
+    while (pendingTasks.length > 0) {
+      const task = pendingTasks.shift();
+      if (task === undefined) continue;
+      try {
+        const store = await resolvePersistenceStore();
+        await task(store);
+      } catch {
+        /* persistence writes are best-effort */
+      }
+    }
+    drainStarted = false;
+    if (pendingTasks.length > 0) scheduleDrain();
+  })();
+  return drainPromise;
+}
+function enqueueWrite(task: (store: CleverInboxStore) => Promise<void>): void {
+  pendingTasks.push(task);
+  scheduleDrain();
+}
+export function flushOverridePersistence(): Promise<void> {
+  if (pendingTasks.length === 0 && !drainStarted) return Promise.resolve();
+  return startDrain();
+}
+function readRawStorage(key: string): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function removeStorage(key: string): void {
   try {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+    localStorage.removeItem(key);
   } catch {
     return;
   }
+}
+function toOverrideRow(override: EmailManualOverride): StoredManualOverrideRow {
+  const fields = override.fields ?? {};
+  const row: StoredManualOverrideRow = {
+    emailId: override.emailId,
+    extraTags: [...(override.extraTags ?? [])],
+    fields: { ...fields },
+    lockedFields: Object.keys(fields),
+    updatedAt: override.updatedAt,
+    user_locked: true,
+  };
+  if (override.ruleId !== undefined) row.ruleId = override.ruleId;
+  if (override.priority !== undefined) row.priority = override.priority;
+  if (override.importanceScore !== undefined) row.importanceScore = override.importanceScore;
+  if (override.title !== undefined) row.title = override.title;
+  if (override.summary !== undefined) row.summary = override.summary;
+  return row;
+}
+function fromOverrideRow(row: StoredManualOverrideRow): EmailManualOverride {
+  const override: EmailManualOverride = {
+    emailId: row.emailId,
+    user_locked: true,
+    extraTags: [...(row.extraTags ?? [])],
+    fields: { ...(row.fields ?? {}) },
+    updatedAt: row.updatedAt,
+  };
+  if (row.ruleId !== undefined) override.ruleId = row.ruleId;
+  if (row.priority !== undefined) override.priority = row.priority;
+  if (row.importanceScore !== undefined) override.importanceScore = row.importanceScore;
+  if (row.title !== undefined) override.title = row.title;
+  if (row.summary !== undefined) override.summary = row.summary;
+  return override;
 }
 
 function emit(): void {
@@ -71,7 +162,6 @@ function subscribe(listener: () => void): () => void {
 
 function commit(next: ManualOverrideMap): void {
   overrides = next;
-  persist();
   emit();
 }
 
@@ -89,6 +179,44 @@ export function saveEmailOverride(override: EmailManualOverride): void {
     updatedAt: override.updatedAt > 0 ? override.updatedAt : Date.now(),
   });
   commit({ ...overrides, [override.emailId]: next });
+  const row = toOverrideRow(next);
+  enqueueWrite((store) => store.putManualOverrideRow(row));
+}
+
+export function saveEmailOverridesBatch(list: readonly EmailManualOverride[]): void {
+  if (list.length === 0) return;
+  const next: ManualOverrideMap = { ...overrides };
+  const rows: StoredManualOverrideRow[] = [];
+  for (const entry of list) {
+    const sanitized = sanitizeOverride({
+      ...entry,
+      updatedAt: entry.updatedAt > 0 ? entry.updatedAt : Date.now(),
+    });
+    next[sanitized.emailId] = sanitized;
+    rows.push(toOverrideRow(sanitized));
+  }
+  commit(next);
+  enqueueWrite((store) => store.bulkPutManualOverrideRows(rows));
+}
+
+export function restoreScopedEmailOverrides(params: {
+  upsertedBefore: readonly EmailManualOverride[];
+  createdIds: readonly string[];
+}): void {
+  const createdSet = new Set(params.createdIds);
+  const next: ManualOverrideMap = {};
+  for (const [emailId, entry] of Object.entries(overrides)) {
+    if (createdSet.has(emailId)) continue;
+    next[emailId] = entry;
+  }
+  for (const before of params.upsertedBefore) next[before.emailId] = before;
+  commit(next);
+  const createdIds = [...createdSet];
+  const rows = params.upsertedBefore.map(toOverrideRow);
+  enqueueWrite(async (store) => {
+    if (createdIds.length > 0) await store.bulkDeleteManualOverrideRows(createdIds);
+    if (rows.length > 0) await store.bulkPutManualOverrideRows(rows);
+  });
 }
 
 export function unlockEmailOverride(emailId: string): void {
@@ -96,19 +224,21 @@ export function unlockEmailOverride(emailId: string): void {
   const next: ManualOverrideMap = { ...overrides };
   delete next[emailId];
   commit(next);
+  enqueueWrite((store) => store.deleteManualOverrideRow(emailId));
 }
 
 export function removeEmailOverrides(emailIds: readonly string[]): void {
   if (emailIds.length === 0) return;
-  let changed = false;
+  const removed: string[] = [];
   const next: ManualOverrideMap = { ...overrides };
   for (const emailId of emailIds) {
     if (next[emailId] === undefined) continue;
     delete next[emailId];
-    changed = true;
+    removed.push(emailId);
   }
-  if (!changed) return;
+  if (removed.length === 0) return;
   commit(next);
+  enqueueWrite((store) => store.bulkDeleteManualOverrideRows(removed));
 }
 export function replaceAllOverrides(map: ManualOverrideMap): void {
   const next: ManualOverrideMap = {};
@@ -122,6 +252,8 @@ export function replaceAllOverrides(map: ManualOverrideMap): void {
     next[emailId] = sanitizeOverride({ ...(record as unknown as EmailManualOverride), emailId });
   }
   commit(next);
+  const rows = Object.values(next).map(toOverrideRow);
+  enqueueWrite((store) => store.replaceManualOverrideRows(rows));
 }
 
 export function pruneOrphanOverrides(validEmailIds: ReadonlySet<string>): string[] {
@@ -132,7 +264,9 @@ export function pruneOrphanOverrides(validEmailIds: ReadonlySet<string>): string
     delete next[emailId];
     removed.push(emailId);
   }
-  if (removed.length > 0) commit(next);
+  if (removed.length === 0) return removed;
+  commit(next);
+  enqueueWrite((store) => store.bulkDeleteManualOverrideRows(removed));
   return removed;
 }
 
@@ -265,7 +399,45 @@ export async function releaseEmailLockedModification(
   }
   unlockEmailOverride(emailId);
 }
+export async function hydrateManualOverridesFromDb(targetStore?: CleverInboxStore): Promise<void> {
+  const store = targetStore ?? await resolvePersistenceStore();
+  if (readRawStorage(STORAGE_KEY) !== null) {
+    const legacy = readOverrides();
+    const legacyRows = Object.values(legacy).map(toOverrideRow);
+    if (legacyRows.length > 0) {
+      try {
+        await store.bulkPutManualOverrideRows(legacyRows);
+      } catch {
+        /* legacy override rows stay in local storage when the database write fails */
+      }
+    }
+    removeStorage(STORAGE_KEY);
+  }
+  let rows: StoredManualOverrideRow[];
+  try {
+    rows = await store.listManualOverrideRows();
+  } catch {
+    return;
+  }
+  if (rows.length === 0) return;
+  const next: ManualOverrideMap = {};
+  for (const row of rows) {
+    const override = fromOverrideRow(row);
+    if (override.emailId.trim().length === 0) continue;
+    next[override.emailId] = sanitizeOverride(override);
+  }
+  overrides = next;
+  emit();
+}
 export function reloadEmailOverrides(): void {
   overrides = readOverrides();
   emit();
+  if (readRawStorage(STORAGE_KEY) === null) return;
+  const rows = Object.values(overrides).map(toOverrideRow);
+  enqueueWrite(async (store) => {
+    if (rows.length > 0) await store.bulkPutManualOverrideRows(rows);
+    removeStorage(STORAGE_KEY);
+  });
 }
+
+

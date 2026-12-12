@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+﻿import { useSyncExternalStore } from "react";
 import { tokenActions } from "../state/tokenStore";
 import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
 import { createGovernedFetch, estimateBilingualTokens, recordGovernorTokenUsage, setRateGovernorHeartbeat } from "./llmRateGovernor";
@@ -357,6 +357,28 @@ export function setAccountAiMinDate(accountId: string, isoDate: string | null): 
   for (const listener of accountDateListeners) listener();
   return { ...next };
 }
+export function setAccountAiMinDatesBatch(updates: Readonly<Record<string, string | null>>): void {
+  const next = { ...readAccountDates() };
+  let changed = false;
+  for (const [accountId, isoDate] of Object.entries(updates)) {
+    if (typeof accountId !== "string" || accountId.trim().length === 0) continue;
+    if (isoDate === null || !ISO_DATE.test(isoDate)) {
+      if (Object.prototype.hasOwnProperty.call(next, accountId)) {
+        delete next[accountId];
+        changed = true;
+      }
+      continue;
+    }
+    if (next[accountId] !== isoDate) {
+      next[accountId] = isoDate;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  hookSnapshot = next;
+  writeStorage(ACCOUNT_AI_MIN_DATE_KEY, JSON.stringify(next));
+  for (const listener of accountDateListeners) listener();
+}
 export function replaceAccountAiMinDates(nextDates: Readonly<Record<string, string>>): Record<string, string> {
   const next: Record<string, string> = {};
   for (const [accountId, value] of Object.entries(nextDates)) {
@@ -390,3 +412,4 @@ export function bumpCleanupEpoch(): number {
   bumpRunEpoch();
   return cleanupEpoch;
 }
+

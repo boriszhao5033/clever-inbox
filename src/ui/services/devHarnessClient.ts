@@ -747,6 +747,9 @@ async function clearHarnessTables(store: CleverInboxStore): Promise<void> {
     store.chat_delta_chunks.clear(),
     store.checkpoints.clear(),
     store.email_translations.clear(),
+    store.chat_sessions.clear(),
+    store.tracked_projects.clear(),
+    store.manual_overrides.clear(),
     clearEmailBodyExts(),
   ]);
 }

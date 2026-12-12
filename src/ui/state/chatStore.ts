@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { PromptStageId } from "../../index";
+import type { CleverInboxStore, PromptStageId, StoredChatSessionRow } from "../../index";
 import { sanitizeCopilotDisplayReply } from "../copilot/copilotReplySanitizer";
 
 export type PromptStageUpdateMode = "replace_section" | "replace_all" | "append" | "reset_default";
@@ -88,10 +88,14 @@ export interface ToolProposal {
   dependsOnProposalId?: string;
   autoContinueOnPrerequisiteConfirm?: boolean;
   hasDownstreamDependency?: boolean;
+  noOpWarning?: boolean;
 }
 
 export interface ChatTurnError {
+  code?: string;
+  title?: string;
   summary: string;
+  suggestion?: string;
   retryPrompt: string;
 }
 
@@ -114,6 +118,7 @@ export interface ChatSession {
 }
 
 export type CopilotPhase = "idle" | "sending" | "compacting";
+export type CopilotStage = "idle" | "thinking" | "searching" | "validating" | "compacting";
 
 export interface ChatSnapshot {
   sessions: ChatSession[];
@@ -121,6 +126,7 @@ export interface ChatSnapshot {
   isSending: boolean;
   isCompacting: boolean;
   copilotPhase: CopilotPhase;
+  copilotStage: CopilotStage;
 }
 
 export const CHAT_STORAGE_KEY = "ci.chatSessions";
@@ -262,6 +268,7 @@ function normalizeProposal(value: unknown): ToolProposal | null {
   if (typeof value["dependsOnProposalId"] === "string" && value["dependsOnProposalId"].length > 0) proposal.dependsOnProposalId = value["dependsOnProposalId"];
   if (value["autoContinueOnPrerequisiteConfirm"] === true) proposal.autoContinueOnPrerequisiteConfirm = true;
   if (value["hasDownstreamDependency"] === true) proposal.hasDownstreamDependency = true;
+  if (value["noOpWarning"] === true) proposal.noOpWarning = true;
   return proposal;
 }
 function normalizeTurn(value: unknown): ChatTurn | null {
@@ -285,7 +292,11 @@ function normalizeTurn(value: unknown): ChatTurn | null {
   }
   const rawError = value["error"];
   if (isRecord(rawError) && typeof rawError["summary"] === "string" && typeof rawError["retryPrompt"] === "string") {
-    turn.error = { summary: rawError["summary"], retryPrompt: rawError["retryPrompt"] };
+    const error: ChatTurnError = { summary: rawError["summary"], retryPrompt: rawError["retryPrompt"] };
+    if (typeof rawError["code"] === "string") error.code = rawError["code"];
+    if (typeof rawError["title"] === "string") error.title = rawError["title"];
+    if (typeof rawError["suggestion"] === "string") error.suggestion = rawError["suggestion"];
+    turn.error = error;
   }
   return sanitizeTurn(turn);
 }
@@ -303,11 +314,27 @@ function normalizeSession(value: unknown): ChatSession | null {
     createdAt: typeof value["createdAt"] === "number" ? value["createdAt"] : Date.now(),
   };
 }
-export function readInitialSnapshot(): ChatSnapshot | null {
+const ACTIVE_SESSION_KEY = "ci.activeChatSessionId";
+
+function readStorage(key: string): string | null {
   try {
     if (typeof localStorage === "undefined") return null;
-    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
-    if (raw === null) return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function removeStorage(key: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.removeItem(key);
+  } catch {
+    return;
+  }
+}
+
+function parseRawSnapshot(raw: string): ChatSnapshot | null {
+  try {
     const parsed: unknown = JSON.parse(raw);
     const source = Array.isArray(parsed) ? parsed : isRecord(parsed) && Array.isArray(parsed["sessions"]) ? parsed["sessions"] : null;
     if (source === null) return null;
@@ -315,7 +342,18 @@ export function readInitialSnapshot(): ChatSnapshot | null {
     if (sessions.length === 0) return null;
     const active = isRecord(parsed) ? asString(parsed["activeSessionId"]) || asString(parsed["activeId"]) : "";
     const activeSessionId = sessions.some((entry) => entry.id === active) ? active : sessions[0]?.id ?? "";
-    return { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle" };
+    return { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" };
+  } catch {
+    return null;
+  }
+}
+
+export function readInitialSnapshot(): ChatSnapshot | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (raw === null) return null;
+    return parseRawSnapshot(raw);
   } catch {
     return null;
   }
@@ -333,24 +371,110 @@ let state: ChatSnapshot = stored ?? (() => {
     isSending: false,
     isCompacting: false,
     copilotPhase: "idle",
+    copilotStage: "idle",
   };
 })();
 
-function persist(): void {
+let persistenceStore: CleverInboxStore | null = null;
+let pendingTasks: Array<(store: CleverInboxStore) => Promise<void>> = [];
+let drainPromise: Promise<void> = Promise.resolve();
+let drainStarted = false;
+let drainTimer: ReturnType<typeof setTimeout> | null = null;
+
+function resolvePersistenceStore(): Promise<CleverInboxStore> {
+  if (persistenceStore !== null) return Promise.resolve(persistenceStore);
+  return import("../services/runtime").then((module) => {
+    persistenceStore = module.store;
+    return module.store;
+  });
+}
+
+function scheduleDrain(): void {
+  if (drainStarted || drainTimer !== null) return;
+  drainTimer = setTimeout(() => {
+    drainTimer = null;
+    void startDrain();
+  }, 0);
+}
+function startDrain(): Promise<void> {
+  if (drainTimer !== null) {
+    clearTimeout(drainTimer);
+    drainTimer = null;
+  }
+  if (drainStarted) return drainPromise;
+  drainStarted = true;
+  drainPromise = (async () => {
+    while (pendingTasks.length > 0) {
+      const task = pendingTasks.shift();
+      if (task === undefined) continue;
+      try {
+        const store = await resolvePersistenceStore();
+        await task(store);
+      } catch {
+        /* persistence writes are best-effort */
+      }
+    }
+    drainStarted = false;
+    if (pendingTasks.length > 0) scheduleDrain();
+  })();
+  return drainPromise;
+}
+function enqueueWrite(task: (store: CleverInboxStore) => Promise<void>): void {
+  pendingTasks.push(task);
+  scheduleDrain();
+}
+
+export function flushChatPersistence(): Promise<void> {
+  if (pendingTasks.length === 0 && !drainStarted) return Promise.resolve();
+  return startDrain();
+}
+
+function toSessionRow(session: ChatSession, activeSessionId: string): StoredChatSessionRow {
+  return {
+    id: session.id,
+    title: session.title,
+    compressedSummary: session.compressedSummary,
+    turns: session.turns,
+    isActive: session.id === activeSessionId,
+    createdAt: session.createdAt,
+    updatedAt: Date.now(),
+  };
+}
+
+function persistActiveSession(activeSessionId: string): void {
   try {
     if (typeof localStorage === "undefined") return;
-    const { sessions, activeSessionId } = state;
-    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify({ sessions, activeSessionId }));
+    localStorage.setItem(ACTIVE_SESSION_KEY, activeSessionId);
   } catch {
     return;
   }
 }
+
+function diffSessions(previous: readonly ChatSession[], next: readonly ChatSession[], activeSessionId: string): void {
+  const previousMap = new Map(previous.map((session) => [session.id, session] as const));
+  const nextIds = new Set<string>();
+  for (const session of next) {
+    nextIds.add(session.id);
+    const before = previousMap.get(session.id);
+    if (before === session) continue;
+    const row = toSessionRow(session, activeSessionId);
+    enqueueWrite((store) => store.putChatSessionRow(row));
+  }
+  for (const session of previous) {
+    if (nextIds.has(session.id)) continue;
+    const sessionId = session.id;
+    enqueueWrite((store) => store.deleteChatSessionRow(sessionId));
+  }
+}
+
 function emit(): void {
   for (const listener of listeners) listener();
 }
 function commit(next: ChatSnapshot): void {
+  const previous = state;
   state = next;
-  persist();
+  persistActiveSession(next.activeSessionId);
+  diffSessions(previous.sessions, next.sessions, next.activeSessionId);
   emit();
 }
 function commitTransient(next: ChatSnapshot): void {
@@ -425,6 +549,7 @@ function setSending(sending: boolean): void {
     ...state,
     isSending: sending,
     copilotPhase: sending ? "sending" : state.isCompacting ? "compacting" : "idle",
+    copilotStage: sending ? state.copilotStage : "idle",
   });
 }
 function setCompacting(compacting: boolean): void {
@@ -432,18 +557,65 @@ function setCompacting(compacting: boolean): void {
     ...state,
     isCompacting: compacting,
     copilotPhase: compacting ? "compacting" : state.isSending ? "sending" : "idle",
+    copilotStage: compacting ? "compacting" : state.isSending ? state.copilotStage : "idle",
   });
 }
+function setCopilotStage(stage: CopilotStage): void {
+  if (state.copilotStage === stage) return;
+  commitTransient({ ...state, copilotStage: stage });
+}
 function resetTransientState(): void {
-  commitTransient({ ...state, isSending: false, isCompacting: false, copilotPhase: "idle" });
+  commitTransient({ ...state, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" });
+}
+function enqueueLegacyMigration(): void {
+  const raw = readStorage(CHAT_STORAGE_KEY);
+  if (raw === null) return;
+  const snapshot = parseRawSnapshot(raw);
+  if (snapshot === null) return;
+  enqueueWrite(async (store) => {
+    await store.bulkPutChatSessionRows(snapshot.sessions.map((session) => toSessionRow(session, snapshot.activeSessionId)));
+    removeStorage(CHAT_STORAGE_KEY);
+  });
 }
 export function hydrateChatStore(): void {
   const next = readInitialSnapshot();
   if (next !== null) {
     state = next;
-  } else {
-    state = { ...state, isSending: false, isCompacting: false, copilotPhase: "idle" };
+    emit();
+    enqueueLegacyMigration();
+    return;
   }
+  state = { ...state, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" };
+  emit();
+}
+export async function hydrateChatStoreFromDb(targetStore?: CleverInboxStore): Promise<void> {
+  const store = targetStore ?? await resolvePersistenceStore();
+  const legacySnapshot = readInitialSnapshot();
+  if (legacySnapshot !== null) {
+    try {
+      await store.bulkPutChatSessionRows(legacySnapshot.sessions.map((session) => toSessionRow(session, legacySnapshot.activeSessionId)));
+      removeStorage(CHAT_STORAGE_KEY);
+    } catch {
+      /* legacy chat rows stay in local storage when the database write fails */
+    }
+  }
+  let rows: StoredChatSessionRow[];
+  try {
+    rows = await store.listChatSessionRows();
+  } catch {
+    return;
+  }
+  if (rows.length === 0) return;
+  const sessions: ChatSession[] = [];
+  for (const row of rows) {
+    const session = normalizeSession(row);
+    if (session !== null) sessions.push(session);
+  }
+  if (sessions.length === 0) return;
+  const rowActiveId = rows.find((row) => row.isActive === true)?.id ?? "";
+  const storedActive = readStorage(ACTIVE_SESSION_KEY) ?? rowActiveId;
+  const activeSessionId = sessions.some((session) => session.id === storedActive) ? storedActive : sessions[0]?.id ?? "";
+  state = { sessions, activeSessionId, isSending: false, isCompacting: false, copilotPhase: "idle", copilotStage: "idle" };
   emit();
 }
 export function computeSessionContextPercent(session: ChatSession, extraChars = 800): number {
@@ -527,10 +699,16 @@ function updateTurn(sessionId: string, turnId: string, patch: Partial<ChatTurn>)
     turns: session.turns.map((turn) => (turn.id === turnId ? sanitizeTurn({ ...turn, ...patch }) : turn)),
   }));
 }
+function replaceTurn(sessionId: string, turnId: string, replacement: ChatTurn): void {
+  updateSession(sessionId, (session) => ({
+    ...session,
+    turns: session.turns.map((turn) => (turn.id === turnId ? sanitizeTurn(replacement) : turn)),
+  }));
+}
 export const chatActions = Object.freeze({
-  createSession, switchSession, deleteSession, appendTurn, updateTurn, updateProposal, applyCompression,
+  createSession, switchSession, deleteSession, appendTurn, updateTurn, replaceTurn, updateProposal, applyCompression, applyCompaction: applyCompression,
   previewTruncateFromTurn, truncateFromTurn,
-  setSending, setCompacting, resetTransientState, hydrate: hydrateChatStore,
+  setSending, setCompacting, setCopilotStage, resetTransientState, hydrate: hydrateChatStore, hydrateFromDb: hydrateChatStoreFromDb,
 });
 export function useChatState(): ChatSnapshot {
   return useSyncExternalStore(subscribe, getChatSnapshot, getChatSnapshot);
@@ -538,3 +716,7 @@ export function useChatState(): ChatSnapshot {
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("ci:workspace-imported", () => { hydrateChatStore(); });
 }
+
+
+
+

@@ -1,4 +1,4 @@
-export const uiWorkspaceZh = {
+﻿export const uiWorkspaceZh = {
   "demo.loadButton": "载入离线演示邮件",
   "demo.loading": "正在准备演示数据…",
   "demo.ready": "离线演示数据已就绪。",
@@ -385,5 +385,21 @@ export const uiWorkspaceZh = {
   "data.repairProgressFraction": "{processed} / {total}（{percent}%）",
   "data.repairActiveModels": "查验模型：{audit} · 提取模型：{stage2}",
   "data.repairActiveModelsUnset": "尚未配置查验模型，开始前请先配置。",
-  "data.repairInflightHeartbeat": "已处理 {processed} / {total} · 正在并发查验 {auditing} 封 / 批量重洗 {recleaning} 封"
-} as const;
+  "data.repairInflightHeartbeat": "已处理 {processed} / {total} · 正在并发查验 {auditing} 封 / 批量重洗 {recleaning} 封",
+  "common.undo": "撤销",
+  "common.dismissToast": "已知晓",
+  "chains.deleteConfirmTitle": "删除事件链",
+  "chains.deleteCountNote": "即将删除 {count} 条事件链",
+  "chains.selectAllCount": "全选当前筛选 ({count})",
+  "chains.batchDeleteCount": "批量删除 ({count})",
+  "briefing.historyDeleteTitle": "删除历史简报",
+  "briefing.historyDeleteCount": "即将删除 {count} 份历史简报",
+  "briefing.historyDeleteSafety": "仅删除插件本地历史简报，不会删除 Thunderbird 原邮箱中的任何邮件",
+  "briefing.historyDeletedToast": "已删除 {count} 份简报",
+  "briefing.historyUndoDelete": "撤销删除",
+  "rules.deleteConfirmTitle": "删除分类规则",
+  "rules.deleteConfirmBody": "即将删除分类规则「{name}」",
+  "rules.deleteSafety": "仅删除该分类规则，不会删除任何邮件或已提取事项",
+  "rules.deleteConfirmAction": "确认删除",
+  "rules.deletedToast": "已删除分类规则「{name}」",
+  "rules.undoDelete": "撤销删除",} as const;

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+﻿import { useSyncExternalStore } from "react";
 import {
   CleverInboxStore, MockAdapter, ThunderbirdAdapter,
   abortActiveEpoch, beginEpochAbortScope, callCopilotLLM, callTextLLM, createCoreEngine, createCoreQueries,
@@ -43,7 +43,7 @@ export { forceReprocessEmail, forceReprocessEmails } from "./reprocessService";
 export {
   ACCOUNT_AI_MIN_DATE_KEY, LAST_REPORT_CHECKPOINT_KEY, clearSavedReportCheckpointTs,
   getAccountAiMinDates, getAccountAiMinTimestamps, getLlmAttemptCount, getLlmSuccessCount,
-  getSavedReportCheckpointTs, monitoredFetch, readLastReportTs, replaceAccountAiMinDates, saveReportCheckpointTs, setAccountAiMinDate, useAccountAiMinDates, writeLastReportTs,
+  getSavedReportCheckpointTs, monitoredFetch, readLastReportTs, replaceAccountAiMinDates, saveReportCheckpointTs, setAccountAiMinDate, setAccountAiMinDatesBatch, useAccountAiMinDates, writeLastReportTs,
 } from "./runtimeSupport";
 
 export const isMailClientEnv = detectMailClient();
@@ -532,3 +532,4 @@ export async function runBackfillJob(opts?: BackfillProgressOptions): Promise<bo
   });
 }
 export { loadOfflineDemoWorkspace } from "./demoWorkspace";
+

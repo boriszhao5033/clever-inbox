@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v1.0.1
+**Version / 版本:** v1.0.2
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -187,6 +187,17 @@ interface PromptPolicyRecord {
 - **v1.0.1 unified workspace preferences routing.** Every preference request routes through one `propose_workspace_preferences` contract with tolerant alias normalization, instead of parallel per-feature preference tools.
 - **v1.0.1 packaging.** Packaging produces `clever-inbox-v1.0.1.xpi`.
 
+### 1.17 v1.0.1 → v1.0.2 Runtime Additions / v1.0.1 → v1.0.2 运行时新增
+
+- **v1.0.2 unified foreign-key validation and same-turn self-healing.** `copilotEntityResolver.ts` is now the single resolver for project, set, rule/category, chain, node, email, and memory references. A name or id that does not exist is rejected before a proposal is built, with a structured `errorCode`, `field`, `userFriendlyMessage`, and `validCandidates` list of real current options so the assistant can self-correct within the same turn. Free-chain aliases (`自由事件链`, `free`, `unassigned`, `__free__`, and related forms) resolve to an independent chain with `projectId: null` instead of creating or attaching a project.
+- **v1.0.2 orphan reference self-healing.** `orphanSelfHealService.ts` runs once at startup (best-effort and non-blocking) to clear dangling chain project links, prune orphan manual overrides, and drop radar dismissals for reminders that no longer exist, so stale references never make later writes fail.
+- **v1.0.2 chain deletion scale and staleness filters.** `propose_event_chain_update` `delete_chains` now accepts `onlyInactive14d` plus `inactiveDays` (aliases `olderThanDays`, `staleOnly`) and raises the per-call bound to `5000` chains, committing in chunked transactions while still writing suppression markers; `DELETE_CHAINS_LIMIT = 5000` and the governance bound `EMAIL_GOVERNANCE_MAX = 5000` replace the earlier smaller caps.
+- **v1.0.2 incremental project-table patching.** `organize_project_table` accepts `mode: "patch_table"` with `upsertColumns`, `deleteColumnKeys`, `upsertRows`, `updateCells`, and `deleteRowIds` for incremental updates. Cells protected by `lockedCells` are preserved on refresh and the model still cannot mark cells as locked; `replace_table` remains the full rewrite path.
+- **v1.0.2 radar scope switching.** `propose_email_governance` and `read_radar` accept `radarScope: "displayed" | "all_unacknowledged"` so a card can switch between the Home panel subset and the full unacknowledged backlog, while `excludeIds` and `excludeKeywords` always filter the full target set.
+- **v1.0.2 `Summary:` read metadata.** Read-only retrieval tools place a first-line `Summary:` line carrying structured counts and scope metadata before the human-readable body, so the model can reason about result size and scope without parsing prose; the control line is not shown as conversation text.
+- **v1.0.2 Dexie v12 and persistent workspace state.** The main `CleverInboxDB` moves to Dexie v12 with **25 tables**, adding `chat_sessions`, `tracked_projects`, and `manual_overrides` so chat sessions, tracked projects, and manual overrides survive reloads instead of relying only on local storage copies. Confirmation-card apply and rollback use a `Scoped Inverse Delta` (`computeScopedEventChainInverseDelta` / `applyScopedEventChainDelta`) that records exactly the chains, nodes, suppressions, and item flags it touched and restores only those rows, with zero whole-table `clear()` during undo.
+- **v1.0.2 transparent copilot and confirmation UX contract.** Computed tool stages are surfaced while the assistant thinks and queries; classified failures (timeout, invalid key, exhausted allowance, network interruption) carry a plain-language reason plus retry or open-settings affordances; the conversation no longer force-scrolls to the bottom while the user is reading earlier turns; confirm cards above 50 items show an expandable full list; the Project Tracking batch toolbar stays fixed while scrolling; and deletion feedback moves to a centered dialog plus a bottom notice with hover-paused countdown, dismiss, and one-click undo.
+- **v1.0.2 packaging.** Packaging produces `clever-inbox-v1.0.2.xpi`.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **20** registered tools: 7 read-only tools and 13 propose-then-confirm tools.

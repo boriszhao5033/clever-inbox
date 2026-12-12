@@ -1,4 +1,4 @@
-export const uiWorkspaceEn = {
+﻿export const uiWorkspaceEn = {
   "demo.loadButton": "Load Offline Demo Mail",
   "demo.loading": "Preparing demo…",
   "demo.ready": "Demo workspace loaded.",
@@ -385,5 +385,21 @@ export const uiWorkspaceEn = {
   "data.repairProgressFraction": "{processed} / {total} ({percent}%)",
   "data.repairActiveModels": "Audit model: {audit} · Extraction model: {stage2}",
   "data.repairActiveModelsUnset": "No audit model configured yet. Configure one before starting.",
-  "data.repairInflightHeartbeat": "Processed {processed} / {total} · Auditing {auditing} / Batch re-cleaning {recleaning} in flight"
-} as const;
+  "data.repairInflightHeartbeat": "Processed {processed} / {total} · Auditing {auditing} / Batch re-cleaning {recleaning} in flight",
+  "common.undo": "Undo",
+  "common.dismissToast": "Got it",
+  "chains.deleteConfirmTitle": "Delete event chains",
+  "chains.deleteCountNote": "About to delete {count} event chains",
+  "chains.selectAllCount": "Select all filtered ({count})",
+  "chains.batchDeleteCount": "Delete selected ({count})",
+  "briefing.historyDeleteTitle": "Delete briefings",
+  "briefing.historyDeleteCount": "About to delete {count} briefings",
+  "briefing.historyDeleteSafety": "Only removes local briefing history; no messages in the Thunderbird mailbox are deleted",
+  "briefing.historyDeletedToast": "Deleted {count} briefings",
+  "briefing.historyUndoDelete": "Undo delete",
+  "rules.deleteConfirmTitle": "Delete category rule",
+  "rules.deleteConfirmBody": "About to delete the category rule \"{name}\"",
+  "rules.deleteSafety": "Only removes this category rule; no messages or extracted items are deleted",
+  "rules.deleteConfirmAction": "Delete",
+  "rules.deletedToast": "Deleted category rule \"{name}\"",
+  "rules.undoDelete": "Undo delete",} as const;

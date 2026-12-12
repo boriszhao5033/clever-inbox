@@ -116,14 +116,31 @@ function restoreNoteSnapshot(noteId: string, previous: MemoryNote | null): void 
   const exists = notes.some((note) => note.id === noteId);
   commit(exists ? notes.map((note) => (note.id === noteId ? previous : note)) : [...notes, previous]);
 }
-function replaceAllNotes(nextNotes: readonly unknown[]): void {
+export function normalizeMemoryNotes(values: readonly unknown[]): MemoryNote[] {
   const normalized: MemoryNote[] = [];
-  for (const entry of nextNotes) {
+  for (const entry of values) {
     const note = normalizeNote(entry);
     if (note !== null) normalized.push(note);
   }
+  return normalized;
+}
+function replaceAllNotes(nextNotes: readonly unknown[]): void {
   activeToast = null;
-  commit(normalized);
+  commit(normalizeMemoryNotes(nextNotes));
+}
+function replaceAll(nextNotes: readonly unknown[]): void {
+  replaceAllNotes(nextNotes);
+}
+function restoreScopedMemories(params: { upsertedBefore: readonly MemoryNote[]; createdIds: readonly string[] }): void {
+  const createdSet = new Set(params.createdIds);
+  const byId = new Map<string, MemoryNote>();
+  for (const note of notes) {
+    if (createdSet.has(note.id)) continue;
+    byId.set(note.id, note);
+  }
+  for (const before of params.upsertedBefore) byId.set(before.id, before);
+  activeToast = null;
+  commit([...byId.values()]);
 }
 function dismissToast(): void { if (activeToast === null) return; activeToast = null; emit(); }
 function undoToast(): void {
@@ -174,11 +191,11 @@ export function buildScopedBackgroundMemory(opts?: { ruleId?: string; projectId?
 }
 export function getMemorySnapshot(): readonly MemoryNote[] { return notes; }
 export function getMemoryToastSnapshot(): MemoryWriteToastState | null { return activeToast; }
-export const memoryActions = Object.freeze({ upsertNote, deleteNote, togglePin, restoreNoteSnapshot, replaceAllNotes, dismissToast, undoToast });
+export const memoryActions = Object.freeze({ upsertNote, deleteNote, togglePin, restoreNoteSnapshot, replaceAllNotes, replaceAll, restoreScopedMemories, dismissToast, undoToast });
 export function useMemoryState(): readonly MemoryNote[] { return useSyncExternalStore(subscribe, getMemorySnapshot, getMemorySnapshot); }
 export function useMemoryToast(): MemoryWriteToastState | null {
   return useSyncExternalStore(subscribe, getMemoryToastSnapshot, getMemoryToastSnapshot);
 }
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener(IMPORT_EVENT, () => { notes = readNotes(); activeToast = null; emit(); });
+  window.addEventListener(IMPORT_EVENT, () => { activeToast = null; emit(); });
 }

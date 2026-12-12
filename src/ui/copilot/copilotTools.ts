@@ -3,8 +3,9 @@ import type {
   CopilotChatMessage, CopilotToolCallWire, EventChainRecord, EventNodeRecord, ExtractedItem, LocaleCode, RulesConfig, StoredEmail,
 } from "../../index";
 import {
-  COPILOT_WATCHDOG_MS, callSlotCopilot, callSlotText, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
+  COPILOT_WATCHDOG_MS, callSlotCopilot, callSlotText, classifyCopilotError, hasLiveSlotKey, summarizeCopilotError, withCopilotWatchdog,
 } from "../services/copilotRuntime";
+export { configureCopilotWatchdogForTests, CopilotWatchdogTimeoutError } from "../services/copilotRuntime";
 import { queries, getAccountAiMinDates, store } from "../services/runtime";
 import { chatActions, createTurn, findSession, type ChatTurn, type ReadToolTrace, type ToolName, type ToolProposal } from "../state/chatStore";
 import { getMemorySnapshot, type MemoryNote } from "../state/memoryStore";
@@ -482,6 +483,7 @@ export async function runCopilotTurn(params: {
   const proposals: ToolProposal[] = [];
   let reply = "";
   let breaker = false;
+  let lastValidationFriendlyMessage = "";
   try {
     await withCopilotWatchdog(async () => {
       const [emails, items, config, promptPolicies] = await Promise.all([
@@ -543,6 +545,7 @@ export async function runCopilotTurn(params: {
             const conversation = buildConversation(
               context.systemPrompt, current?.turns ?? null, current?.compressedSummary ?? "", liveDigest, local,
             );
+            chatActions.setCopilotStage("thinking");
             const result = await callSlotCopilot("chat", conversation, tools, timed.signal);
             stepReply = result.content ?? "";
             if (result.toolCalls.length > 0) {
@@ -575,24 +578,29 @@ export async function runCopilotTurn(params: {
         const wireCalls: CopilotToolCallWire[] = [];
         const executedCallMessages: { id: string; tool: ToolName; content: string }[] = [];
         let executedReadOnlyThisStep = false;
+        let stepNeedsFollowUp = false;
         for (const call of calls) {
           if (executed >= MAX_TOOL_CALLS_PER_TURN || signal.aborted) { breaker = executed >= MAX_TOOL_CALLS_PER_TURN; break; }
+          const readOnly = isReadOnlyTool(call.tool);
+          chatActions.setCopilotStage(readOnly ? "searching" : "validating");
           const result = await executeToolCall({ tool: call.tool, args: call.args }, locale);
           executed += 1;
           if (result.trace !== undefined) traces.push(result.trace);
           if (result.proposal !== undefined) proposals.push(result.proposal);
           lastResult = { tool: call.tool, content: result.content };
-          const readOnly = isReadOnlyTool(call.tool);
           if (readOnly) executedReadOnlyThisStep = true;
-          if (!readOnly && result.proposal === undefined && result.content.trim().length > 0) {
-            reply = result.content.trim();
+          if (!readOnly && result.proposal === undefined) {
+            stepNeedsFollowUp = true;
+            const friendly = (result.userFriendlyMessage ?? "").trim();
+            if (friendly.length > 0) lastValidationFriendlyMessage = friendly;
           }
           wireCalls.push({ id: call.id, type: "function", function: { name: call.tool, arguments: JSON.stringify(call.args) } });
-          executedCallMessages.push({
-            id: call.id,
-            tool: call.tool,
-            content: readOnly ? result.content : `Proposal card queued for user confirmation: ${result.proposal?.summary ?? call.tool}`,
-          });
+          const toolMessageContent = readOnly
+            ? result.content
+            : result.proposal !== undefined
+              ? `Proposal card queued for user confirmation: ${result.proposal.summary ?? call.tool}`
+              : result.content;
+          executedCallMessages.push({ id: call.id, tool: call.tool, content: toolMessageContent });
         }
         if (live && executedCallMessages.length > 0) {
           local.push({ role: "assistant", content: stepReply.trim().length > 0 ? stepReply : null, tool_calls: wireCalls });
@@ -601,7 +609,7 @@ export async function runCopilotTurn(params: {
           }
         }
         if (breaker) break;
-        if (live && !executedReadOnlyThisStep) break;
+        if (live && !executedReadOnlyThisStep && !stepNeedsFollowUp) break;
         if (executed >= MAX_TOOL_CALLS_PER_TURN) { breaker = true; break; }
       }
     }, watchdogMs);
@@ -609,6 +617,7 @@ export async function runCopilotTurn(params: {
       appendStoppedTurn(sessionId, locale, reply);
       return;
     }
+    if (reply.trim().length === 0 && proposals.length === 0 && lastValidationFriendlyMessage.length > 0) reply = lastValidationFriendlyMessage;
     const sanitizedReply = sanitizeCopilotDisplayReply(reply, { locale, hasProposals: proposals.length > 0, hasTraces: traces.length > 0 });
     if (sanitizedReply.trim().length === 0 && proposals.length === 0 && traces.length === 0) {
       throw new Error(uiT(locale, "copilot.emptyReplyError"));
@@ -635,10 +644,17 @@ export async function runCopilotTurn(params: {
     if (!alreadyReported) {
       chatActions.appendTurn(sessionId, createTurn("assistant", "", {
         createdAt: Date.now(),
-        error: { summary: summarizeCopilotError(err, locale), retryPrompt: trimmedPrompt },
+        error: {
+          summary: summarizeCopilotError(err, locale),
+          retryPrompt: trimmedPrompt,
+          code: classifyCopilotError(err, locale).code,
+          title: classifyCopilotError(err, locale).title,
+          suggestion: classifyCopilotError(err, locale).suggestion,
+        },
       }));
     }
   } finally {
+    chatActions.setCopilotStage("idle");
   }
 }
 

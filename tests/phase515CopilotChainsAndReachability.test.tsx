@@ -44,6 +44,8 @@ import {
   createTurn,
   findSession,
   hydrateChatStore,
+  hydrateChatStoreFromDb,
+  flushChatPersistence,
   type ToolProposal,
 } from "../src/ui/state/chatStore";
 import {
@@ -460,14 +462,16 @@ describe("Phase 5.15 Milestone 1 native function calling and fallback salvage", 
     expect(sanitizeCopilotDisplayReply(emptyEnvelope, { locale: "zh-CN", hasTraces: true })).toBe(uiT("zh-CN", "copilot.defaultLookupReply"));
   });
 
-  it("persists a sanitized reply and recovers it clean from chat storage", () => {
+  it("persists a sanitized reply and recovers it clean from chat storage", async () => {
     const session = chatActions.createSession("Persistence");
     const turn = createTurn("assistant", '{"tool_calls":[{"tool":"read_radar","args":{}}],"reply":"recovered"}', { createdAt: Date.now() });
     chatActions.appendTurn(session.id, turn);
-    const raw = localStorage.getItem(CHAT_STORAGE_KEY) ?? "";
+    await flushChatPersistence();
+    const row = await runtimeStore.chat_sessions.get(session.id);
+    const raw = JSON.stringify(row ?? {});
     expect(raw).not.toContain("tool_calls");
     expect(raw).toContain("recovered");
-    hydrateChatStore();
+    await hydrateChatStoreFromDb(runtimeStore);
     const recovered = findSession(session.id);
     expect(recovered?.turns[0]?.content).toBe("recovered");
   });

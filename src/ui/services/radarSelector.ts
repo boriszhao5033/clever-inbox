@@ -9,6 +9,8 @@ const SECURITY_KEYWORDS = [
   "安全", "异常登录", "盗号", "风险", "身份验证失败", "账号异常",
 ];
 
+export const HOME_RADAR_DISPLAY_LIMIT = 6;
+
 export interface RadarCardDigest {
   itemId: string;
   emailId: string;

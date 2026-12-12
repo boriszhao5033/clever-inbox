@@ -112,13 +112,27 @@ function stripStructuredBlocks(raw: string): string {
   return text;
 }
 
+const INTERNAL_ID_KEYS = "chainId|itemId|projectId|emailId|nodeId|colKey|rowId|ruleId|memoryId|groupId|accountId";
+
+function stripInternalIdentifiers(text: string): string {
+  let result = text;
+  result = result.replace(new RegExp(`[?(\\[\\s]{0,4}(?:${INTERNAL_ID_KEYS})\\s*[:=][^?)\\]\\n]*[?)\\]]`, "gi"), "");
+  result = result.replace(new RegExp(`\\b(?:${INTERNAL_ID_KEYS})\\s*[:=]\\s*(?:null|undefined|"[^"]*"|'[^']*'|[\\w./:-]+)`, "gi"), "");
+  result = result.replace(/project\s*=\s*Free Event Chains/gi, "");
+  result = result.replace(/\bFree Event Chains\b/gi, "");
+  return result.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function sanitizeCopilotDisplayReply(raw: string, opts?: SanitizeReplyOptions): string {
   const input = typeof raw === "string" ? raw : "";
   const locale: LocaleCode = opts?.locale ?? "en-US";
   const replyText = extractReplyText(input);
-  const stripped = stripStructuredBlocks(input).replace(/\n{3,}/g, "\n\n").trim();
+  const stripped = stripInternalIdentifiers(stripStructuredBlocks(input).replace(/\n{3,}/g, "\n\n").trim());
   if (stripped.length > 0) return stripped;
-  if (replyText !== null && replyText.length > 0) return replyText;
+  if (replyText !== null) {
+    const cleanedReply = stripInternalIdentifiers(replyText);
+    if (cleanedReply.length > 0) return cleanedReply;
+  }
   if (opts?.hasProposals === true) return uiT(locale, "copilot.defaultProposalReply");
   if (opts?.hasTraces === true) return uiT(locale, "copilot.defaultLookupReply");
   return "";

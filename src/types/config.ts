@@ -1,6 +1,6 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 import type { I18nKey, I18nParams } from "./i18n";
-import type { EventChainSuppressionRecord, StoredReport } from "./email";
+import type { EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, StoredReport } from "./email";
 
 export const CustomFieldTypeSchema = z.enum([
   "string",
@@ -168,6 +168,76 @@ export interface ChatDeltaEmailChunkRecord {
   emails: ChatEmailDeltaSnapshot[];
 }
 
+export interface StoredChatSessionRow {
+  id: string;
+  title: string;
+  compressedSummary: string;
+  turns: readonly unknown[];
+  isActive?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoredProjectColumnRow {
+  key: string;
+  label: string;
+  hidden?: boolean;
+}
+
+export interface StoredProjectTableRow {
+  id: string;
+  emailId?: string;
+  cells: Record<string, string>;
+  highlight?: "emerald" | "amber" | "none";
+  manuallyEditedCells?: string[];
+}
+
+export interface StoredTrackedProjectRow {
+  id: string;
+  name: string;
+  description: string;
+  keywords: string[];
+  linkedRuleIds: string[];
+  includedEmailIds: string[];
+  excludedEmailIds: string[];
+  columns: StoredProjectColumnRow[];
+  rows: StoredProjectTableRow[];
+  createdAt: number;
+  updatedAt: number;
+  setName?: string;
+  isIgnored?: boolean;
+  color?: string;
+  manualStage?: EventChainRecord["canonicalStage"] | null;
+  manualStatusLabel?: string;
+  manualResidualNote?: string;
+  manualRank?: number;
+  keywordFilters?: string[];
+  sortBy?: { columnKey: string; direction: "asc" | "desc" } | null;
+}
+
+export interface StoredManualOverrideRow {
+  emailId: string;
+  ruleId?: string | null;
+  extraTags: string[];
+  priority?: RulePriority;
+  importanceScore?: number;
+  title?: string;
+  summary?: string;
+  fields: Record<string, string>;
+  lockedFields: string[];
+  updatedAt: number;
+  user_locked?: true;
+}
+
+export interface ScopedEventChainInverseDelta {
+  upsertedChainsBefore: EventChainRecord[];
+  createdChainIds: string[];
+  upsertedNodesBefore: EventNodeRecord[];
+  createdNodeIds: string[];
+  upsertedSuppressionsBefore: EventChainSuppressionRecord[];
+  createdSuppressionIds: string[];
+  affectedItemFlags: Array<{ itemId: string; prevChainSuppressed: boolean }>;
+}
 export interface ChatDeltaRecord {
   id: string;
   seq: number;
@@ -198,6 +268,11 @@ export interface ChatDeltaRecord {
   eventChainSuppressions?: EventChainSuppressionRecord[];
   suppressedItemSnapshots?: Array<{ itemId: string; prevChainSuppressed: boolean }>;
   reports?: StoredReport[];
+  scopedEventChainDelta?: ScopedEventChainInverseDelta;
+  scopedProjectsBefore?: StoredTrackedProjectRow[];
+  scopedCreatedProjectIds?: string[];
+  scopedMemoriesBefore?: unknown[];
+  scopedCreatedMemoryIds?: string[];
 }
 
 export interface DataRepairCheckpointScope {
@@ -263,3 +338,5 @@ export interface NamedKeyMeta { id: string; name: string; baseUrl: string; creat
 export interface NamedKeySummary { id: string; name: string; baseUrl: string; hasApiKey: boolean; }
 export interface NamedKeySecretRow { id: string; apiKey: string; }
 export interface SlotBinding { slot: SlotName; keyId: string; model: string; usePrimarySlot?: boolean; }
+
+

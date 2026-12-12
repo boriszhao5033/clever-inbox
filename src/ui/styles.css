@@ -1,4 +1,4 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
@@ -697,4 +697,22 @@ button:focus-visible {
   font-weight: 600;
   line-height: 1.35;
   vertical-align: baseline;
+}
+
+/* ---- Copilot scroll-to-bottom pill ----------------------------------- */
+
+.ci-scroll-pill {
+  border-radius: 999px;
+  border: 1px solid var(--ci-border-strong);
+  background-color: var(--ci-bg-canvas);
+  color: var(--ci-text-primary);
+  padding: 4px 12px;
+  font-size: 11px;
+  line-height: 1.2;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  white-space: nowrap;
+}
+
+.ci-scroll-pill:hover {
+  background-color: var(--ci-bg-elevated);
 }

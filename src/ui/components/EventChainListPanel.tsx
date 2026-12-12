@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import {
   CANONICAL_EVENT_STAGES,
   defaultStageLabel,
@@ -36,6 +36,7 @@ import type { TrackedProject } from "../state/projectStore";
 import { uiActions } from "../state/uiStore";
 import { EventChainStatusBadge } from "./EventChainStatusBadge";
 import { EventChainManageModal } from "./EventChainManageModal";
+import { ActionUndoToast, ConfirmDeleteModal, type BatchProgress } from "./ActionFeedbackOverlay";
 
 export interface EventChainListPanelProps {
   locale: LocaleCode;
@@ -57,6 +58,7 @@ const DANGER = "ci-btn ci-btn-danger ci-btn-xs";
 const FIELD = "w-full border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)]";
 const CONTROL_FIELD = "border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-2 py-1 text-xs text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-elevated)] dark:text-[var(--ci-text-primary)]";
 export const CHAINS_PAGE_CHUNK_SIZE = 35;
+const DELETE_CHUNK_SIZE = 80;
 const CHAINS_LOAD_GATE_MS = 200;
 
 interface ChainCardProps {
@@ -337,6 +339,7 @@ export function EventChainListPanel({
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteConfirmIds, setDeleteConfirmIds] = useState<string[] | null>(null);
+  const [deleteProgress, setDeleteProgress] = useState<BatchProgress | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<DeletedEventChainsSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [moveTarget, setMoveTarget] = useState("");
@@ -347,6 +350,30 @@ export function EventChainListPanel({
 
   const archivedList = sortPartitionedChains(archivedChains, sortMode);
   const sourceChains = showArchived ? archivedList : chains;
+
+  function mergeSnapshots(left: DeletedEventChainsSnapshot, right: DeletedEventChainsSnapshot): DeletedEventChainsSnapshot {
+    return {
+      deletedChains: [...left.deletedChains, ...right.deletedChains],
+      deletedNodes: [...left.deletedNodes, ...right.deletedNodes],
+      previousSuppressions: [...left.previousSuppressions, ...right.previousSuppressions],
+      addedSuppressionIds: [...left.addedSuppressionIds, ...right.addedSuppressionIds],
+      affectedItemFlags: [...left.affectedItemFlags, ...right.affectedItemFlags],
+    };
+  }
+
+  function titleOf(chainId: string): string {
+    return allChains.find((entry) => entry.id === chainId)?.title
+      ?? chains.find((entry) => entry.id === chainId)?.title
+      ?? archivedChains.find((entry) => entry.id === chainId)?.title
+      ?? chainId;
+  }
+
+  function openDeleteConfirm(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    setUndoSnapshot(null);
+    setDeleteProgress(null);
+    setDeleteConfirmIds([...ids]);
+  }
 
   async function move(chainId: string, direction: -1 | 1): Promise<void> {
     const next = reorderChainsInPartition(chains, chainId, direction);
@@ -360,19 +387,30 @@ export function EventChainListPanel({
   }
 
   async function runDelete(ids: readonly string[]): Promise<void> {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || busy) return;
     setBusy(true);
+    setDeleteProgress({ done: 0, total: ids.length });
     try {
-      const snapshot = await deleteEventChains(store, ids);
+      let merged: DeletedEventChainsSnapshot = {
+        deletedChains: [], deletedNodes: [], previousSuppressions: [], addedSuppressionIds: [], affectedItemFlags: [],
+      };
+      for (let offset = 0; offset < ids.length; offset += DELETE_CHUNK_SIZE) {
+        const slice = ids.slice(offset, offset + DELETE_CHUNK_SIZE);
+        const snapshot = await deleteEventChains(store, slice);
+        merged = mergeSnapshots(merged, snapshot);
+        setDeleteProgress({ done: Math.min(offset + slice.length, ids.length), total: ids.length });
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
       setDeleteConfirmIds(null);
-      if (snapshot.deletedChains.length > 0) {
-        setUndoSnapshot(snapshot);
+      if (merged.deletedChains.length > 0) {
+        setUndoSnapshot(merged);
         setSelectedIds([]);
         setBatchMode(false);
         onChanged();
       }
     } finally {
       setBusy(false);
+      setDeleteProgress(null);
     }
   }
   async function undoDelete(): Promise<void> {
@@ -434,10 +472,15 @@ export function EventChainListPanel({
   }
 
   const query = search.trim().toLowerCase();
+  const nodeTextOf = (chain: EventChainRecord): string => {
+    const nodes = nodesByChain.get(chain.id) ?? [];
+    return nodes.map((node) => `${node.title} ${node.note ?? ""}`).join(" ").toLowerCase();
+  };
   const filtered = sourceChains.filter((chain) => {
     if (stageFilter !== "all" && chain.canonicalStage !== stageFilter) return false;
     if (query.length === 0) return true;
-    return [chain.title, chain.topicKey, chain.statusLabel].join(" ").toLowerCase().includes(query);
+    if ([chain.title, chain.topicKey, chain.statusLabel].join(" ").toLowerCase().includes(query)) return true;
+    return nodeTextOf(chain).includes(query);
   });
   const ordered = sortPartitionedChains([...filtered], sortMode);
   const visible = ordered.slice(0, visibleLimit);
@@ -490,84 +533,74 @@ export function EventChainListPanel({
     return <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)]">{viewProjectId === null ? uiT(locale, "chains.emptyFree") : uiT(locale, "chains.emptyProject")}</p>;
   }
 
+  const deleteTitles = (deleteConfirmIds ?? []).map(titleOf);
   return (
     <div ref={rootRef} className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-1">
-        <input
-          data-testid="chains-search-input"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={uiT(locale, "chains.searchPlaceholder")}
-          className={`${CONTROL_FIELD} min-w-0 flex-1`}
-        />
-        <select
-          data-testid="chains-stage-filter-select"
-          value={stageFilter}
-          onChange={(event) => setStageFilter(event.target.value === "all" ? "all" : event.target.value as CanonicalEventStage)}
-          className={CONTROL_FIELD}
-        >
-          <option value="all">{uiT(locale, "chains.stageFilterAll")}</option>
-          {CANONICAL_EVENT_STAGES.map((stage) => (
-            <option key={stage} value={stage}>{defaultStageLabel(stage, locale)}</option>
-          ))}
-        </select>
-        <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.totalCount", { count: chains.length })}</span>
-        <button
-          type="button"
-          data-testid="chains-toggle-archived-btn"
-          className={BUTTON}
-          onClick={() => { setShowArchived((value) => !value); setSelectedIds([]); setBatchMode(false); }}
-        >
-          {uiT(locale, "chains.archivedToggle", { count: archivedList.length })}
-        </button>
-        {!showArchived ? (
+      <div data-testid="chains-sticky-toolbar" className="sticky top-0 z-20 flex flex-col gap-2 border-b border-[var(--ci-border-default)] bg-[var(--ci-bg-app)] py-2">
+        <div className="flex flex-wrap items-center gap-1">
+          <input
+            data-testid="chains-search-input"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={uiT(locale, "chains.searchPlaceholder")}
+            className={`${CONTROL_FIELD} min-w-0 flex-1`}
+          />
+          <select
+            data-testid="chains-stage-filter-select"
+            value={stageFilter}
+            onChange={(event) => setStageFilter(event.target.value === "all" ? "all" : event.target.value as CanonicalEventStage)}
+            className={CONTROL_FIELD}
+          >
+            <option value="all">{uiT(locale, "chains.stageFilterAll")}</option>
+            {CANONICAL_EVENT_STAGES.map((stage) => (
+              <option key={stage} value={stage}>{defaultStageLabel(stage, locale)}</option>
+            ))}
+          </select>
+          <span className="text-[11px] text-[var(--ci-text-muted)]">{uiT(locale, "chains.totalCount", { count: chains.length })}</span>
           <button
             type="button"
-            data-testid="chains-batch-select-btn"
+            data-testid="chains-toggle-archived-btn"
             className={BUTTON}
-            onClick={() => { setBatchMode((value) => !value); setSelectedIds([]); lastClickedIndexRef.current = null; }}
+            onClick={() => { setShowArchived((value) => !value); setSelectedIds([]); setBatchMode(false); }}
           >
-            {uiT(locale, batchMode ? "chains.batchSelectExit" : "chains.batchSelect")}
+            {uiT(locale, "chains.archivedToggle", { count: archivedList.length })}
           </button>
+          {!showArchived ? (
+            <button
+              type="button"
+              data-testid="chains-batch-select-btn"
+              className={BUTTON}
+              onClick={() => { setBatchMode((value) => !value); setSelectedIds([]); lastClickedIndexRef.current = null; }}
+            >
+              {uiT(locale, batchMode ? "chains.batchSelectExit" : "chains.batchSelect")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            data-testid="chain-node-time-order-btn"
+            title={uiT(locale, "chains.nodeTimeOrderHint")}
+            className={BUTTON}
+            onClick={() => setNodeTimeOrder((value) => value === "asc" ? "desc" : "asc")}
+          >
+            {uiT(locale, nodeTimeOrder === "asc" ? "chains.nodeTimeOrderAsc" : "chains.nodeTimeOrderDesc")}
+          </button>
+        </div>
+        {batchMode && !showArchived ? (
+          <div data-testid="chains-batch-bar" className="flex flex-wrap items-center gap-1 border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] p-2 text-[11px]">
+            <span className="font-medium">{uiT(locale, "chains.selectedCount", { count: selectedIds.length })}</span>
+            <button type="button" className={BUTTON} data-testid="chains-select-all-btn" onClick={() => setSelectedIds(ordered.map((chain) => chain.id))}>{uiT(locale, "chains.selectAllCount", { count: ordered.length })}</button>
+            <button type="button" className={BUTTON} data-testid="chains-clear-select-btn" onClick={() => setSelectedIds([])}>{uiT(locale, "chains.clearSelection")}</button>
+            <button type="button" className={DANGER} data-testid="chains-batch-delete-btn" disabled={busy || selectedIds.length === 0} onClick={() => openDeleteConfirm(selectedIds)}>{uiT(locale, "chains.batchDeleteCount", { count: selectedIds.length })}</button>
+            <button type="button" className={BUTTON} data-testid="chains-batch-archive-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchArchive(true)}>{uiT(locale, "chains.batchArchive")}</button>
+            <button type="button" className={BUTTON} data-testid="chains-batch-unarchive-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchArchive(false)}>{uiT(locale, "chains.batchUnarchive")}</button>
+            <select data-testid="chains-batch-move-select" value={moveTarget} onChange={(event) => setMoveTarget(event.target.value)} className={CONTROL_FIELD}>
+              <option value="">{uiT(locale, "chains.moveToFree")}</option>
+              {projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+            </select>
+            <button type="button" className={BUTTON} data-testid="chains-batch-move-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchMove()}>{uiT(locale, "chains.batchMove")}</button>
+          </div>
         ) : null}
-        <button
-          type="button"
-          data-testid="chain-node-time-order-btn"
-          title={uiT(locale, "chains.nodeTimeOrderHint")}
-          className={BUTTON}
-          onClick={() => setNodeTimeOrder((value) => value === "asc" ? "desc" : "asc")}
-        >
-          {uiT(locale, nodeTimeOrder === "asc" ? "chains.nodeTimeOrderAsc" : "chains.nodeTimeOrderDesc")}
-        </button>
       </div>
-      {batchMode && !showArchived ? (
-        <div data-testid="chains-batch-bar" className="flex flex-wrap items-center gap-1 border border-[var(--ci-border-default)] bg-[var(--ci-bg-elevated)] p-2 text-[11px]">
-          <span className="font-medium">{uiT(locale, "chains.selectedCount", { count: selectedIds.length })}</span>
-          <button type="button" className={BUTTON} data-testid="chains-select-all-btn" onClick={() => setSelectedIds(ordered.map((chain) => chain.id))}>{uiT(locale, "chains.selectAll")}</button>
-          <button type="button" className={BUTTON} data-testid="chains-clear-select-btn" onClick={() => setSelectedIds([])}>{uiT(locale, "chains.clearSelection")}</button>
-          <button type="button" className={DANGER} data-testid="chains-batch-delete-btn" disabled={busy || selectedIds.length === 0} onClick={() => setDeleteConfirmIds(selectedIds)}>{uiT(locale, "chains.batchDelete")}</button>
-          <button type="button" className={BUTTON} data-testid="chains-batch-archive-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchArchive(true)}>{uiT(locale, "chains.batchArchive")}</button>
-          <button type="button" className={BUTTON} data-testid="chains-batch-unarchive-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchArchive(false)}>{uiT(locale, "chains.batchUnarchive")}</button>
-          <select data-testid="chains-batch-move-select" value={moveTarget} onChange={(event) => setMoveTarget(event.target.value)} className={CONTROL_FIELD}>
-            <option value="">{uiT(locale, "chains.moveToFree")}</option>
-            {projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-          </select>
-          <button type="button" className={BUTTON} data-testid="chains-batch-move-btn" disabled={busy || selectedIds.length === 0} onClick={() => void batchMove()}>{uiT(locale, "chains.batchMove")}</button>
-        </div>
-      ) : null}
-      {deleteConfirmIds !== null ? (
-        <div data-testid="chains-delete-confirm" className="flex flex-wrap items-center gap-1 border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] p-2 text-[11px] text-[var(--ci-danger-text)]">
-          <span className="min-w-0 flex-1">{uiT(locale, "chains.deleteSafetyHint")}</span>
-          <button type="button" className="ci-btn ci-btn-danger ci-btn-xs" data-testid="chains-confirm-delete-btn" disabled={busy} onClick={() => void runDelete(deleteConfirmIds)}>{uiT(locale, "chains.confirmDelete")}</button>
-          <button type="button" className={BUTTON} disabled={busy} onClick={() => setDeleteConfirmIds(null)}>{uiT(locale, "chains.cancel")}</button>
-        </div>
-      ) : null}
-      {undoSnapshot !== null ? (
-        <div data-testid="chains-undo-banner" className="flex flex-wrap items-center gap-1 border border-[var(--ci-success-border)] bg-[var(--ci-success-bg)] p-2 text-[11px] text-[var(--ci-success-text)]">
-          <span className="min-w-0 flex-1">{uiT(locale, "chains.deletedBanner", { count: undoSnapshot.deletedChains.length })}</span>
-          <button type="button" className={BUTTON} data-testid="chains-undo-delete-btn" disabled={busy} onClick={() => void undoDelete()}>{uiT(locale, "chains.undoDelete")}</button>
-        </div>
-      ) : null}
       {visible.length === 0 ? <p className="border border-[var(--ci-border-default)] p-4 text-xs text-[var(--ci-text-muted)]">{uiT(locale, "chains.emptyFiltered")}</p> : null}
       {visible.map((chain, index) => (
         <ChainCard
@@ -587,11 +620,41 @@ export function EventChainListPanel({
           selected={selectedIds.includes(chain.id)}
           index={index}
           onToggleSelect={toggleSelect}
-          onDelete={(id) => setDeleteConfirmIds([id])}
+          onDelete={(id) => openDeleteConfirm([id])}
           onArchive={(id, archived) => void singleArchive(id, archived)}
         />
       ))}
       {visible.length < ordered.length ? <div ref={sentinelRef} data-testid="chains-load-more-sentinel" className="h-px w-full" /> : null}
+      {deleteConfirmIds !== null ? (
+        <ConfirmDeleteModal
+          locale={locale}
+          title={uiT(locale, "chains.deleteConfirmTitle")}
+          countLabel={uiT(locale, "chains.deleteCountNote", { count: deleteConfirmIds.length })}
+          items={deleteTitles}
+          safetyNote={uiT(locale, "chains.deleteSafetyHint")}
+          confirmLabel={uiT(locale, "chains.confirmDelete")}
+          cancelLabel={uiT(locale, "chains.cancel")}
+          busy={busy}
+          progress={deleteProgress}
+          testId="chains-delete-confirm"
+          confirmBtnTestId="chains-confirm-delete-btn"
+          cancelBtnTestId="chains-cancel-delete-btn"
+          onConfirm={() => { if (deleteConfirmIds !== null) void runDelete(deleteConfirmIds); }}
+          onCancel={() => { if (!busy) setDeleteConfirmIds(null); }}
+        />
+      ) : null}
+      {undoSnapshot !== null ? (
+        <ActionUndoToast
+          locale={locale}
+          message={uiT(locale, "chains.deletedBanner", { count: undoSnapshot.deletedChains.length })}
+          undoLabel={uiT(locale, "chains.undoDelete")}
+          onUndo={() => void undoDelete()}
+          onDismiss={() => setUndoSnapshot(null)}
+          testId="chains-undo-banner"
+          undoBtnTestId="chains-undo-delete-btn"
+          dismissBtnTestId="chains-dismiss-toast-btn"
+        />
+      ) : null}
     </div>
   );
 }

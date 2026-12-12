@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { CANONICAL_EVENT_STAGES, type CanonicalEventStage, type ExtractedItem, type StoredEmail } from "../../index";
+import { CANONICAL_EVENT_STAGES, type CanonicalEventStage, type CleverInboxStore, type ExtractedItem, type StoredEmail, type StoredTrackedProjectRow } from "../../index";
+export type ProjectRowHighlight = "emerald" | "amber" | "none";
 export interface ProjectColumn { key: string; label: string; hidden?: boolean; }
 export interface ProjectTableRow {
   id: string;
   emailId?: string;
   cells: Record<string, string>;
-  highlight?: "emerald" | "amber" | "none";
+  highlight?: ProjectRowHighlight;
   manuallyEditedCells?: string[];
 }
 export interface TrackedProject {
@@ -24,7 +25,9 @@ export interface TrackedProject {
   manualRank?: number;
   manualStage?: CanonicalEventStage | null;
   manualStatusLabel?: string;
+  manualResidualNote?: string;
   color?: string;
+  createdAt?: number;
   updatedAt: number;
 }
 export interface NewProjectInput {
@@ -40,6 +43,19 @@ export interface NewProjectInput {
   manualStage?: CanonicalEventStage | null;
   manualStatusLabel?: string;
   color?: string;
+}
+export interface ProjectTablePatchInput {
+  upsertColumns?: readonly { key: string; label: string; hidden?: boolean }[];
+  deleteColumnKeys?: readonly string[];
+  upsertRows?: readonly { id?: string; emailId?: string; highlight?: ProjectRowHighlight; cells: Readonly<Record<string, string>> }[];
+  updateCells?: readonly { rowId: string; colKey: string; value: string }[];
+  deleteRowIds?: readonly string[];
+}
+export interface ProjectTablePatchResult {
+  previous: TrackedProject;
+  updated: TrackedProject;
+  changedCount: number;
+  skippedLockedCells: number;
 }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null; }
 function asString(value: unknown): string { return typeof value === "string" ? value : ""; }
@@ -98,6 +114,7 @@ function normalizeProject(value: unknown): TrackedProject | null {
     ? value["columns"].map(normalizeColumn).filter((entry): entry is ProjectColumn => entry !== null) : [];
   const rows = Array.isArray(value["rows"])
     ? value["rows"].map(normalizeRow).filter((entry): entry is ProjectTableRow => entry !== null) : [];
+  const updatedAt = typeof value["updatedAt"] === "number" ? value["updatedAt"] : Date.now();
   return {
     id, name, description: asString(value["description"]),
     setName: asString(value["setName"]), isIgnored: value["isIgnored"] === true,
@@ -107,8 +124,10 @@ function normalizeProject(value: unknown): TrackedProject | null {
     ...(typeof value["manualRank"] === "number" && Number.isFinite(value["manualRank"]) ? { manualRank: value["manualRank"] } : {}),
     ...(normalizeManualStage(value["manualStage"]) !== undefined ? { manualStage: normalizeManualStage(value["manualStage"]) } : {}),
     ...(asString(value["manualStatusLabel"]).trim().length > 0 ? { manualStatusLabel: asString(value["manualStatusLabel"]).trim() } : {}),
+    ...(asString(value["manualResidualNote"]).trim().length > 0 ? { manualResidualNote: asString(value["manualResidualNote"]).trim() } : {}),
     ...(normalizeHexColor(value["color"]) !== undefined ? { color: normalizeHexColor(value["color"]) } : {}),
-    updatedAt: typeof value["updatedAt"] === "number" ? value["updatedAt"] : Date.now(),
+    createdAt: typeof value["createdAt"] === "number" ? value["createdAt"] : updatedAt,
+    updatedAt,
   };
 }
 export function readProjects(key: string): TrackedProject[] {
@@ -150,19 +169,161 @@ export function resolveProjectEmails(
     return keywords.some((keyword) => haystack.includes(keyword));
   }).sort((left, right) => right.receivedAt - left.receivedAt);
 }
-type Listener = () => void;
+type ProjectListener = () => void;
 const STORAGE_KEY = "ci.projects";
-const IMPORT_EVENT = "ci:workspace-imported";
-const LISTENERS = new Set<Listener>();
+const MAX_PROJECT_COLUMNS = 30;
+const MAX_PROJECT_ROWS = 300;
+const LISTENERS = new Set<ProjectListener>();
 let counter = 0;
 let projects: TrackedProject[] = readProjects(STORAGE_KEY);
-function persist(): void {
-  try { if (typeof localStorage === "undefined") return; localStorage.setItem(STORAGE_KEY, JSON.stringify(projects)); } catch { return; }
+let persistenceStore: CleverInboxStore | null = null;
+let pendingTasks: Array<(store: CleverInboxStore) => Promise<void>> = [];
+let drainPromise: Promise<void> = Promise.resolve();
+let drainStarted = false;
+let drainTimer: ReturnType<typeof setTimeout> | null = null;
+
+function resolvePersistenceStore(): Promise<CleverInboxStore> {
+  if (persistenceStore !== null) return Promise.resolve(persistenceStore);
+  return import("../services/runtime").then((module) => {
+    persistenceStore = module.store;
+    return module.store;
+  });
+}
+function scheduleDrain(): void {
+  if (drainStarted || drainTimer !== null) return;
+  drainTimer = setTimeout(() => {
+    drainTimer = null;
+    void startDrain();
+  }, 0);
+}
+function startDrain(): Promise<void> {
+  if (drainTimer !== null) {
+    clearTimeout(drainTimer);
+    drainTimer = null;
+  }
+  if (drainStarted) return drainPromise;
+  drainStarted = true;
+  drainPromise = (async () => {
+    while (pendingTasks.length > 0) {
+      const task = pendingTasks.shift();
+      if (task === undefined) continue;
+      try {
+        const store = await resolvePersistenceStore();
+        await task(store);
+      } catch {
+        /* persistence writes are best-effort */
+      }
+    }
+    drainStarted = false;
+    if (pendingTasks.length > 0) scheduleDrain();
+  })();
+  return drainPromise;
+}
+function enqueueWrite(task: (store: CleverInboxStore) => Promise<void>): void {
+  pendingTasks.push(task);
+  scheduleDrain();
+}
+export function flushProjectPersistence(): Promise<void> {
+  if (pendingTasks.length === 0 && !drainStarted) return Promise.resolve();
+  return startDrain();
+}
+function readRawStorage(key: string): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function removeStorage(key: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.removeItem(key);
+  } catch {
+    return;
+  }
+}
+export function toProjectRow(project: TrackedProject): StoredTrackedProjectRow {
+  const row: StoredTrackedProjectRow = {
+    id: project.id,
+    name: project.name,
+    description: project.description,
+    keywords: [...project.keywordFilters],
+    linkedRuleIds: [...project.linkedRuleIds],
+    includedEmailIds: [...project.includedEmailIds],
+    excludedEmailIds: [...project.excludedEmailIds],
+    columns: project.columns.map((column) => ({
+      key: column.key,
+      label: column.label,
+      ...(column.hidden === true ? { hidden: true } : {}),
+    })),
+    rows: project.rows.map((entry) => ({
+      id: entry.id,
+      ...(entry.emailId !== undefined ? { emailId: entry.emailId } : {}),
+      cells: { ...entry.cells },
+      ...(entry.highlight !== undefined ? { highlight: entry.highlight } : {}),
+      manuallyEditedCells: [...(entry.manuallyEditedCells ?? [])],
+    })),
+    createdAt: project.createdAt ?? project.updatedAt,
+    updatedAt: project.updatedAt,
+  };
+  if (project.setName !== undefined) row.setName = project.setName;
+  if (project.isIgnored !== undefined) row.isIgnored = project.isIgnored;
+  if (project.color !== undefined) row.color = project.color;
+  if (project.manualStage !== undefined) row.manualStage = project.manualStage;
+  if (project.manualStatusLabel !== undefined) row.manualStatusLabel = project.manualStatusLabel;
+  if (project.manualResidualNote !== undefined) row.manualResidualNote = project.manualResidualNote;
+  if (project.manualRank !== undefined) row.manualRank = project.manualRank;
+  row.sortBy = project.sortBy;
+  return row;
+}
+export function trackedProjectFromRow(row: StoredTrackedProjectRow): TrackedProject {
+  const normalized = normalizeProject({
+    ...row,
+    keywordFilters: row.keywordFilters ?? row.keywords,
+    createdAt: row.createdAt,
+  });
+  if (normalized !== null) {
+    normalized.createdAt = row.createdAt;
+    return normalized;
+  }
+  return {
+    id: row.id,
+    name: row.name || row.id,
+    description: row.description,
+    keywordFilters: [...(row.keywords ?? [])],
+    linkedRuleIds: [],
+    includedEmailIds: [],
+    excludedEmailIds: [],
+    columns: [],
+    rows: [],
+    sortBy: null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
 }
 function emit(): void { for (const listener of LISTENERS) listener(); }
-function subscribe(listener: Listener): () => void { LISTENERS.add(listener); return () => { LISTENERS.delete(listener); }; }
-function commit(next: TrackedProject[]): void { projects = next; persist(); emit(); }
+function subscribe(listener: ProjectListener): () => void { LISTENERS.add(listener); return () => { LISTENERS.delete(listener); }; }
 function nextId(prefix: string): string { counter += 1; return `${prefix}_${Date.now()}_${counter}`; }
+function commit(nextProjects: TrackedProject[]): void {
+  const previous = projects;
+  projects = nextProjects;
+  emit();
+  const beforeById = new Map(previous.map((project) => [project.id, project] as const));
+  const nextIds = new Set<string>();
+  for (const project of nextProjects) {
+    nextIds.add(project.id);
+    const before = beforeById.get(project.id);
+    if (before === project) continue;
+    const row = toProjectRow(project);
+    enqueueWrite((store) => store.putTrackedProjectRow(row));
+  }
+  for (const project of previous) {
+    if (nextIds.has(project.id)) continue;
+    const projectId = project.id;
+    enqueueWrite((store) => store.deleteTrackedProjectRow(projectId));
+  }
+}
 function mutateProject(projectId: string, mutator: (project: TrackedProject) => TrackedProject): TrackedProject | null {
   const current = projects.find((project) => project.id === projectId);
   if (current === undefined) return null;
@@ -172,6 +333,7 @@ function mutateProject(projectId: string, mutator: (project: TrackedProject) => 
 }
 function createProject(input: NewProjectInput | string): TrackedProject {
   const source: NewProjectInput = typeof input === "string" ? { name: input } : input;
+  const now = Date.now();
   const project: TrackedProject = {
     id: nextId("project"),
     name: source.name.trim() || source.name,
@@ -189,7 +351,8 @@ function createProject(input: NewProjectInput | string): TrackedProject {
     manualStage: source.manualStage ?? null,
     manualStatusLabel: source.manualStatusLabel ?? "",
     ...(normalizeHexColor(source.color) !== undefined ? { color: normalizeHexColor(source.color) } : {}),
-    updatedAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
   };
   commit([...projects, project]);
   return project;
@@ -206,13 +369,34 @@ function setProjectIgnored(projectId: string, ignored: boolean): TrackedProject 
 function deleteProject(projectId: string): void {
   commit(projects.filter((project) => project.id !== projectId));
 }
-function replaceAllProjects(nextProjects: readonly unknown[]): void {
+function normalizeProjectList(nextProjects: readonly unknown[]): TrackedProject[] {
   const normalized: TrackedProject[] = [];
   for (const entry of nextProjects) {
     const project = normalizeProject(entry);
     if (project !== null) normalized.push(project);
   }
-  commit(normalized);
+  return normalized;
+}
+function replaceAllProjects(nextProjects: readonly unknown[]): void {
+  const normalized = normalizeProjectList(nextProjects);
+  projects = normalized;
+  emit();
+  const rows = normalized.map(toProjectRow);
+  enqueueWrite((store) => store.replaceTrackedProjectRows(rows));
+}
+function restoreScopedProjects(params: { upsertedBefore: readonly TrackedProject[]; createdIds: readonly string[] }): void {
+  const createdSet = new Set(params.createdIds);
+  const remaining = projects.filter((project) => !createdSet.has(project.id));
+  const byId = new Map(remaining.map((project) => [project.id, project] as const));
+  for (const before of params.upsertedBefore) byId.set(before.id, before);
+  projects = [...byId.values()];
+  emit();
+  const createdIds = [...createdSet];
+  const rows = params.upsertedBefore.map(toProjectRow);
+  enqueueWrite(async (store) => {
+    if (createdIds.length > 0) await store.tracked_projects.bulkDelete(createdIds);
+    if (rows.length > 0) await store.bulkPutTrackedProjectRows(rows);
+  });
 }
 function restoreProjectSnapshot(snapshot: TrackedProject | null): void {
   if (snapshot === null) return;
@@ -245,6 +429,49 @@ function removeExcludedEmail(projectId: string, emailId: string): void {
     excludedEmailIds: project.excludedEmailIds.filter((id) => id !== emailId),
   }));
 }
+function bindOrExcludeEmails(
+  projectId: string,
+  changes: {
+    includeEmailIds?: readonly string[];
+    removeIncludedEmailIds?: readonly string[];
+    excludeEmailIds?: readonly string[];
+    removeExcludedEmailIds?: readonly string[];
+  },
+): { previous: TrackedProject | null; changedCount: number } {
+  const current = projects.find((project) => project.id === projectId);
+  if (current === undefined) return { previous: null, changedCount: 0 };
+  const included = new Set(current.includedEmailIds);
+  const excluded = new Set(current.excludedEmailIds);
+  const includeAdd = new Set(changes.includeEmailIds ?? []);
+  const includeRemove = new Set(changes.removeIncludedEmailIds ?? []);
+  const excludeAdd = new Set(changes.excludeEmailIds ?? []);
+  const excludeRemove = new Set(changes.removeExcludedEmailIds ?? []);
+  const touched = new Set<string>([...includeAdd, ...includeRemove, ...excludeAdd, ...excludeRemove]);
+  let changedCount = 0;
+  for (const emailId of touched) {
+    if (typeof emailId !== "string" || emailId.trim().length === 0) continue;
+    const wasIncluded = included.has(emailId);
+    const wasExcluded = excluded.has(emailId);
+    let nextIncluded = wasIncluded;
+    let nextExcluded = wasExcluded;
+    if (includeAdd.has(emailId)) { nextIncluded = true; nextExcluded = false; }
+    if (excludeAdd.has(emailId)) { nextExcluded = true; nextIncluded = false; }
+    if (includeRemove.has(emailId)) nextIncluded = false;
+    if (excludeRemove.has(emailId)) nextExcluded = false;
+    if (nextIncluded !== wasIncluded || nextExcluded !== wasExcluded) changedCount += 1;
+    if (nextIncluded) included.add(emailId); else included.delete(emailId);
+    if (nextExcluded) excluded.add(emailId); else excluded.delete(emailId);
+  }
+  if (changedCount === 0) return { previous: current, changedCount: 0 };
+  const updated: TrackedProject = {
+    ...current,
+    includedEmailIds: [...included],
+    excludedEmailIds: [...excluded],
+    updatedAt: Date.now(),
+  };
+  commit(projects.map((project) => (project.id === projectId ? updated : project)));
+  return { previous: current, changedCount };
+}
 function updateCell(projectId: string, rowId: string, colKey: string, value: string): void {
   mutateProject(projectId, (project) => ({
     ...project,
@@ -260,7 +487,6 @@ export interface ProjectCellLockTarget {
   colKey: string;
   value?: string;
 }
-
 function setCellsLocked(projectId: string, targets: readonly ProjectCellLockTarget[], locked: boolean): void {
   if (targets.length === 0) return;
   mutateProject(projectId, (project) => {
@@ -292,28 +518,42 @@ function setCellsLocked(projectId: string, targets: readonly ProjectCellLockTarg
     };
   });
 }
-
 function lockCell(projectId: string, rowId: string, colKey: string, value?: string): void {
   setCellsLocked(projectId, [{ rowId, colKey, ...(value !== undefined ? { value } : {}) }], true);
 }
-
 function unlockCell(projectId: string, rowId: string, colKey: string): void {
   setCellsLocked(projectId, [{ rowId, colKey }], false);
 }
-
 function lockCells(projectId: string, targets: readonly ProjectCellLockTarget[]): void {
   setCellsLocked(projectId, targets, true);
 }
-
 function unlockCells(projectId: string, targets: readonly ProjectCellLockTarget[]): void {
   setCellsLocked(projectId, targets, false);
 }
-
 function addColumn(projectId: string, label: string): void {
   mutateProject(projectId, (project) => {
     const resolved = label.trim() || `Column ${project.columns.length + 1}`;
     return { ...project, columns: [...project.columns, { key: makeColumnKey(resolved, project.columns), label: resolved }] };
   });
+}
+function renameColumn(projectId: string, colKey: string, label: string): void {
+  mutateProject(projectId, (project) => {
+    const resolved = label.trim();
+    if (resolved.length === 0) return project;
+    return { ...project, columns: project.columns.map((column) => column.key === colKey ? { ...column, label: resolved } : column) };
+  });
+}
+function deleteColumn(projectId: string, colKey: string): void {
+  mutateProject(projectId, (project) => ({
+    ...project,
+    columns: project.columns.filter((column) => column.key !== colKey),
+    rows: project.rows.map((row) => {
+      if (row.cells[colKey] === undefined) return row;
+      const cells = { ...row.cells };
+      delete cells[colKey];
+      return { ...row, cells, manuallyEditedCells: (row.manuallyEditedCells ?? []).filter((key) => key !== colKey) };
+    }),
+  }));
 }
 function toggleColumnHidden(projectId: string, colKey: string): void {
   mutateProject(projectId, (project) => ({
@@ -340,6 +580,9 @@ function addRow(projectId: string): void {
     for (const column of project.columns) cells[column.key] = "";
     return { ...project, rows: [...project.rows, { id: nextId("row"), cells }] };
   });
+}
+function deleteRow(projectId: string, rowId: string): void {
+  mutateProject(projectId, (project) => ({ ...project, rows: project.rows.filter((row) => row.id !== rowId) }));
 }
 function setProjectStatus(projectId: string, stage: CanonicalEventStage | null, label = ""): TrackedProject | null {
   return updateProject(projectId, { manualStage: stage, manualStatusLabel: stage === null ? "" : label.trim() });
@@ -372,19 +615,152 @@ function applyAiTable(projectId: string, payload: { columns: ProjectColumn[]; ro
     ? { ...project, columns: payload.columns, rows, updatedAt: Date.now() } : project));
   return current;
 }
+function patchAiTable(projectId: string, patch: ProjectTablePatchInput): ProjectTablePatchResult {
+  const current = projects.find((project) => project.id === projectId);
+  if (current === undefined) throw new Error(`Project ${projectId} not found`);
+  const previous = current;
+  let columns: ProjectColumn[] = current.columns.map((column) => ({ ...column }));
+  let rows: ProjectTableRow[] = current.rows.map((row) => ({
+    ...row,
+    cells: { ...row.cells },
+    manuallyEditedCells: [...(row.manuallyEditedCells ?? [])],
+  }));
+  let changedCount = 0;
+  let skippedLockedCells = 0;
+  const findColumn = (keyOrLabel: string): ProjectColumn | undefined =>
+    columns.find((column) => column.key === keyOrLabel || column.label === keyOrLabel);
+  const isLocked = (row: ProjectTableRow, colKey: string): boolean => (row.manuallyEditedCells ?? []).includes(colKey);
+  for (const spec of patch.upsertColumns ?? []) {
+    const key = spec.key.trim();
+    if (key.length === 0) continue;
+    const label = spec.label.trim() || key;
+    const existing = columns.find((column) => column.key === key);
+    if (existing !== undefined) {
+      let changed = false;
+      if (existing.label !== label) { existing.label = label; changed = true; }
+      if (spec.hidden !== undefined && (existing.hidden === true) !== spec.hidden) { existing.hidden = spec.hidden; changed = true; }
+      if (changed) changedCount += 1;
+      continue;
+    }
+    columns.push({ key, label, ...(spec.hidden === true ? { hidden: true } : {}) });
+    changedCount += 1;
+    for (const row of rows) {
+      if (row.cells[key] === undefined) { row.cells[key] = ""; changedCount += 1; }
+    }
+  }
+  for (const keyOrLabel of patch.deleteColumnKeys ?? []) {
+    const column = findColumn(keyOrLabel);
+    if (column === undefined) continue;
+    if (rows.some((row) => isLocked(row, column.key))) { skippedLockedCells += 1; continue; }
+    columns = columns.filter((entry) => entry.key !== column.key);
+    for (const row of rows) {
+      if (row.cells[column.key] !== undefined) { delete row.cells[column.key]; changedCount += 1; }
+      row.manuallyEditedCells = (row.manuallyEditedCells ?? []).filter((entry) => entry !== column.key);
+    }
+    changedCount += 1;
+  }
+  const emailIndex = new Map<string, ProjectTableRow>();
+  for (const row of rows) if (row.emailId !== undefined) emailIndex.set(row.emailId, row);
+  for (const spec of patch.upsertRows ?? []) {
+    const match = spec.id !== undefined
+      ? rows.find((row) => row.id === spec.id)
+      : (spec.emailId !== undefined && spec.emailId.trim().length > 0 ? emailIndex.get(spec.emailId) : undefined);
+    if (match !== undefined) {
+      for (const [rawKey, value] of Object.entries(spec.cells)) {
+        const column = findColumn(rawKey);
+        if (column === undefined) continue;
+        const currentValue = match.cells[column.key] ?? "";
+        if (currentValue === value) continue;
+        if (isLocked(match, column.key)) { skippedLockedCells += 1; continue; }
+        match.cells[column.key] = value;
+        changedCount += 1;
+      }
+      if (spec.highlight !== undefined && match.highlight !== spec.highlight) {
+        match.highlight = spec.highlight;
+        changedCount += 1;
+      }
+      continue;
+    }
+    const newRow: ProjectTableRow = {
+      id: spec.id !== undefined && spec.id.trim().length > 0 ? spec.id : nextId("row"),
+      ...(spec.emailId !== undefined && spec.emailId.trim().length > 0 ? { emailId: spec.emailId } : {}),
+      cells: {},
+      manuallyEditedCells: [],
+      ...(spec.highlight !== undefined ? { highlight: spec.highlight } : {}),
+    };
+    for (const [rawKey, value] of Object.entries(spec.cells)) {
+      const column = findColumn(rawKey);
+      newRow.cells[column === undefined ? rawKey : column.key] = value;
+    }
+    rows.push(newRow);
+    if (newRow.emailId !== undefined) emailIndex.set(newRow.emailId, newRow);
+    changedCount += 1;
+  }
+  for (const spec of patch.updateCells ?? []) {
+    const row = rows.find((entry) => entry.id === spec.rowId) ?? rows.find((entry) => entry.emailId === spec.rowId);
+    if (row === undefined) continue;
+    const column = findColumn(spec.colKey);
+    if (column === undefined) continue;
+    const currentValue = row.cells[column.key] ?? "";
+    if (currentValue === spec.value) continue;
+    if (isLocked(row, column.key)) { skippedLockedCells += 1; continue; }
+    row.cells[column.key] = spec.value;
+    changedCount += 1;
+  }
+  if (patch.deleteRowIds !== undefined && patch.deleteRowIds.length > 0) {
+    const deleteSet = new Set(patch.deleteRowIds);
+    const beforeCount = rows.length;
+    rows = rows.filter((row) => !deleteSet.has(row.id));
+    changedCount += beforeCount - rows.length;
+  }
+  if (columns.length > MAX_PROJECT_COLUMNS) throw new Error("MAX_PROJECT_COLUMNS_EXCEEDED");
+  if (rows.length > MAX_PROJECT_ROWS) throw new Error("MAX_PROJECT_ROWS_EXCEEDED");
+  if (changedCount === 0) return { previous, updated: current, changedCount: 0, skippedLockedCells };
+  const updated: TrackedProject = { ...current, columns, rows, updatedAt: Date.now() };
+  commit(projects.map((project) => (project.id === projectId ? updated : project)));
+  return { previous, updated, changedCount, skippedLockedCells };
+}
 export function getProjectsSnapshot(): readonly TrackedProject[] { return projects; }
 export const projectActions = Object.freeze({
-  createProject, updateProject, deleteProject, restoreProjectSnapshot, replaceAllProjects,
-  includeEmail, excludeEmail, removeIncludedEmail, removeExcludedEmail, updateCell, lockCell, unlockCell, lockCells, unlockCells, addColumn, toggleColumnHidden,
-  moveColumn, addRow, setSort, applyAiTable, setProjectSet, setProjectIgnored, setProjectStatus, setProjectManualRank,
+  createProject, updateProject, deleteProject, restoreProjectSnapshot, replaceAllProjects, restoreScopedProjects,
+  bindOrExcludeEmails, includeEmail, excludeEmail, removeIncludedEmail, removeExcludedEmail, updateCell, editCell: updateCell,
+  lockCell, unlockCell, lockCells, unlockCells, addColumn, renameColumn, deleteColumn, toggleColumnHidden,
+  moveColumn, addRow, addEmptyRow: addRow, deleteRow, setSort, applyAiTable, patchAiTable, setProjectSet, setProjectIgnored,
+  setProjectStatus, setProjectManualRank,
 });
 export function useProjectState(): readonly TrackedProject[] {
   return useSyncExternalStore(subscribe, getProjectsSnapshot, getProjectsSnapshot);
 }
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener(IMPORT_EVENT, () => { projects = readProjects(STORAGE_KEY); emit(); });
+export async function hydrateProjectsFromDb(targetStore?: CleverInboxStore): Promise<void> {
+  const store = targetStore ?? await resolvePersistenceStore();
+  if (readRawStorage(STORAGE_KEY) !== null) {
+    const legacy = readProjects(STORAGE_KEY);
+    if (legacy.length > 0) {
+      try {
+        await store.bulkPutTrackedProjectRows(legacy.map(toProjectRow));
+      } catch {
+        /* legacy project rows stay in local storage when the database write fails */
+      }
+    }
+    removeStorage(STORAGE_KEY);
+  }
+  let rows: StoredTrackedProjectRow[];
+  try {
+    rows = await store.listTrackedProjectRows();
+  } catch {
+    return;
+  }
+  if (rows.length === 0) return;
+  projects = rows.map(trackedProjectFromRow);
+  emit();
 }
 export function reloadProjectsFromStorage(): void {
   projects = readProjects(STORAGE_KEY);
   emit();
+  if (readRawStorage(STORAGE_KEY) === null) return;
+  const rows = projects.map(toProjectRow);
+  enqueueWrite(async (store) => {
+    if (rows.length > 0) await store.bulkPutTrackedProjectRows(rows);
+    removeStorage(STORAGE_KEY);
+  });
 }

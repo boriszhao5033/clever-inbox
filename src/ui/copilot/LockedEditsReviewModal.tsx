@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { uiT, type LocaleCode } from "../../index";
 import { chatActions, useChatState, type ChatSnapshot, type ToolProposal } from "../state/chatStore";
 import { reloadEmailOverrides } from "../state/manualOverrideStore";
 import { reloadProjectsFromStorage } from "../state/projectStore";
-import { applyLockedEditsAndContinue, continueDependentProposals, dismissToolProposal } from "./copilotApply";
+import { applyLockedEditsAndContinue, continueDependentProposals, dismissToolProposal, estimateProposalAffectedCount, LARGE_BATCH_WARNING_THRESHOLD } from "./copilotApply";
 import {
   broadcastLockedEditsResolution,
   openLockedEditsInNewTab,
@@ -86,6 +86,7 @@ export function LockedEditsReviewModal({ locale }: LockedEditsReviewModalProps) 
   const [manualTarget, setManualTarget] = useState<LockedEditsReviewTarget | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showLargeDetails, setShowLargeDetails] = useState(false);
 
   useEffect(() => {
     const unsubscribeOpen = subscribeLockedEditsOpen((request) => {
@@ -186,6 +187,23 @@ export function LockedEditsReviewModal({ locale }: LockedEditsReviewModalProps) 
           </div>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto ci-scroll px-3 py-2">
+          {estimateProposalAffectedCount(proposal) > LARGE_BATCH_WARNING_THRESHOLD ? (
+            <div data-testid="large-batch-warning-banner" className="border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1.5 text-[11px] leading-4 text-[var(--ci-warn-text)]">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="min-w-0">{uiT(locale, "tool.largeBatchWarning", { count: estimateProposalAffectedCount(proposal) })}</span>
+                <button type="button" data-testid="large-batch-details-toggle" className="ci-btn ci-btn-xs" onClick={() => setShowLargeDetails((value) => !value)}>
+                  {uiT(locale, showLargeDetails ? "tool.largeBatchDetailsHide" : "tool.largeBatchDetailsShow", { count: estimateProposalAffectedCount(proposal) })}
+                </button>
+              </div>
+              {showLargeDetails ? (
+                <ul className="mt-1 max-h-48 overflow-y-auto ci-scroll list-disc pl-4">
+                  {rows.map((row) => (
+                    <li key={`lb_locked_${row.id}`} className="truncate">{row.targetTitle} · {row.fieldLabel}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           {hasLock ? (
             <p className="rounded border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1 text-[11px] text-[var(--ci-warn-text)]">
               {uiT(locale, "tool.lockedEditsReason")}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState, type RefObject } from "react";
 import { RotateCcw } from "lucide-react";
 import { uiT } from "../../index";
 import type { LocaleCode } from "../../index";
@@ -8,7 +8,8 @@ import {
   rollbackChatToBeforeTurn,
   type ChatRollbackPreview,
 } from "../services/chatDeltaService";
-import { formatChatTimestamp, type ChatSession } from "../state/chatStore";
+import { formatChatTimestamp, type ChatSession, type CopilotStage } from "../state/chatStore";
+import { uiActions } from "../state/uiStore";
 import { sanitizeCopilotDisplayReply } from "./copilotReplySanitizer";
 import { ToolConfirmCard } from "./ToolConfirmCard";
 
@@ -16,6 +17,8 @@ export interface CopilotMessageListProps {
   locale: LocaleCode;
   session: ChatSession;
   busy: boolean;
+  stage?: CopilotStage;
+  contentRef?: RefObject<HTMLDivElement>;
   onRetry: (retryPrompt: string) => void;
 }
 
@@ -24,7 +27,27 @@ interface RollbackConfirmState {
   preview: ChatRollbackPreview;
 }
 
-export function CopilotMessageList({ locale, session, busy, onRetry }: CopilotMessageListProps) {
+function stageText(stage: CopilotStage | undefined, locale: LocaleCode): string {
+  if (stage === "searching") return uiT(locale, "copilot.stageSearching");
+  if (stage === "validating") return uiT(locale, "copilot.stageValidating");
+  if (stage === "compacting") return uiT(locale, "copilot.stageCompacting");
+  return uiT(locale, "copilot.stageThinking");
+}
+
+function needsSettings(code: string | undefined): boolean {
+  return code === "HTTP_AUTH" || code === "HTTP_QUOTA" || code === "HTTP_NOT_FOUND";
+}
+
+function StageSpinner(): JSX.Element {
+  return (
+    <svg className="animate-spin" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" opacity="0.25" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function CopilotMessageList({ locale, session, busy, stage, contentRef, onRetry }: CopilotMessageListProps) {
   const [rollback, setRollback] = useState<RollbackConfirmState | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
   const [rollbackNotice, setRollbackNotice] = useState<string | null>(null);
@@ -58,19 +81,27 @@ export function CopilotMessageList({ locale, session, busy, onRetry }: CopilotMe
     }
   }
 
+  const stageIndicator = busy ? (
+    <div data-testid="copilot-stage-indicator" className="flex items-center gap-1 text-[11px] leading-5 text-[var(--ci-text-secondary)]">
+      <StageSpinner />
+      <span>{stageText(stage, locale)}</span>
+    </div>
+  ) : null;
+
   if (!hasContent) {
     return (
-      <div className="rounded border border-[var(--ci-border-default)] p-3">
+      <div ref={contentRef} className="rounded border border-[var(--ci-border-default)] p-3">
         {rollbackNotice === null ? null : (
           <p className="mb-1 text-[11px] leading-5 text-[var(--ci-text-secondary)]">{rollbackNotice}</p>
         )}
         <p className="text-[11px] leading-5 text-[var(--ci-text-muted)]">{uiT(locale, "copilot.demoHint")}</p>
+        {stageIndicator}
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={contentRef} className="flex flex-col gap-2">
       {rollbackNotice === null ? null : (
         <p className="text-[11px] leading-5 text-[var(--ci-text-secondary)]">{rollbackNotice}</p>
       )}
@@ -95,13 +126,26 @@ export function CopilotMessageList({ locale, session, busy, onRetry }: CopilotMe
         return (
           <article key={turn.id} className={error !== undefined ? errorName : turn.role === "user" ? userName : assistantName}>
             {error !== undefined ? (
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] font-semibold text-[var(--ci-danger-text)]">{uiT(locale, "copilot.errorTitle")}</span>
+              <div data-testid="copilot-error-diagnostic-card" className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-[var(--ci-danger-text)]">{uiT(locale, "copilot.errorTitle")}{error.title !== undefined && error.title.length > 0 ? ` · ${error.title}` : ""}</span>
                 <span className="text-xs leading-5 text-[var(--ci-danger-text)] ">{error.summary}</span>
-                <button type="button" disabled={busy} onClick={() => onRetry(error.retryPrompt)}
-                  className="self-start rounded-sm border border-[var(--ci-danger-border)] px-2 py-0.5 text-[11px] text-[var(--ci-danger-text)] hover:bg-[var(--ci-danger-bg)] disabled:cursor-not-allowed disabled:opacity-50">
-                  {uiT(locale, "copilot.retry")}
-                </button>
+                {error.suggestion !== undefined && error.suggestion.length > 0 ? (
+                  <span className="text-[11px] leading-5 text-[var(--ci-text-secondary)]">
+                    <span className="font-medium">{uiT(locale, "copilot.errorSuggestionLabel")}: </span>
+                    {error.suggestion}
+                  </span>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-1">
+                  <button type="button" disabled={busy} onClick={() => onRetry(error.retryPrompt)}
+                    className="ci-btn ci-btn-danger ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50">
+                    {uiT(locale, "copilot.retry")}
+                  </button>
+                  {needsSettings(error.code) ? (
+                    <button type="button" onClick={() => uiActions.setActivePage("settings")} className="ci-btn ci-btn-xs">
+                      {uiT(locale, "copilot.errorOpenSettings")}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : turn.role === "user" ? (
               <>
@@ -180,6 +224,7 @@ export function CopilotMessageList({ locale, session, busy, onRetry }: CopilotMe
           </article>
         );
       })}
+      {stageIndicator}
     </div>
   );
 }

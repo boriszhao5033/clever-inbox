@@ -1,4 +1,4 @@
-import {
+﻿import {
   RulesConfigSchema,
   bumpRunEpoch,
   type ChatDeltaEmailChunkRecord,
@@ -11,7 +11,9 @@ import {
   type ExtractedItem,
   type PromptPolicyRecord,
   type PromptStageId,
+  type ScopedEventChainInverseDelta,
   type StoredEmail,
+  type StoredTrackedProjectRow,
   type SyncRewindRecord,
 } from "../../index";
 import { chatActions, findSession } from "../state/chatStore";
@@ -21,8 +23,8 @@ import {
   unlockEmailOverride,
   type EmailManualOverride,
 } from "../state/manualOverrideStore";
-import { getMemorySnapshot, memoryActions } from "../state/memoryStore";
-import { getProjectsSnapshot, projectActions } from "../state/projectStore";
+import { getMemorySnapshot, memoryActions, normalizeMemoryNotes } from "../state/memoryStore";
+import { getProjectsSnapshot, projectActions, trackedProjectFromRow } from "../state/projectStore";
 import { getUiSnapshot, uiActions, type IgnoredDisplayMode, type UiTheme } from "../state/uiStore";
 import { getDismissedRadarIds, replaceDismissedRadarIds } from "../state/radarStore";
 import { invalidateEmailIndex } from "./emailLookupIndex";
@@ -58,6 +60,11 @@ export interface RecordChatTurnDeltaInput {
   createdReportId?: string;
   createdCheckpointId?: string;
   cleanupRecycleSnapshotId?: string;
+  scopedEventChainDelta?: ScopedEventChainInverseDelta;
+  scopedProjectsBefore?: readonly StoredTrackedProjectRow[];
+  scopedCreatedProjectIds?: readonly string[];
+  scopedMemoriesBefore?: readonly unknown[];
+  scopedCreatedMemoryIds?: readonly string[];
   targetStore?: CleverInboxStore;
 }
 
@@ -466,6 +473,20 @@ export async function recordChatTurnDelta(input: RecordChatTurnDeltaInput): Prom
     record.cleanupRecycleSnapshotId = input.cleanupRecycleSnapshotId;
     captured = true;
   }
+  if (input.scopedEventChainDelta !== undefined) {
+    record.scopedEventChainDelta = input.scopedEventChainDelta;
+    captured = true;
+  }
+  if (input.scopedProjectsBefore !== undefined || input.scopedCreatedProjectIds !== undefined) {
+    record.scopedProjectsBefore = input.scopedProjectsBefore === undefined ? [] : [...input.scopedProjectsBefore];
+    record.scopedCreatedProjectIds = input.scopedCreatedProjectIds === undefined ? [] : [...input.scopedCreatedProjectIds];
+    captured = true;
+  }
+  if (input.scopedMemoriesBefore !== undefined || input.scopedCreatedMemoryIds !== undefined) {
+    record.scopedMemoriesBefore = input.scopedMemoriesBefore === undefined ? [] : [...input.scopedMemoriesBefore];
+    record.scopedCreatedMemoryIds = input.scopedCreatedMemoryIds === undefined ? [] : [...input.scopedCreatedMemoryIds];
+    captured = true;
+  }
   if (!captured) return null;
   await store.addChatDelta(record);
   return record;
@@ -593,14 +614,27 @@ async function applyDelta(store: CleverInboxStore, delta: ChatDeltaRecord): Prom
       updatedAt: Date.now(),
     });
   }
-  if (delta.prevMemoriesJson !== undefined) {
+  if (delta.scopedMemoriesBefore !== undefined || delta.scopedCreatedMemoryIds !== undefined) {
+    memoryActions.restoreScopedMemories({
+      upsertedBefore: normalizeMemoryNotes(delta.scopedMemoriesBefore ?? []),
+      createdIds: delta.scopedCreatedMemoryIds ?? [],
+    });
+    memoryActions.dismissToast();
+  } else if (delta.prevMemoriesJson !== undefined) {
     memoryActions.replaceAllNotes(parseJsonArray(delta.prevMemoriesJson));
     memoryActions.dismissToast();
   }
-  if (delta.prevProjectsJson !== undefined) {
+  if (delta.scopedProjectsBefore !== undefined || delta.scopedCreatedProjectIds !== undefined) {
+    projectActions.restoreScopedProjects({
+      upsertedBefore: (delta.scopedProjectsBefore ?? []).map(trackedProjectFromRow),
+      createdIds: delta.scopedCreatedProjectIds ?? [],
+    });
+  } else if (delta.prevProjectsJson !== undefined) {
     projectActions.replaceAllProjects(parseJsonArray(delta.prevProjectsJson));
   }
-  if (delta.prevEventChainsJson !== undefined && delta.prevEventNodesJson !== undefined) {
+  if (delta.scopedEventChainDelta !== undefined) {
+    await store.applyScopedEventChainDelta(delta.scopedEventChainDelta);
+  } else if (delta.prevEventChainsJson !== undefined && delta.prevEventNodesJson !== undefined) {
     const restoredChains = parseEventChains(delta.prevEventChainsJson);
     const restoredNodes = parseEventNodes(delta.prevEventNodesJson);
     await store.replaceAllEventChainsAndNodes(restoredChains, restoredNodes, delta.eventChainSuppressions);
@@ -895,3 +929,5 @@ export async function revertChatDeltaById(deltaId: string, targetStore?: CleverI
   invalidateEmailIndex(store);
   return restored;
 }
+
+

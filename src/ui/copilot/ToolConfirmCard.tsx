@@ -1,16 +1,20 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { defaultStageLabel, isCanonicalEventStage, uiT } from "../../index";
 import type { LocaleCode, PromptStageId, UiKey } from "../../index";
 import { stopActiveJob, useJobState } from "../services/runtime";
 import type { StateChangingTool, ToolProposal } from "../state/chatStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import {
-  applyProposal, dismissToolProposal, rerunSelectedEmailAfterPromptUpdate, undoToolProposal,
+  applyProposal, dismissToolProposal, estimateProposalAffectedCount, LARGE_BATCH_WARNING_THRESHOLD,
+  rerunSelectedEmailAfterPromptUpdate, undoToolProposal,
 } from "./copilotApply";
 import { RulePatchScopeSection } from "./RulePatchScopeSection";
 import { readLockedEditReviewRows } from "./LockedEditsReviewModal";
 import { openLockedEditsInNewTab, openLockedEditsReview } from "./lockedEditsReviewBus";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
+import { chatActions } from "../state/chatStore";
+import { useProjectState } from "../state/projectStore";
+import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
 
 export interface ToolConfirmCardProps {
   locale: LocaleCode;
@@ -108,6 +112,25 @@ function numberOf(value: unknown): number {
 function listOf(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
+function uniqueStrings(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const output: string[] = [];
+  for (const value of values) {
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    output.push(trimmed);
+  }
+  return output;
+}
+function Spinner(): JSX.Element {
+  return (
+    <svg className="animate-spin" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" opacity="0.25" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
 function diffEntries(proposal: ToolProposal): { index: number; label: string }[] {
   const output: { index: number; label: string }[] = [];
   for (const entry of listOf(proposal.payload["diffs"])) {
@@ -161,8 +184,23 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   const [selected, setSelected] = useState<number[]>(() => initialSelection(proposal, diffs));
   const [rerun, setRerun] = useState<RulePatchRerunSelection | null>(null);
   const [isApplying, setIsApplying] = useState(false);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [showLargeDetails, setShowLargeDetails] = useState(false);
   const [rerunStatus, setRerunStatus] = useState<"idle" | "running" | "done" | "error" | "missing">("idle");
   const jobState = useJobState();
+  const liveProjects = useProjectState();
+  const workspace = useWorkspaceLiveData();
+  const chainTitleById = new Map((workspace?.eventChains ?? []).map((chain) => [chain.id, chain.title] as const));
+  const ruleNameById = new Map((workspace?.config?.rules ?? []).map((rule) => [rule.id, rule.name] as const));
+  const projectNameById = new Map(liveProjects.map((project) => [project.id, project.name] as const));
+  const emailSubjectById = new Map((workspace?.emails ?? []).map((email) => [email.id, email.subject] as const));
+  const accountNameById = new Map<string, string>();
+  for (const email of workspace?.emails ?? []) {
+    if (!accountNameById.has(email.accountId)) accountNameById.set(email.accountId, email.accountName);
+  }
+  const estimatedAffectedCount = estimateProposalAffectedCount(proposal);
+  const largeBatch = estimatedAffectedCount > LARGE_BATCH_WARNING_THRESHOLD;
   const pending = proposal.status === "pending";
   const isCleanup = proposal.tool === "propose_local_cleanup";
   const isLockedEdits = proposal.tool === "propose_locked_edits";
@@ -184,27 +222,176 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     setSelected((current) => current.includes(index) ? current.filter((entry) => entry !== index) : [...current, index]);
   }
   async function confirm(): Promise<void> {
-    if (isApplying) return;
+    if (isApplying || isUndoing) return;
     if (onConfirm !== undefined) { onConfirm(selected, rerun ?? undefined); return; }
     setIsApplying(true);
+    setBatchProgress(null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     try {
       await applyProposal(proposal, locale, {
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(turnId !== undefined ? { turnId } : {}),
         selectedOpIndices: selected,
         ...(rerun !== null ? { rerun } : {}),
+        onProgress: (done, total) => setBatchProgress({ done, total }),
       });
     } finally {
       setIsApplying(false);
+      setBatchProgress(null);
     }
   }
-  function undo(): void {
+  async function undo(): Promise<void> {
+    if (isUndoing || isApplying) return;
     if (onUndo !== undefined) { onUndo(); return; }
-    if (sessionId !== undefined && turnId !== undefined) void undoToolProposal(sessionId, turnId, proposal.id);
+    if (sessionId === undefined || turnId === undefined) return;
+    setIsUndoing(true);
+    setBatchProgress(null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    try {
+      await undoToolProposal(sessionId, turnId, proposal.id, { onProgress: (done, total) => setBatchProgress({ done, total }) });
+    } finally {
+      setIsUndoing(false);
+      setBatchProgress(null);
+    }
   }
   function dismiss(): void {
     if (onDismiss !== undefined) { onDismiss(); return; }
     if (sessionId !== undefined && turnId !== undefined) dismissToolProposal(sessionId, turnId, proposal.id);
+  }
+  function affectedDetailItems(): string[] {
+    const items: string[] = [];
+    if (isEmailGovernance) {
+      for (const entry of listOf(payload["acknowledgedPreview"]).map(recordOf)) items.push(textOf(entry["title"]));
+      for (const entry of listOf(payload["keptPreview"]).map(recordOf)) items.push(textOf(entry["title"]));
+    } else if (isEventChainUpdate) {
+      for (const operation of listOf(payload["operations"]).map(recordOf)) {
+        const action = textOf(operation["action"]);
+        if (action === "merge_chains") items.push(textOf(operation["targetChainTitle"]));
+        else if (action === "delete_chains") {
+          for (const entry of listOf(operation["targetChainsPreview"]).map(recordOf)) items.push(textOf(entry["title"]));
+        } else if (action === "batch_remove_nodes") {
+          for (const title of listOf(operation["nodeTitles"])) if (typeof title === "string") items.push(title);
+        } else {
+          items.push(textOf(operation["chainTitle"]) || textOf(operation["beforeTitle"]) || textOf(operation["title"]) || textOf(operation["newTitle"]));
+        }
+      }
+    } else if (isLockedEdits) {
+      for (const row of readLockedEditReviewRows(proposal)) items.push(`${row.targetTitle} · ${row.fieldLabel}`);
+    } else if (isCleanup || isDataRepair) {
+      for (const entry of listOf(payload["sampleSubjects"]).map(recordOf)) items.push(textOf(entry["subject"]));
+      for (const id of listOf(payload["snapshotEmailIds"])) {
+        if (typeof id !== "string") continue;
+        const subject = emailSubjectById.get(id);
+        if (subject !== undefined) items.push(subject);
+      }
+    } else if (isMaintenance) {
+      for (const entry of listOf(payload["sampleBriefings"]).map(recordOf)) items.push(textOf(entry["headline"]));
+      for (const entry of listOf(payload["sampleSubjects"]).map(recordOf)) items.push(textOf(entry["subject"]));
+    } else if (isProjectManage) {
+      for (const operation of listOf(payload["operations"]).map(recordOf)) {
+        const projectId = textOf(operation["projectId"]);
+        items.push(textOf(operation["name"]) || projectNameById.get(projectId) || textOf(operation["beforeName"]));
+      }
+    } else if (proposal.tool === "organize_project_table") {
+      for (const entry of listOf(payload["columns"]).map(recordOf)) items.push(textOf(entry["label"]));
+    }
+    return uniqueStrings(items.filter((entry) => entry.length > 0)).slice(0, 300);
+  }
+  function renderLargeBatchBanner(): JSX.Element | null {
+    if (!largeBatch) return null;
+    const details = affectedDetailItems();
+    return (
+      <div data-testid="large-batch-warning-banner" className="mb-1 border border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] px-2 py-1.5 text-[11px] leading-4 text-[var(--ci-warn-text)]">
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <span className="min-w-0">{uiT(locale, "tool.largeBatchWarning", { count: estimatedAffectedCount })}</span>
+          <button type="button" data-testid="large-batch-details-toggle" className={BUTTON} onClick={() => setShowLargeDetails((value) => !value)}>
+            {uiT(locale, showLargeDetails ? "tool.largeBatchDetailsHide" : "tool.largeBatchDetailsShow", { count: estimatedAffectedCount })}
+          </button>
+        </div>
+        {showLargeDetails && details.length > 0 ? (
+          <ul className="mt-1 max-h-48 overflow-y-auto ci-scroll list-disc pl-4">
+            {details.map((entry, index) => <li key={`lb_${index}`} className="truncate">{entry}</li>)}
+          </ul>
+        ) : null}
+      </div>
+    );
+  }
+  function freeOrProjectLocation(projectIdRaw: unknown, projectNameRaw?: unknown): string {
+    const name = projectsName(projectIdRaw, projectNameRaw);
+    return name.length > 0 ? uiT(locale, "tool.locationProject", { name }) : uiT(locale, "tool.locationFreeChain");
+  }
+  function projectsName(projectIdRaw: unknown, projectNameRaw?: unknown): string {
+    const direct = textOf(projectNameRaw);
+    if (direct.length > 0) return direct;
+    const id = textOf(projectIdRaw);
+    if (id.length === 0) return "";
+    return projectNameById.get(id) ?? "";
+  }
+  function chainLabel(projectIdRaw: unknown, projectNameRaw?: unknown): string {
+    const direct = textOf(projectNameRaw);
+    if (direct.length > 0) return direct;
+    const id = textOf(projectIdRaw);
+    if (id.length === 0) return "";
+    return chainTitleById.get(id) ?? "";
+  }
+  function memoryScopeText(): string {
+    const scope = textOf(payload["scope"]);
+    const fallback = textOf(payload["scopeDisplayLabel"]);
+    if (scope.startsWith("project:")) {
+      const id = scope.slice("project:".length);
+      return uiT(locale, "memory.scopeProject", { name: projectNameById.get(id) ?? (fallback.length > 0 ? fallback : id) });
+    }
+    if (scope.startsWith("rule:")) {
+      const id = scope.slice("rule:".length);
+      return uiT(locale, "memory.scopeRule", { name: ruleNameById.get(id) ?? (fallback.length > 0 ? fallback : id) });
+    }
+    if (scope === "chat_only") return uiT(locale, "memory.scopeChatOnly");
+    return uiT(locale, "tool.memoryScopeGlobal");
+  }
+  function switchRadarScope(scope: "displayed" | "all_unacknowledged"): void {
+    if (sessionId === undefined || turnId === undefined) return;
+    if (proposal.status !== "pending") return;
+    const plan = recordOf(payload[scope === "all_unacknowledged" ? "allUnacknowledgedScopePlan" : "displayedScopePlan"]);
+    if (Object.keys(plan).length === 0) return;
+    const ackEntries = listOf(plan["acknowledge"]).map(recordOf);
+    const keepEntries = listOf(plan["keep"]).map(recordOf);
+    const toPreview = (entry: Record<string, unknown>): { itemId: string; emailId: string; title: string } => ({
+      itemId: textOf(entry["itemId"]), emailId: textOf(entry["emailId"]), title: textOf(entry["title"]),
+    });
+    const ackPreview = ackEntries.map(toPreview);
+    const keepPreview = keepEntries.map(toPreview);
+    const emailIds = uniqueStrings(ackPreview.map((entry) => entry.emailId));
+    const itemIds = uniqueStrings(ackPreview.map((entry) => entry.itemId));
+    const currentOps = listOf(payload["operations"]).map(recordOf);
+    const radarIndex = currentOps.findIndex((operation) => textOf(operation["action"]) === "acknowledge_radar");
+    if (radarIndex < 0) return;
+    const nextOps = currentOps.map((operation, index) => index === radarIndex ? {
+      ...operation,
+      emailIds,
+      itemIds,
+      acknowledgedPreview: ackPreview,
+      keptPreview: keepPreview,
+      targetRadarKeys: uniqueStrings([...emailIds, ...itemIds]),
+      radarScope: scope,
+      radarReminderCount: ackPreview.length,
+    } : operation);
+    const allEmailIds = new Set<string>();
+    const allItemIds = new Set<string>();
+    for (const operation of nextOps) {
+      for (const id of listOf(operation["emailIds"])) allEmailIds.add(textOf(id));
+      for (const id of listOf(operation["itemIds"])) allItemIds.add(textOf(id));
+    }
+    chatActions.updateProposal(sessionId, turnId, proposal.id, {
+      payload: {
+        ...payload,
+        operations: nextOps,
+        radarScope: scope,
+        emailCount: allEmailIds.size,
+        itemCount: allItemIds.size,
+        acknowledgedPreview: ackPreview,
+        keptPreview: keepPreview,
+      },
+    });
   }
   async function rerunWithNewPrompt(): Promise<void> {
     const emailId = getUiSnapshot().viewportContext.selected_email_id ?? proposal.targetEmailId ?? null;
@@ -280,6 +467,9 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         ) : null}
         <span className="font-medium">{uiT(locale, MODE_KEYS[mode])}</span>
         <span>{uiT(locale, "tool.dataRepairScope", { scope: uiT(locale, RANGE_KEYS[range]) })}</span>
+        {proposal.accountId !== undefined && proposal.accountId !== null && proposal.accountId.length > 0 ? (
+          <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairAccountScope", { name: accountNameById.get(proposal.accountId) ?? proposal.accountId })}</span>
+        ) : null}
         {mode === "clean_tags_only" ? (
           <span>{uiT(locale, "tool.dataRepairTagSummary", {
             items: numberOf(payload["dirtyItems"]),
@@ -291,10 +481,36 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
             {proposal.createCheckpointNote !== undefined ? (
               <span className="text-[var(--ci-text-muted)]">{uiT(locale, "tool.dataRepairCheckpointNote", { note: proposal.createCheckpointNote })}</span>
             ) : null}
-            {proposal.accountMinDates !== undefined && Object.keys(proposal.accountMinDates).length > 0 ? (
-              <span className="text-[var(--ci-text-muted)]">
-                {Object.entries(proposal.accountMinDates).map(([accountId, isoDate]) => `${accountId}: ${isoDate}`).join(", ")}
-              </span>
+            {listOf(payload["accountMinDateDiffs"]).length > 0 ? (
+              <ul className="pl-4 text-[var(--ci-text-muted)]">
+                {listOf(payload["accountMinDateDiffs"]).map(recordOf).map((diff, index) => {
+                  const accountId = textOf(diff["accountId"]);
+                  const name = textOf(diff["accountName"]) || accountNameById.get(accountId) || accountId;
+                  const before = textOf(diff["before"]);
+                  const after = textOf(diff["after"]);
+                  return (
+                    <li key={`repair_diff_${index}`} className="truncate">
+                      {uiT(locale, "tool.dataRepairAccountDates", {
+                        name,
+                        before: before.length > 0 ? before : uiT(locale, "tool.dataRepairDateUnset"),
+                        after,
+                      })}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : proposal.accountMinDates !== undefined && Object.keys(proposal.accountMinDates).length > 0 ? (
+              <ul className="pl-4 text-[var(--ci-text-muted)]">
+                {Object.entries(proposal.accountMinDates).map(([accountId, isoDate]) => (
+                  <li key={`repair_date_${accountId}`} className="truncate">
+                    {uiT(locale, "tool.dataRepairAccountDates", {
+                      name: accountNameById.get(accountId) ?? accountId,
+                      before: uiT(locale, "tool.dataRepairDateUnset"),
+                      after: isoDate,
+                    })}
+                  </li>
+                ))}
+              </ul>
             ) : null}
           </>
         ) : (
@@ -363,6 +579,109 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   }
   function renderEventChainBody(): JSX.Element {
     const operations = listOf(payload["operations"]).map(recordOf);
+    const freeChain = uiT(locale, "tool.locationFreeChain");
+    const locationOf = (operation: Record<string, unknown>): string => {
+      const name = projectsName(operation["projectId"], operation["projectName"]);
+      return name.length > 0 ? uiT(locale, "tool.locationProject", { name }) : freeChain;
+    };
+    const beforeLocationOf = (operation: Record<string, unknown>): string => {
+      const before = textOf(operation["beforeProjectName"]);
+      return before.length > 0 ? uiT(locale, "tool.locationProject", { name: before }) : freeChain;
+    };
+    const locationDetailOf = (operation: Record<string, unknown>): string => {
+      const name = projectsName(operation["projectId"], operation["projectName"]);
+      return name.length > 0 ? uiT(locale, "tool.locationProjectLabel", { name }) : uiT(locale, "tool.locationFreeChainLabel");
+    };
+    const chainOf = (operation: Record<string, unknown>): string => {
+      const direct = textOf(operation["chainTitle"]) || textOf(operation["beforeTitle"]) || textOf(operation["targetChainTitle"]);
+      if (direct.length > 0) return direct;
+      for (const rawId of [operation["chainId"], operation["sourceChainId"]]) {
+        const id = textOf(rawId);
+        if (id.length === 0) continue;
+        const title = chainTitleById.get(id);
+        if (title !== undefined) return title;
+      }
+      return "";
+    };
+    const stageText = (rawStage: unknown, rawLabel: unknown): string => {
+      const stage = textOf(rawStage);
+      const label = textOf(rawLabel);
+      if (isCanonicalEventStage(stage)) return label.length > 0 ? `${defaultStageLabel(stage, locale)} · ${label}` : defaultStageLabel(stage, locale);
+      return label.length > 0 ? label : stage;
+    };
+    function renderLine(operation: Record<string, unknown>, index: number): JSX.Element {
+      const action = textOf(operation["action"]);
+      const labelKey = EVENT_CHAIN_ACTION_KEYS[action] ?? "tool.eventChainTitle";
+      const segments: string[] = [];
+      const detail: string[] = [];
+      if (action === "create_chain") {
+        segments.push(textOf(operation["title"]) || textOf(operation["newTitle"]));
+        detail.push(locationDetailOf(operation));
+      } else if (action === "add_standalone_event") {
+        const chain = chainOf(operation);
+        if (chain.length > 0) segments.push(chain);
+        const nodeTitle = textOf(operation["title"]);
+        if (nodeTitle.length > 0) segments.push(nodeTitle);
+        detail.push(locationDetailOf(operation));
+      } else if (action === "split_chain") {
+        const before = textOf(operation["beforeTitle"]);
+        const after = textOf(operation["afterTitle"]) || textOf(operation["newTitle"]) || textOf(operation["title"]);
+        segments.push(`${before} ➔ ${after}`);
+        detail.push(locationDetailOf(operation));
+      } else if (action === "move_and_reorder") {
+        const title = chainOf(operation);
+        segments.push(`${title} · ${beforeLocationOf(operation)} ➔ ${locationOf(operation)}`);
+      } else if (action === "merge_chains") {
+        const sources = listOf(operation["sourceChainTitles"]).filter((entry): entry is string => typeof entry === "string");
+        segments.push(uiT(locale, "tool.mergeChainsLine", { sources: sources.join(" / "), target: textOf(operation["targetChainTitle"]) }));
+      } else if (action === "rename_chain") {
+        const before = textOf(operation["beforeTitle"]) || chainOf(operation);
+        const after = textOf(operation["title"]) || textOf(operation["newTitle"]) || textOf(operation["chainTitle"]);
+        segments.push(`${before} ➔ ${after}`);
+      } else if (action === "update_chain_status") {
+        const chain = chainOf(operation);
+        if (chain.length > 0) segments.push(chain);
+        const before = stageText(operation["beforeStage"], operation["beforeStatusLabel"]);
+        const after = stageText(operation["canonicalStage"], operation["statusLabel"]);
+        if (before.length > 0 || after.length > 0) detail.push(`${before.length > 0 ? before : "-"} ➔ ${after.length > 0 ? after : "-"}`);
+      } else if (action === "update_project_status") {
+        const name = projectsName(operation["projectId"], operation["projectName"]);
+        if (name.length > 0) segments.push(name);
+        const before = textOf(operation["beforeStatusLabel"]);
+        const after = stageText(operation["canonicalStage"], operation["statusLabel"]);
+        if (before.length > 0 || after.length > 0) detail.push(`${before.length > 0 ? before : "-"} ➔ ${after.length > 0 ? after : "-"}`);
+      } else if (action === "update_event_node") {
+        const chain = chainOf(operation);
+        const node = textOf(operation["nodeTitle"]) || textOf(operation["beforeTitle"]);
+        const after = textOf(operation["afterTitle"]) || textOf(operation["title"]) || node;
+        segments.push([chain, `${node} ➔ ${after}`].filter((part) => part.length > 0).join(" · "));
+      } else if (action === "delete_event_node") {
+        const chain = chainOf(operation);
+        const node = textOf(operation["nodeTitle"]) || textOf(operation["beforeTitle"]);
+        segments.push([chain, node].filter((part) => part.length > 0).join(" · "));
+      } else if (action === "batch_remove_nodes") {
+        const chain = chainOf(operation);
+        const titles = listOf(operation["nodeTitles"]).filter((entry): entry is string => typeof entry === "string");
+        segments.push(uiT(locale, "tool.batchRemoveNodesLine", { chain, nodes: titles.join(" / ") }));
+      } else if (action === "delete_chains") {
+        const preview = listOf(operation["targetChainsPreview"]).map(recordOf);
+        const names = preview.slice(0, 6).map((entry) => uiT(locale, "tool.deleteChainNodeCount", { title: textOf(entry["title"]), count: numberOf(entry["nodeCount"]) })).join(", ");
+        segments.push(uiT(locale, "tool.deleteChainsPreview", { count: preview.length, names }));
+      } else {
+        const chain = chainOf(operation);
+        if (chain.length > 0) segments.push(chain);
+      }
+      const stage = textOf(operation["canonicalStage"]);
+      const stageLabel = isCanonicalEventStage(stage) ? defaultStageLabel(stage, locale) : "";
+      return (
+        <li key={`ec_${index}`}>
+          <span className="font-medium">{uiT(locale, labelKey)}</span>
+          {segments.filter((part) => part.length > 0).map((segment, segIndex) => <span key={`ecseg_${index}_${segIndex}`}> · {segment}</span>)}
+          {stageLabel.length > 0 && action !== "update_chain_status" ? <span> · {uiT(locale, "tool.eventChainStage", { stage: stageLabel })}</span> : null}
+          {detail.length > 0 ? <span className="block pl-2 text-[var(--ci-text-secondary)]">{detail.join(" · ")}</span> : null}
+        </li>
+      );
+    }
     return (
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         {proposal.rationale !== undefined && proposal.rationale.length > 0 ? (
@@ -370,43 +689,11 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         ) : null}
         <span className="font-medium">{uiT(locale, "tool.eventChainOps", { count: operations.length })}</span>
         <ul className="list-disc pl-4">
-          {operations.map((operation, index) => {
-            const action = textOf(operation["action"]);
-            const labelKey = EVENT_CHAIN_ACTION_KEYS[action] ?? "tool.eventChainTitle";
-            const target = textOf(operation["chainTitle"]) || textOf(operation["title"]) || textOf(operation["newTitle"]) || textOf(operation["nodeId"]) || textOf(operation["chainId"]) || textOf(operation["sourceChainId"]) || textOf(operation["projectId"]) || textOf(operation["topicKey"]) || textOf(operation["mode"]);
-            const rawStage = textOf(operation["canonicalStage"]);
-            const stage = isCanonicalEventStage(rawStage) ? defaultStageLabel(rawStage, locale) : rawStage;
-            let extra = "";
-            if (action === "delete_chains") {
-              const preview = listOf(operation["targetChainsPreview"]).map(recordOf);
-              if (preview.length > 0) {
-                const names = preview.slice(0, 6).map((entry) => uiT(locale, "tool.deleteChainNodeCount", {
-                  title: textOf(entry["title"]),
-                  count: numberOf(entry["nodeCount"]),
-                })).join(", ");
-                extra = ` · ${uiT(locale, "tool.deleteChainsPreview", { count: preview.length, names })}`;
-              }
-            } else if (action === "batch_remove_nodes") {
-              const nodeCount = listOf(operation["nodeIds"]).length;
-              extra = ` · ${uiT(locale, "tool.batchRemoveNodesPreview", {
-                count: nodeCount,
-                chain: textOf(operation["targetChainTitle"]) || textOf(operation["chainId"]),
-              })}`;
-            }
-            return (
-              <li key={`ec_${index}`} className="truncate">
-                <span className="font-medium">{uiT(locale, labelKey)}</span>
-                {target.length > 0 ? ` · ${target}` : ""}
-                {stage.length > 0 ? ` · ${uiT(locale, "tool.eventChainStage", { stage })}` : ""}
-                {extra}
-              </li>
-            );
-          })}
+          {operations.map((operation, index) => renderLine(operation, index))}
         </ul>
       </div>
     );
-  }
-  function renderLockedEditsBody(): JSX.Element {
+  }  function renderLockedEditsBody(): JSX.Element {
     const rows = readLockedEditReviewRows(proposal);
     const hasLock = rows.some((row) => row.mode === "lock");
     const hasUnlock = rows.some((row) => row.mode === "unlock");
@@ -427,7 +714,8 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         <ul className="list-disc pl-4">
           {rows.slice(0, 6).map((row) => (
             <li key={row.id} className="truncate">
-              {row.targetTitle} · {row.fieldLabel}
+              <span className="font-medium">{row.targetTitle}</span>
+              {` · ${row.fieldLabel}：${row.beforeValue} ➔ ${row.afterValue}`}
               {row.mode === "unlock" ? ` · ${uiT(locale, "tool.lockedEditsActionUnlock")}` : ` · ${uiT(locale, "tool.lockedEditsAction")}`}
             </li>
           ))}
@@ -454,13 +742,38 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
           items: numberOf(payload["itemCount"]),
           accounts: numberOf(payload["accountCount"]),
         })}</span>
+        {textOf(payload["radarScope"]).length > 0 ? (() => {
+          const scope = textOf(payload["radarScope"]);
+          const displayedPlan = recordOf(payload["displayedScopePlan"]);
+          const allPlan = recordOf(payload["allUnacknowledgedScopePlan"]);
+          const hasPlans = Object.keys(displayedPlan).length > 0 && Object.keys(allPlan).length > 0;
+          const displayedCount = numberOf(displayedPlan["acknowledgeCount"]);
+          const allCount = numberOf(allPlan["acknowledgeCount"]);
+          const showingAll = scope === "all_unacknowledged";
+          return (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="font-medium text-[var(--ci-text-primary)]">
+                {showingAll ? uiT(locale, "tool.radarScopeAll", { count: allCount }) : uiT(locale, "tool.radarScopeDisplayed", { count: displayedCount })}
+              </span>
+              {pending && hasPlans && displayedCount !== allCount ? (
+                <button type="button" data-testid="radar-scope-toggle-btn" className={BUTTON} onClick={() => switchRadarScope(showingAll ? "displayed" : "all_unacknowledged")}>
+                  {showingAll
+                    ? uiT(locale, "tool.radarScopeSwitchToDisplayed", { count: displayedCount })
+                    : uiT(locale, "tool.radarScopeSwitchToAll", { count: allCount })}
+                </button>
+              ) : null}
+            </div>
+          );
+        })() : null}
         <ul className="list-disc pl-4">
           {operations.map((operation, index) => {
             const action = textOf(operation["action"]);
             const labelKey: UiKey = action === "set_ignored" ? "tool.governanceAction.set_ignored" : "tool.governanceAction.acknowledge_radar";
             const direct = action === "set_ignored"
               ? uiT(locale, operation["ignored"] === false ? "tool.governanceRestore" : "tool.governanceIgnore", { count: listOf(operation["emailIds"]).length })
-              : uiT(locale, operation["acknowledged"] === false ? "tool.governanceRestoreRadar" : "tool.governanceAcknowledgeRadar", { count: listOf(operation["emailIds"]).length + listOf(operation["itemIds"]).length });
+              : uiT(locale, operation["acknowledged"] === false ? "tool.governanceRestoreRadar" : "tool.governanceAcknowledgeRadar", {
+                count: numberOf(operation["radarReminderCount"]) || Math.max(listOf(operation["emailIds"]).length, listOf(operation["itemIds"]).length),
+              });
             return (
               <li key={`gov_${index}`} className="truncate">
                 <span className="font-medium">{uiT(locale, labelKey)}</span> · {direct}
@@ -505,6 +818,56 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
   function renderProjectManageBody(): JSX.Element {
     const operations = listOf(payload["operations"]).map(recordOf);
     const highRisk = payload["highRisk"] === true;
+    const projectNameOf = (operation: Record<string, unknown>): string => {
+      const id = textOf(operation["projectId"]);
+      return textOf(operation["name"]) || textOf(operation["beforeName"]) || projectNameById.get(id) || "";
+    };
+    const ruleNamesOf = (operation: Record<string, unknown>): string[] => {
+      const direct = listOf(operation["linkedRuleNames"]).filter((entry): entry is string => typeof entry === "string");
+      if (direct.length > 0) return direct;
+      const ids = listOf(operation["linkedRuleIds"]).filter((entry): entry is string => typeof entry === "string");
+      return ids.map((id) => ruleNameById.get(id) ?? id);
+    };
+    const beforeRuleNamesOf = (operation: Record<string, unknown>): string[] => {
+      const direct = listOf(operation["beforeLinkedRuleNames"]).filter((entry): entry is string => typeof entry === "string");
+      if (direct.length > 0) return direct;
+      const ids = listOf(operation["beforeLinkedRuleIds"]).filter((entry): entry is string => typeof entry === "string");
+      return ids.map((id) => ruleNameById.get(id) ?? id);
+    };
+    const subjectNamesOf = (operation: Record<string, unknown>, key: string): string => {
+      const entries = listOf(operation[key]).map(recordOf);
+      return entries.slice(0, 5).map((entry) => textOf(entry["subject"]) || emailSubjectById.get(textOf(entry["id"])) || "").filter((entry) => entry.length > 0).join(", ");
+    };
+    function detailLine(operation: Record<string, unknown>): string[] {
+      const action = textOf(operation["action"]);
+      const lines: string[] = [];
+      if (action === "update_project") {
+        const name = textOf(operation["name"]);
+        const beforeName = textOf(operation["beforeName"]);
+        if (name.length > 0 && beforeName.length > 0 && name !== beforeName) lines.push(`${beforeName} ➔ ${name}`);
+        if (listOf(operation["linkedRuleIds"]).length > 0 || listOf(operation["beforeLinkedRuleIds"]).length > 0) {
+          const beforeRules = beforeRuleNamesOf(operation);
+          const afterRules = ruleNamesOf(operation);
+          lines.push(`${uiT(locale, "tool.projectLinkedRules")}：${beforeRules.length > 0 ? beforeRules.join(" / ") : "-"} ➔ ${afterRules.length > 0 ? afterRules.join(" / ") : "-"}`);
+        }
+      } else if (action === "create_project") {
+        const rules = ruleNamesOf(operation);
+        if (rules.length > 0) lines.push(`${uiT(locale, "tool.projectLinkedRules")}：${rules.join(" / ")}`);
+      } else if (action === "set_project_ignored") {
+        const current = liveProjects.find((project) => project.id === textOf(operation["projectId"]));
+        const beforeIgnored = current?.isIgnored === true;
+        const afterIgnored = operation["ignored"] !== false;
+        const beforeText = uiT(locale, beforeIgnored ? "tool.projectIgnoredState" : "tool.projectVisibleState");
+        const afterText = uiT(locale, afterIgnored ? "tool.projectIgnoredState" : "tool.projectVisibleState");
+        lines.push(`${beforeText} ➔ ${afterText}`);
+      } else if (action === "bind_or_exclude_emails") {
+        const includeNames = subjectNamesOf(operation, "includeSubjects");
+        const excludeNames = subjectNamesOf(operation, "excludeSubjects");
+        if (includeNames.length > 0) lines.push(`${uiT(locale, "tool.projectBindInclude")}：${includeNames}`);
+        if (excludeNames.length > 0) lines.push(`${uiT(locale, "tool.projectBindExclude")}：${excludeNames}`);
+      }
+      return lines;
+    }
     return (
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         <span className="font-medium">{uiT(locale, "tool.projectManageOps", { count: operations.length })}</span>
@@ -516,7 +879,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
                 : action === "set_project_ignored" ? "tool.projectAction.set_project_ignored"
                   : action === "delete_project" ? "tool.projectAction.delete_project"
                     : "tool.projectAction.bind_or_exclude_emails";
-            const target = textOf(operation["name"]) || textOf(operation["projectId"]);
+            const target = projectNameOf(operation);
             const detail = action === "bind_or_exclude_emails"
               ? uiT(locale, "tool.projectBindCounts", {
                 include: listOf(operation["includeEmailIds"]).length,
@@ -524,14 +887,14 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
                 exclude: listOf(operation["excludeEmailIds"]).length,
                 removeExclude: listOf(operation["removeExcludedEmailIds"]).length,
               })
-              : action === "set_project_ignored"
-                ? uiT(locale, operation["ignored"] === false ? "tool.projectRestore" : "tool.projectIgnore")
-                : "";
+              : "";
+            const secondary = detailLine(operation);
             return (
-              <li key={`pm_${index}`} className={action === "delete_project" ? "truncate text-[var(--ci-danger-text)]" : "truncate"}>
+              <li key={`pm_${index}`} className={action === "delete_project" ? "text-[var(--ci-danger-text)]" : undefined}>
                 <span className="font-medium">{uiT(locale, labelKey)}</span>
                 {target.length > 0 ? ` · ${target}` : ""}
                 {detail.length > 0 ? ` · ${detail}` : ""}
+                {secondary.map((line, lineIndex) => <span key={`pmd_${index}_${lineIndex}`} className="block pl-2 text-[var(--ci-text-secondary)]">{line}</span>)}
               </li>
             );
           })}
@@ -544,8 +907,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         <span className="text-[var(--ci-text-secondary)]">{uiT(locale, "tool.projectManageUndoHint")}</span>
       </div>
     );
-  }
-  function renderPreferencesBody(): JSX.Element {
+  }  function renderPreferencesBody(): JSX.Element {
     const changes = listOf(payload["changes"]).map(recordOf);
     function labelOf(key: string): string {
       if (key === "theme") return uiT(locale, "tool.prefLabel.theme");
@@ -705,23 +1067,69 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     }
     if (isCleanup) return renderCleanupBody();
     if (proposal.tool === "organize_project_table") {
+      const patchMode = textOf(payload["mode"]) === "patch_table";
+      const projectId = textOf(payload["projectId"]);
+      const currentProject = liveProjects.find((project) => project.id === projectId);
+      const columnLabelOf = (key: string): string => currentProject?.columns.find((column) => column.key === key)?.label ?? key;
+      const projectName = textOf(payload["projectName"]) || projectNameById.get(projectId) || "";
+      if (patchMode) {
+        const upsertColumns = listOf(payload["upsertColumns"]).map(recordOf);
+        const deletedColumns = listOf(payload["deleteColumnKeys"]).filter((entry): entry is string => typeof entry === "string");
+        const upsertRows = listOf(payload["upsertRows"]).map(recordOf);
+        const updateCells = listOf(payload["updateCells"]).map(recordOf);
+        const deleteRows = listOf(payload["deleteRowIds"]).filter((entry): entry is string => typeof entry === "string");
+        const skippedLocked = numberOf(payload["skippedLockedCells"]);
+        return (
+          <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
+            <span className="font-medium">{projectName}</span>
+            <span>{uiT(locale, "tool.projectTableModePatch")}</span>
+            <span>{uiT(locale, "tool.projectTablePatchSummary", {
+              cols: upsertColumns.length,
+              delCols: deletedColumns.length,
+              rows: upsertRows.length,
+              cells: updateCells.length,
+              delRows: deleteRows.length,
+            })}</span>
+            {upsertColumns.length + deletedColumns.length > 0 ? (
+              <span className="truncate text-[var(--ci-text-secondary)]">
+                {uiT(locale, "projects.columnsLabel")}: {[...upsertColumns.map((entry) => textOf(entry["label"])), ...deletedColumns.map(columnLabelOf)].filter((label) => label.length > 0).join(" / ")}
+              </span>
+            ) : null}
+            {skippedLocked > 0 ? <span>{uiT(locale, "tool.lockedCellsProtected", { count: skippedLocked })}</span> : null}
+          </div>
+        );
+      }
       const columns = listOf(payload["columns"]).map((entry) => textOf(recordOf(entry)["label"])).filter((label) => label.length > 0);
       return (
         <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
-          <span className="font-medium">{textOf(payload["projectName"])}</span>
+          <span className="font-medium">{projectName}</span>
+          <span>{uiT(locale, "tool.projectTableModeReplace")}</span>
           <span>{uiT(locale, "projects.columnsLabel")}: {columns.join(" / ")}</span>
           <span>{uiT(locale, "projects.linkedMailsLabel", { count: listOf(payload["rows"]).length })}</span>
+          {typeof payload["skippedLockedCells"] === "number" && payload["skippedLockedCells"] > 0 ? (
+            <span>{uiT(locale, "tool.lockedCellsProtected", { count: payload["skippedLockedCells"] })}</span>
+          ) : null}
         </div>
       );
     }
     if (proposal.tool === "write_memory") {
+      const isUpdate = payload["isUpdate"] === true;
+      const beforeContent = textOf(payload["beforeContent"]);
       return (
         <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
           <span className="flex flex-wrap items-center gap-1">
             <span className="font-medium">{textOf(payload["title"])}</span>
-            <span className="border border-[var(--ci-border-default)] px-1 text-[10px] dark:border-[var(--ci-border-default)]">{textOf(payload["scope"], "global")}</span>
+            <span className="border border-[var(--ci-border-default)] px-1 text-[10px] dark:border-[var(--ci-border-default)]">{memoryScopeText()}</span>
           </span>
-          <span className="line-clamp-4 text-[var(--ci-text-secondary)]">{textOf(payload["content"])}</span>
+          {isUpdate && beforeContent.length > 0 ? (
+            <div className="flex flex-col gap-0.5 text-[var(--ci-text-secondary)]">
+              <span className="line-clamp-2 text-[var(--ci-danger-text)] line-through opacity-90">{beforeContent}</span>
+              <span className="text-[var(--ci-text-muted)]">➔</span>
+              <span className="line-clamp-4">{textOf(payload["content"])}</span>
+            </div>
+          ) : (
+            <span className="line-clamp-4 text-[var(--ci-text-secondary)]">{textOf(payload["content"])}</span>
+          )}
         </div>
       );
     }
@@ -729,6 +1137,9 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       <div className="mt-2 flex flex-col gap-1 text-[11px] leading-4">
         <span className="font-medium">{textOf(payload["scopeLabel"])}</span>
         <span className="text-[var(--ci-text-secondary)]">{textOf(payload["customInstruction"])}</span>
+        {textOf(payload["dateRangeNormalizedNote"]).length > 0 ? (
+          <span className="text-[var(--ci-warn-text)]">{textOf(payload["dateRangeNormalizedNote"])}</span>
+        ) : null}
         {typeof payload["estimatedEntries"] === "number" ? (
           <span className="text-[var(--ci-text-muted)]">
             {uiT(locale, "tool.reportEstimate", {
@@ -748,6 +1159,23 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     return null;
   }
   const statusText = rerunStatusText();
+  const noOpBadge = proposal.noOpWarning === true;
+  const badgeClass = noOpBadge
+    ? "border-[var(--ci-warn-border)] bg-[var(--ci-warn-bg)] text-[var(--ci-warn-text)]"
+    : STATUS_CLASS[proposal.status];
+  const badgeLabel = noOpBadge ? uiT(locale, "tool.noEffectiveChangeBadge") : uiT(locale, STATUS_KEYS[proposal.status]);
+  const progress = batchProgress;
+  const bigBatchProgress = progress !== null && progress.total > LARGE_BATCH_WARNING_THRESHOLD;
+  const confirmLabel = isApplying
+    ? (bigBatchProgress && progress !== null
+      ? uiT(locale, "tool.applyingInBatches", { done: progress.done, total: progress.total })
+      : uiT(locale, "tool.applyingChanges"))
+    : isCleanup ? uiT(locale, "tool.cleanupConfirm") : uiT(locale, "tool.confirmApply");
+  const undoLabel = isUndoing
+    ? (bigBatchProgress && progress !== null
+      ? uiT(locale, "tool.undoingInBatches", { done: progress.done, total: progress.total })
+      : uiT(locale, "tool.undoingChanges"))
+    : uiT(locale, "tool.undo");
   const selectedEmailId = getUiSnapshot().viewportContext.selected_email_id;
   const noSelectedEmail = selectedEmailId === null || selectedEmailId.length === 0;
   const isHighRisk = (isProjectManage && payload["highRisk"] === true)
@@ -766,9 +1194,10 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     <div className="mt-2 rounded border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] text-[var(--ci-text-primary)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
         <span className="truncate text-[11px] font-semibold">{uiT(locale, TITLE_KEYS[proposal.tool])}</span>
-        <span className={`shrink-0 border px-1.5 py-0.5 text-[10px] ${STATUS_CLASS[proposal.status]}`}>{uiT(locale, STATUS_KEYS[proposal.status])}</span>
+        <span className={`shrink-0 border px-1.5 py-0.5 text-[10px] ${badgeClass}`}>{badgeLabel}</span>
       </div>
       <div className="px-2 py-1.5">
+        {renderLargeBatchBanner()}
         {renderBody()}
         {proposal.resultNote !== undefined && proposal.resultNote.length > 0 ? (
           <p className="mt-1 text-[10px] text-[var(--ci-text-muted)]">{proposal.resultNote}</p>
@@ -780,10 +1209,11 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       </div>
       {pending ? (
         <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-2 py-1.5 dark:border-[var(--ci-border-default)]">
-          <button type="button" className={isCleanup || isHighRisk ? DANGER : PRIMARY}
+          <button type="button" className={`${isCleanup || isHighRisk ? DANGER : PRIMARY} inline-flex items-center gap-1`}
             disabled={confirmDisabled}
             onClick={() => void confirm()}>
-            {isCleanup && isApplying ? uiT(locale, "tool.cleanupInFlight") : isCleanup ? uiT(locale, "tool.cleanupConfirm") : uiT(locale, "tool.confirmApply")}
+            {isApplying ? <Spinner /> : null}
+            <span>{confirmLabel}</span>
           </button>
           <button type="button" className={BUTTON} onClick={dismiss} disabled={isApplying}>
             {uiT(locale, "tool.dismiss")}
@@ -797,8 +1227,9 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
               {uiT(locale, "rerun.stop")}
             </button>
           ) : null}
-          <button type="button" className={BUTTON} onClick={undo}>
-            {uiT(locale, "tool.undo")}
+          <button type="button" className={`${BUTTON} inline-flex items-center gap-1`} disabled={isUndoing || isApplying} onClick={() => void undo()}>
+            {isUndoing ? <Spinner /> : null}
+            <span>{undoLabel}</span>
           </button>
           {isPromptUpdate ? (
             <>

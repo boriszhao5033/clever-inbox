@@ -1,4 +1,4 @@
-import { act, type ReactElement } from "react";
+﻿import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -308,6 +308,17 @@ describe("Phase 5.12 Milestone 3 mail governance", () => {
 
 describe("Phase 5.12 Milestone 3 project lifecycle", () => {
   it("updates metadata, bindings, and ignores while undoing as a whole", async () => {
+    const seededConfig = createDefaultConfig({ uiLocale: "en-US" });
+    seededConfig.rules = [
+      ...seededConfig.rules,
+      { id: "rule-a", name: "Rule A", enabled: true, override_spam: false, priority: "high", match_hint: "a", display_mode: "alert_card", custom_fields: [] },
+      { id: "rule-b", name: "Rule B", enabled: true, override_spam: false, priority: "medium", match_hint: "b", display_mode: "compact_list", custom_fields: [] },
+    ];
+    await runtimeStore.config.put({ key: "active", config: seededConfig, updatedAt: Date.now() });
+    await runtimeStore.emails.bulkPut([
+      makeEmail("mail-in", { subject: "Mail In" }),
+      makeEmail("mail-out", { subject: "Mail Out" }),
+    ]);
     const created = projectActions.createProject({ name: "Housing", description: "before" });
     const prepared = await executeToolCall({
       tool: "propose_project_manage",

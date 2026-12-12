@@ -22,7 +22,8 @@ import type {
 } from "../../index";
 import { EventChainNodeLimitError, MAX_EVENT_CHAIN_NODES } from "../../index";
 import { getOverridesSnapshot, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
-import { projectActions, resolveProjectEmails, type TrackedProject } from "../state/projectStore";
+import { getProjectsSnapshot, projectActions, resolveProjectEmails, type TrackedProject } from "../state/projectStore";
+import { healOrphanChainProjectIds } from "./orphanSelfHealService";
 import { store as runtimeStore } from "./runtime";
 
 const FIFTEEN_MINUTES_MS = 15 * 60_000;
@@ -689,6 +690,8 @@ async function reconcileEventChainsBody(
   const config = await store.getConfig();
   const mode = opts?.mode ?? config.global.event_chain_mode ?? "auto";
   const projects = (opts?.projects ?? []).filter((project) => project.isIgnored !== true);
+  const fullProjectList = opts?.projects ?? (store === runtimeStore ? getProjectsSnapshot() : undefined);
+  await healOrphanChainProjectIds(store, fullProjectList === undefined ? null : new Set(fullProjectList.map((project) => project.id)));
   const tombstones = await store.getTombstoneIdSet();
   const allEmails: readonly StoredEmail[] = opts?.preloadedEmails ?? await store.emails.toArray();
   const emails = allEmails.filter((email) => !email.isIgnored && !tombstones.has(email.id));

@@ -158,16 +158,36 @@ export async function runLocalEmailSearchTool(args: Record<string, unknown>, loc
     hasAttachments: asBoolean(args["hasAttachments"]),
     onlyLocked: asBoolean(args["onlyLocked"]),
   };
-  const results = filterAndRankEmails(emails, itemsByEmail, config.rules, {
+  const matched = filterAndRankEmails(emails, itemsByEmail, config.rules, {
     activeAccount: accountId.length > 0 ? accountId : null,
     searchQuery: asString(args["query"]),
     filters,
-  }).slice(0, clampLimit(args["limit"]));
-  if (results.length === 0) return { content: uiT(locale, "tool.searchEmailsEmpty"), count: 0 };
+  });
+  const limit = clampLimit(args["limit"]);
+  const results = matched.slice(0, limit);
+  const summary = {
+    totalMatched: matched.length,
+    previewCount: results.length,
+    hasMore: matched.length > results.length,
+    filterEcho: {
+      query: asString(args["query"]) || null,
+      ruleIds,
+      priorities: filters.priorities,
+      sender: filters.senderQuery || null,
+      dateFrom: filters.dateFrom || null,
+      dateTo: filters.dateTo || null,
+      hasAttachments: filters.hasAttachments,
+      onlyLocked: filters.onlyLocked,
+      accountId: accountId.length > 0 ? accountId : null,
+      limit,
+    },
+  };
+  const summaryLine = "Summary: " + JSON.stringify(summary);
+  if (results.length === 0) return { content: `${summaryLine}\n${uiT(locale, "tool.searchEmailsEmpty")}`, count: 0 };
   const lines = results.map((email, index) => {
     const primary = (itemsByEmail.get(email.id) ?? [])[0];
     const excerpt = safeExcerpt(primary?.summary || primary?.reason || email.cleanMarkdown || email.rawPlainText);
     return `${index + 1}. ${neutralizeFenceMarkers(email.subject)} — ${neutralizeFenceMarkers(email.sender)} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${neutralizeFenceMarkers(excerpt)}`;
   });
-  return { content: `${uiT(locale, "tool.searchEmailsHeader", { count: results.length })}\n${wrapUntrustedEmail(lines.join("\n"))}`, count: results.length };
+  return { content: `${summaryLine}\n${uiT(locale, "tool.searchEmailsHeader", { count: results.length })}\n${wrapUntrustedEmail(lines.join("\n"))}`, count: results.length };
 }

@@ -16,7 +16,7 @@ import {
 import { queries, store } from "../src/ui/services/runtime";
 import { WindowedAdapter } from "../src/ui/services/windowedAdapter";
 import { chatActions, findSession } from "../src/ui/state/chatStore";
-import { getProjectsSnapshot, projectActions } from "../src/ui/state/projectStore";
+import { flushProjectPersistence, getProjectsSnapshot, hydrateProjectsFromDb, projectActions } from "../src/ui/state/projectStore";
 import { readProjects } from "../src/ui/state/projectStore";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -215,12 +215,15 @@ describe("Phase 5.1B project sets and ignored projects", () => {
     await act(async () => { buttonByText(view.container, uiT(locale, "projects.ignoredGroup", { count: 1 }))?.click(); });
     await flush();
     expect(view.container.textContent).toContain("Old Project");
-    const stored = JSON.parse(localStorage.getItem("ci.projects") ?? "[]") as Array<{ id: string; setName?: string; isIgnored?: boolean }>;
+    await flushProjectPersistence();
+    const stored = await store.tracked_projects.toArray();
     expect(stored.find((entry) => entry.id === work.id)?.setName).toBe("Work");
     expect(stored.find((entry) => entry.id === ignored.id)?.isIgnored).toBe(true);
-    const restored = readProjects("ci.projects");
-    expect(restored.find((entry) => entry.id === work.id)?.setName).toBe("Work");
-    expect(restored.find((entry) => entry.id === ignored.id)?.isIgnored).toBe(true);
+    localStorage.setItem("ci.projects", JSON.stringify([{ id: "legacy-project", name: "Legacy Project", updatedAt: Date.now() }]));
+    expect(readProjects("ci.projects").find((entry) => entry.id === "legacy-project")?.name).toBe("Legacy Project");
+    await hydrateProjectsFromDb(store);
+    expect(localStorage.getItem("ci.projects")).toBeNull();
+    expect((await store.tracked_projects.get("legacy-project"))?.name).toBe("Legacy Project");
     await act(async () => {
       projectActions.setProjectSet(personal.id, "Home");
       projectActions.setProjectIgnored(work.id, true);

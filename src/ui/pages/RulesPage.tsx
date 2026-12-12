@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type Rule } from "../../index";
 import { RuleEditorForm } from "../components/RuleEditorForm";
+import { ActionUndoToast, ConfirmDeleteModal } from "../components/ActionFeedbackOverlay";
 import { TagBadgeGroup } from "../components/TagBadgeGroup";
 import {
   displayModeLabel,
@@ -42,6 +43,8 @@ export function RulesPage({ locale }: RulesPageProps) {
   const overrides = useManualOverrides();
   const [filters, setFilters] = useState<MailFilterState>(EMPTY_MAIL_FILTERS);
   const [editorRule, setEditorRule] = useState<Rule | null | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<Rule | null>(null);
+  const [ruleUndo, setRuleUndo] = useState<{ rule: Rule } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tagSearch, setTagSearch] = useState("");
@@ -151,6 +154,25 @@ export function RulesPage({ locale }: RulesPageProps) {
     }
   }
 
+  function requestDeleteRule(rule: Rule): void {
+    setRuleUndo(null);
+    setDeleteTarget(rule);
+  }
+
+  async function confirmDeleteRule(): Promise<void> {
+    if (deleteTarget === null) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    await mutate(`Delete rule ${target.name}`, [{ op: "delete_rule", rule_id: target.id }]);
+    setRuleUndo({ rule: target });
+  }
+
+  async function undoDeleteRule(): Promise<void> {
+    if (ruleUndo === null) return;
+    const target = ruleUndo.rule;
+    await mutate(`Restore rule ${target.name}`, [{ op: "add_rule", rule: target }]);
+    setRuleUndo(null);
+  }
   function inspectInInbox(emailId: string): void {
     uiActions.setActivePage("home");
     uiActions.setViewportContext({ selected_email_id: emailId });
@@ -276,7 +298,7 @@ export function RulesPage({ locale }: RulesPageProps) {
                   <div className="flex flex-wrap items-center gap-1">
                     <button type="button" onClick={() => void mutate(`Toggle rule ${rule.name}`, [{ op: "toggle_rule", rule_id: rule.id, enabled: !rule.enabled }])} className={BUTTON_CLASS}>{rule.enabled ? uiT(locale, "rules.disabled") : uiT(locale, "rules.enabled")}</button>
                     <button type="button" onClick={() => setEditorRule(rule)} className={BUTTON_CLASS}>{uiT(locale, "rules.editRule")}</button>
-                    <button type="button" onClick={() => void mutate(`Delete rule ${rule.name}`, [{ op: "delete_rule", rule_id: rule.id }])} className={BUTTON_CLASS}>{uiT(locale, "rules.deleteRule")}</button>
+                    <button type="button" data-testid={`rule-delete-btn-${rule.id}`} onClick={() => requestDeleteRule(rule)} className={BUTTON_CLASS}>{uiT(locale, "rules.deleteRule")}</button>
                   </div>
                 </div>
               ))}
@@ -299,6 +321,34 @@ export function RulesPage({ locale }: RulesPageProps) {
           })}
         </ul>
       </section>
+      {deleteTarget !== null ? (
+        <ConfirmDeleteModal
+          locale={locale}
+          title={uiT(locale, "rules.deleteConfirmTitle")}
+          countLabel={uiT(locale, "rules.deleteConfirmBody", { name: deleteTarget.name })}
+          items={[deleteTarget.name]}
+          safetyNote={uiT(locale, "rules.deleteSafety")}
+          confirmLabel={uiT(locale, "rules.deleteConfirmAction")}
+          cancelLabel={uiT(locale, "rules.cancelEdit")}
+          testId="rules-delete-confirm"
+          confirmBtnTestId="rules-confirm-delete-btn"
+          cancelBtnTestId="rules-cancel-delete-btn"
+          onConfirm={() => { void confirmDeleteRule(); }}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      ) : null}
+      {ruleUndo !== null ? (
+        <ActionUndoToast
+          locale={locale}
+          message={uiT(locale, "rules.deletedToast", { name: ruleUndo.rule.name })}
+          undoLabel={uiT(locale, "rules.undoDelete")}
+          onUndo={() => { void undoDeleteRule(); }}
+          onDismiss={() => setRuleUndo(null)}
+          testId="rules-undo-toast"
+          undoBtnTestId="rules-undo-delete-btn"
+          dismissBtnTestId="rules-dismiss-toast-btn"
+        />
+      ) : null}
     </main>
   );
 }

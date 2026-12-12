@@ -1,5 +1,5 @@
-import { MAX_EVENT_CHAIN_NODES, PROMPT_STAGE_IDS, inspectAndCleanStoreTags, isCanonicalEventStage, isEventChainNodeLimitError, normalizeTopicKey, sanitizeEditableDirective, sanitizeEmailTags, uiT } from "../../index";
-import type { CanonicalEventStage, EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, ExtractedItem, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig } from "../../index";
+import { MAX_EVENT_CHAIN_NODES, PROMPT_STAGE_IDS, computeScopedEventChainInverseDelta, inspectAndCleanStoreTags, isCanonicalEventStage, isEventChainNodeLimitError, normalizeTopicKey, sanitizeEditableDirective, sanitizeEmailTags, uiT } from "../../index";
+import type { CanonicalEventStage, EventChainRecord, EventChainSuppressionRecord, EventNodeRecord, ExtractedItem, GenerateReportParams, LocaleCode, PromptPolicyRecord, PromptStageId, ReportFilters, RulePriority, RulesConfig, ScopedEventChainInverseDelta } from "../../index";
 import { clearSavedReportCheckpointTs, engine, getSavedReportCheckpointTs, readLastReportTs, runReportJob, runRerunJob, saveReportCheckpointTs, stopAndDrainActiveJob, store, writeLastReportTs } from "../services/runtime";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "../services/runtimeSupport";
 import { markBootstrapGuidanceCustomized } from "../services/promptPolicyStore";
@@ -7,15 +7,18 @@ import type { CleanupMode, CleanupStage, LocalCleanupFilter } from "../services/
 import { chatActions, findSession, type ToolProposal } from "../state/chatStore";
 import { applyEmailLockedModification, getEmailOverride, getOverridesSnapshot, pruneOrphanOverrides, releaseEmailLockedModification, type EmailLockedModificationChanges } from "../state/manualOverrideStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
-import { acknowledgeRadarEntries, restoreRadarEntries } from "../state/radarStore";
+import { acknowledgeRadarEntries, getDismissedRadarIds, restoreRadarEntries } from "../state/radarStore";
 import { memoryActions, type MemoryNote } from "../state/memoryStore";
-import { getProjectsSnapshot, projectActions, type TrackedProject } from "../state/projectStore";
+import { getProjectsSnapshot, projectActions, toProjectRow, type ProjectTablePatchInput, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
 import { revertChatDeltaById, undoLastUiDataRepair, type RecordChatTurnDeltaInput } from "../services/chatDeltaService";
 import type { ReprocessResult } from "../services/reprocessService";
 import { deleteProposalSnapshot, getProposalSnapshot, sanitizeMemoryScope, sanitizeOrganizeProjectTableArgs, sanitizeProposeLockedEditsArgs, VALID_EVENT_CHAIN_ACTIONS } from "./copilotToolRunner";
 
 const inFlightProposalIds = new Set<string>();
+
+export const LARGE_BATCH_WARNING_THRESHOLD = 50;
+export const BATCH_APPLY_CHUNK_SIZE = 80;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -133,7 +136,76 @@ async function applyReport(proposal: ToolProposal): Promise<Partial<ToolProposal
     resultNote: report?.id ?? "",
   };
 }
-function applyProjectTable(proposal: ToolProposal): Partial<ToolProposal> {
+function toProjectTablePatch(payload: Record<string, unknown>): ProjectTablePatchInput {
+  const patch: ProjectTablePatchInput = {};
+  if (Array.isArray(payload["upsertColumns"])) {
+    const columns = payload["upsertColumns"].filter(isRecord).map((entry) => ({
+      key: asString(entry["key"]),
+      label: asString(entry["label"]),
+      ...(entry["hidden"] === true ? { hidden: true } : {}),
+    })).filter((column) => column.key.length > 0);
+    if (columns.length > 0) patch.upsertColumns = columns;
+  }
+  if (Array.isArray(payload["deleteColumnKeys"])) {
+    const keys = payload["deleteColumnKeys"].filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+    if (keys.length > 0) patch.deleteColumnKeys = keys;
+  }
+  if (Array.isArray(payload["upsertRows"])) {
+    const rows = payload["upsertRows"].filter(isRecord).map((entry) => {
+      const source = isRecord(entry["cells"]) ? entry["cells"] : {};
+      const cells: Record<string, string> = {};
+      for (const [key, value] of Object.entries(source)) if (typeof value === "string") cells[key] = value;
+      return {
+        ...(typeof entry["id"] === "string" ? { id: entry["id"] } : {}),
+        ...(typeof entry["emailId"] === "string" ? { emailId: entry["emailId"] } : {}),
+        cells,
+      };
+    });
+    if (rows.length > 0) patch.upsertRows = rows;
+  }
+  if (Array.isArray(payload["updateCells"])) {
+    const cells = payload["updateCells"].filter(isRecord).map((entry) => ({
+      rowId: asString(entry["rowId"]),
+      colKey: asString(entry["colKey"]),
+      value: asString(entry["value"]),
+    })).filter((entry) => entry.rowId.length > 0 && entry.colKey.length > 0);
+    if (cells.length > 0) patch.updateCells = cells;
+  }
+  if (Array.isArray(payload["deleteRowIds"])) {
+    const ids = payload["deleteRowIds"].filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+    if (ids.length > 0) patch.deleteRowIds = ids;
+  }
+  return patch;
+}
+
+function applyProjectTable(proposal: ToolProposal, locale: LocaleCode): Partial<ToolProposal> {
+  if (asString(proposal.payload["mode"]) === "patch_table") {
+    const projectId = asString(proposal.payload["projectId"]);
+    if (projectId.length === 0) {
+      return { resultNote: uiT(locale, "tool.projectManageEmpty") };
+    }
+    const patch = toProjectTablePatch(proposal.payload);
+    const setName = asString(proposal.payload["setName"]);
+    try {
+      const result = projectActions.patchAiTable(projectId, patch);
+      if (setName.length > 0) projectActions.setProjectSet(projectId, setName);
+      if (result.changedCount === 0 && setName.length === 0) {
+        return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
+      }
+      return {
+        status: "applied",
+        undoData: {
+          existed: true,
+          previousProject: result.previous,
+          updatedProject: result.updated,
+          skippedLockedCells: result.skippedLockedCells,
+        },
+        resultNote: uiT(locale, "tool.projectTableApplied", { count: result.changedCount }),
+      };
+    } catch (error) {
+      return { resultNote: error instanceof Error ? error.message : uiT(locale, "tool.projectTableRejected") };
+    }
+  }
   const table = sanitizeOrganizeProjectTableArgs(proposal.payload);
   if (table.columns.length === 0) {
     return { resultNote: "Project table rejected: columns must contain at least one valid { key, label } column." };
@@ -147,6 +219,12 @@ function applyProjectTable(proposal: ToolProposal): Partial<ToolProposal> {
   if (exists) {
     const previous = projectActions.applyAiTable(projectId, { columns, rows });
     if (setName.length > 0) projectActions.setProjectSet(projectId, setName);
+    const after = getProjectsSnapshot().find((project) => project.id === projectId);
+    const beforeShape = previous === null ? "" : JSON.stringify({ columns: previous.columns, rows: previous.rows, setName: previous.setName });
+    const afterShape = after === undefined ? "" : JSON.stringify({ columns: after.columns, rows: after.rows, setName: after.setName });
+    if (previous !== null && beforeShape === afterShape) {
+      return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
+    }
     return { status: "applied", undoData: { existed: true, previousProject: previous } };
   }
   const created = projectActions.createProject({
@@ -168,7 +246,12 @@ function applyMemory(proposal: ToolProposal): Partial<ToolProposal> {
   }, { fromAi: true });
   return {
     status: "applied",
-    undoData: { noteId: result.note.id, previousNote: result.previous },
+    undoData: {
+      noteId: result.note.id,
+      previousNote: result.previous,
+      scopedMemoriesBefore: result.previous === null ? [] : [result.previous],
+      scopedCreatedMemoryIds: result.previous === null ? [result.note.id] : [],
+    },
     resultNote: result.note.title,
   };
 }
@@ -206,7 +289,7 @@ async function applyCleanup(
   }
   if (targetIds.length === 0) {
     deleteProposalSnapshot(proposal.id);
-    return { status: "applied", undoData: { deletedEmails: 0, deletedItems: 0, tombstonesWritten: 0 }, resultNote: uiT(locale, "tool.cleanupAppliedZero") };
+    return { status: "dismissed", noOpWarning: true, undoData: { deletedEmails: 0, deletedItems: 0, tombstonesWritten: 0 }, resultNote: uiT(locale, "tool.cleanupAppliedZero") };
   }
   const { captureCleanupRecycleSnapshot } = await import("../services/cleanupRecycleService");
   const recycle = await captureCleanupRecycleSnapshot({
@@ -236,8 +319,10 @@ async function applyCleanup(
     : mode === "tombstone_clear" && result.tombstonesWritten > 0
       ? uiT(locale, "tool.cleanupAppliedBlock", { emails: result.deletedEmails, items: result.deletedItems })
       : uiT(locale, "tool.cleanupApplied", { emails: result.deletedEmails, items: result.deletedItems });
+  const cleanupEffective = result.deletedEmails > 0 || result.deletedItems > 0;
   return {
-    status: "applied",
+    status: cleanupEffective ? "applied" : "dismissed",
+    ...(cleanupEffective ? {} : { noOpWarning: true }),
     undoData: {
       deletedEmails: result.deletedEmails,
       deletedItems: result.deletedItems,
@@ -245,7 +330,7 @@ async function applyCleanup(
       recycleSnapshotId: recycle.id,
       ...(deltaId !== null ? { deltaId } : {}),
     },
-    resultNote,
+    resultNote: cleanupEffective ? resultNote : uiT(locale, "tool.noEffectiveChangeWarning"),
   };
 }
 export interface ApplyProposalOptions {
@@ -254,6 +339,13 @@ export interface ApplyProposalOptions {
   selectedOpIndices?: readonly number[];
   rerun?: RulePatchRerunSelection;
   recordDelta?: boolean;
+  onProgress?: (done: number, total: number) => void;
+  watchdogMs?: number;
+}
+
+export interface BatchApplyOptions {
+  onProgress?: (done: number, total: number) => void;
+  watchdogMs?: number;
 }
 
 async function recordProposalDelta(input: RecordChatTurnDeltaInput): Promise<string | null> {
@@ -324,6 +416,41 @@ function stringList(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());
 }
 
+export function estimateProposalAffectedCount(proposal: ToolProposal): number {
+  const payload = proposal.payload;
+  if (proposal.tool === "propose_event_chain_update" && Array.isArray(payload["operations"])) {
+    let total = 0;
+    for (const operation of payload["operations"]) {
+      if (!isRecord(operation)) continue;
+      const action = asString(operation["action"]);
+      if (action === "delete_chains") total += Math.max(stringList(operation["resolvedChainIds"]).length, stringList(operation["chainIds"]).length, 1);
+      else if (action === "batch_remove_nodes") total += Math.max(stringList(operation["nodeIds"]).length, 1);
+      else total += 1;
+    }
+    return Math.max(1, total);
+  }
+  if (proposal.tool === "propose_email_governance" && Array.isArray(payload["operations"])) {
+    let total = 0;
+    for (const operation of payload["operations"]) {
+      if (!isRecord(operation)) continue;
+      total += Math.max(stringList(operation["emailIds"]).length, stringList(operation["itemIds"]).length, 1);
+    }
+    return Math.max(1, total);
+  }
+  if (proposal.tool === "propose_locked_edits" && Array.isArray(payload["operations"])) return Math.max(1, payload["operations"].length);
+  if (proposal.tool === "propose_local_cleanup") return Math.max(1, stringList(payload["snapshotEmailIds"]).length);
+  if (proposal.tool === "propose_workspace_maintenance") return Math.max(1, stringList(payload["emailIds"]).length, stringList(payload["reportIds"]).length);
+  if (proposal.tool === "organize_project_table") {
+    const sum = stringList(payload["deleteRowIds"]).length + stringList(payload["deleteColumnKeys"]).length;
+    const cells = Array.isArray(payload["updateCells"]) ? payload["updateCells"].length : 0;
+    const rows = Array.isArray(payload["upsertRows"]) ? payload["upsertRows"].length : 0;
+    return Math.max(1, sum + cells + rows);
+  }
+  return 1;
+}
+
+
+
 function optionalProjectId(operation: Record<string, unknown>, key: string): string | null | undefined {
   const value = operation[key];
   if (value === null) return null;
@@ -352,7 +479,8 @@ async function applyEventChainUpdate(
   const previousChains: EventChainRecord[] = await store.event_chains.toArray();
   const previousNodes: EventNodeRecord[] = await store.event_nodes.toArray();
   const previousSuppressions = await store.listEventChainSuppressions();
-  const previousSuppressedItemSnapshots = (await store.items.toArray())
+  const previousItems = await store.items.toArray();
+  const previousSuppressedItemSnapshots = previousItems
     .filter((item) => item.ext["chain_suppressed"] === true)
     .map((item) => ({ itemId: item.id, prevChainSuppressed: true }));
   const previousProjects = getProjectsSnapshot();
@@ -364,7 +492,6 @@ async function applyEventChainUpdate(
       label: "Apply event chain update",
       captureConfig: true,
       captureProjects: true,
-      captureEventChains: true,
     });
   }
   const service = await import("../services/eventChainService");
@@ -655,6 +782,36 @@ async function applyEventChainUpdate(
       : uiT(locale, "tool.eventChainRolledBack");
     return { resultNote };
   }
+  const scopedEventChainDelta = computeScopedEventChainInverseDelta(
+    { chains: previousChains, nodes: previousNodes, suppressions: previousSuppressions, items: previousItems },
+    {
+      chains: await store.event_chains.toArray(),
+      nodes: await store.event_nodes.toArray(),
+      suppressions: await store.listEventChainSuppressions(),
+      items: await store.items.toArray(),
+    },
+  );
+  const deltaChanged = scopedEventChainDelta.createdChainIds.length > 0
+    || scopedEventChainDelta.upsertedChainsBefore.length > 0
+    || scopedEventChainDelta.createdNodeIds.length > 0
+    || scopedEventChainDelta.upsertedNodesBefore.length > 0
+    || scopedEventChainDelta.createdSuppressionIds.length > 0
+    || scopedEventChainDelta.upsertedSuppressionsBefore.length > 0
+    || scopedEventChainDelta.affectedItemFlags.length > 0;
+  const nextConfig = await store.getConfig();
+  const configChanged = JSON.stringify(previousConfig) !== JSON.stringify(nextConfig);
+  const projectsChanged = JSON.stringify(previousProjects) !== JSON.stringify(getProjectsSnapshot());
+  if (!deltaChanged && !configChanged && !projectsChanged) {
+    return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
+  }
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply event chain update",
+      scopedEventChainDelta,
+    });
+  }
   return {
     status: "applied",
     undoData: {
@@ -664,6 +821,7 @@ async function applyEventChainUpdate(
       previousSuppressedItemSnapshots,
       previousProjects,
       previousRulesConfig: previousConfig,
+      scopedEventChainDelta,
     },
     resultNote: uiT(locale, "tool.eventChainOps", { count: applied }),
   };
@@ -708,6 +866,13 @@ async function applyEmailGovernance(
     if (operation.action === "set_ignored") for (const emailId of operation.emailIds) affectedEmailIds.add(emailId);
     if (operation.action === "acknowledge_radar") radarTouched = true;
   }
+  const beforeEmailRows = affectedEmailIds.size > 0 ? await store.emails.bulkGet([...affectedEmailIds]) : [];
+  const beforeIgnored = new Map<string, boolean>();
+  for (const email of beforeEmailRows) if (email !== undefined) beforeIgnored.set(email.id, email.isIgnored);
+  const beforeDismissed = new Set(getDismissedRadarIds());
+  const total = estimateProposalAffectedCount(proposal);
+  let done = 0;
+  const deadline = options.watchdogMs !== undefined && options.watchdogMs > 0 ? Date.now() + options.watchdogMs : null;
   let deltaId: string | null = null;
   if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
     deltaId = await recordProposalDelta({
@@ -721,24 +886,50 @@ async function applyEmailGovernance(
   let applied = 0;
   for (const operation of operations) {
     if (operation.action === "set_ignored") {
-      if (operation.emailIds.length > 0) {
-        await engine.setIgnored({ emailIds: [...operation.emailIds] }, operation.ignored);
-        applied += operation.emailIds.length;
+      for (let index = 0; index < operation.emailIds.length; index += BATCH_APPLY_CHUNK_SIZE) {
+        if (deadline !== null && Date.now() > deadline) throw new Error("Batch apply watchdog timeout");
+        const chunk = operation.emailIds.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
+        await engine.setIgnored({ emailIds: chunk }, operation.ignored);
+        applied += chunk.length;
+        done += chunk.length;
+        options.onProgress?.(Math.min(done, total), total);
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
       continue;
     }
     const ids = [...new Set([...operation.emailIds, ...operation.itemIds])];
-    if (ids.length === 0) continue;
-    if (operation.acknowledged) acknowledgeRadarEntries(ids);
-    else restoreRadarEntries(ids);
+    for (let index = 0; index < ids.length; index += BATCH_APPLY_CHUNK_SIZE) {
+      if (deadline !== null && Date.now() > deadline) throw new Error("Batch apply watchdog timeout");
+      const chunk = ids.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
+      if (operation.acknowledged) acknowledgeRadarEntries(chunk);
+      else restoreRadarEntries(chunk);
+      done += chunk.length;
+      options.onProgress?.(Math.min(done, total), total);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  const afterEmailRows = affectedEmailIds.size > 0 ? await store.emails.bulkGet([...affectedEmailIds]) : [];
+  let ignoredChanged = 0;
+  for (const email of afterEmailRows) {
+    if (email === undefined) continue;
+    if (beforeIgnored.get(email.id) !== email.isIgnored) ignoredChanged += 1;
+  }
+  let radarChanged = false;
+  if (radarTouched) {
+    const afterDismissed = new Set(getDismissedRadarIds());
+    if (afterDismissed.size !== beforeDismissed.size) radarChanged = true;
+    else for (const id of beforeDismissed) if (!afterDismissed.has(id)) { radarChanged = true; break; }
+  }
+  const effective = ignoredChanged + (radarChanged ? 1 : 0);
+  if (effective === 0) {
+    return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
   }
   return {
     status: "applied",
-    undoData: { ...(deltaId !== null ? { deltaId } : {}), applied },
-    resultNote: uiT(locale, "tool.emailGovernanceApplied", { emails: applied }),
+    undoData: { ...(deltaId !== null ? { deltaId } : {}), applied: effective },
+    resultNote: uiT(locale, "tool.emailGovernanceApplied", { emails: effective }),
   };
 }
-
 async function applyProjectManage(
   proposal: ToolProposal,
   locale: LocaleCode,
@@ -748,18 +939,10 @@ async function applyProjectManage(
   const operations = Array.isArray(rawOperations) ? rawOperations.filter((entry): entry is Record<string, unknown> => isRecord(entry)) : [];
   if (operations.length === 0) return { resultNote: uiT(locale, "tool.projectManageEmpty") };
   const previousProjects = getProjectsSnapshot();
+  const previousProjectIds = new Set(previousProjects.map((project) => project.id));
   const previousEventChains = await store.event_chains.toArray();
-  const hasDelete = operations.some((operation) => asString(operation["action"]) === "delete_project");
-  let deltaId: string | null = null;
-  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
-    deltaId = await recordProposalDelta({
-      sessionId: options.sessionId,
-      turnId: options.turnId,
-      label: "Apply project management",
-      captureProjects: true,
-      ...(hasDelete ? { captureEventChains: true } : {}),
-    });
-  }
+  const previousNodes = await store.event_nodes.toArray();
+  const previousSuppressions = await store.listEventChainSuppressions();
   let applied = 0;
   for (const operation of operations) {
     const action = asString(operation["action"]);
@@ -826,18 +1009,68 @@ async function applyProjectManage(
       applied += 1;
     }
   }
+  const afterProjects = getProjectsSnapshot();
+  const createdProjectIds = afterProjects.filter((project) => !previousProjectIds.has(project.id)).map((project) => project.id);
+  const involvedProjectIds = new Set<string>(createdProjectIds);
+  for (const operation of operations) {
+    const projectId = asString(operation["projectId"]).trim();
+    if (projectId.length > 0) involvedProjectIds.add(projectId);
+  }
+  const previousById = new Map(previousProjects.map((project) => [project.id, project] as const));
+  const scopedProjectsBefore = [...involvedProjectIds]
+    .map((projectId) => previousById.get(projectId))
+    .filter((project): project is TrackedProject => project !== undefined);
+  const afterById = new Map(afterProjects.map((project) => [project.id, project] as const));
+  let projectsChanged = afterProjects.length !== previousProjects.length;
+  if (!projectsChanged) {
+    for (const project of previousProjects) {
+      const after = afterById.get(project.id);
+      if (after === undefined || JSON.stringify(project) !== JSON.stringify(after)) { projectsChanged = true; break; }
+    }
+  }
+  const scopedEventChainDelta = computeScopedEventChainInverseDelta(
+    { chains: previousEventChains, nodes: previousNodes, suppressions: previousSuppressions },
+    {
+      chains: await store.event_chains.toArray(),
+      nodes: await store.event_nodes.toArray(),
+      suppressions: await store.listEventChainSuppressions(),
+    },
+  );
+  const deltaChanged = scopedEventChainDelta.createdChainIds.length > 0
+    || scopedEventChainDelta.upsertedChainsBefore.length > 0
+    || scopedEventChainDelta.createdNodeIds.length > 0
+    || scopedEventChainDelta.upsertedNodesBefore.length > 0
+    || scopedEventChainDelta.createdSuppressionIds.length > 0
+    || scopedEventChainDelta.upsertedSuppressionsBefore.length > 0
+    || scopedEventChainDelta.affectedItemFlags.length > 0;
+  if (!projectsChanged && !deltaChanged) {
+    return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
+  }
+  let deltaId: string | null = null;
+  if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
+    deltaId = await recordProposalDelta({
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+      label: "Apply project management",
+      scopedProjectsBefore: scopedProjectsBefore.map(toProjectRow),
+      scopedCreatedProjectIds: createdProjectIds,
+      ...(deltaChanged ? { scopedEventChainDelta } : {}),
+    });
+  }
   return {
     status: "applied",
     undoData: {
       ...(deltaId !== null ? { deltaId } : {}),
       previousProjects,
       previousEventChainsJson: JSON.stringify(previousEventChains),
+      scopedProjectsBefore,
+      scopedCreatedProjectIds: createdProjectIds,
+      scopedEventChainDelta,
       applied,
     },
     resultNote: uiT(locale, "tool.projectManageApplied", { count: applied }),
   };
 }
-
 async function applyWorkspacePreferences(
   proposal: ToolProposal,
   locale: LocaleCode,
@@ -895,6 +1128,9 @@ async function applyWorkspacePreferences(
     await store.config.put({ key: "active", config: nextConfig, updatedAt: Date.now() });
     applied += 1;
   }
+  if (applied === 0) {
+    return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
+  }
   return {
     status: "applied",
     undoData: {
@@ -929,6 +1165,7 @@ async function applyWorkspaceMaintenance(
       });
     }
     const removed = await store.deleteTombstones(emailIds);
+    if (removed === 0) return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
     return {
       status: "applied",
       undoData: { ...(deltaId !== null ? { deltaId } : {}), removed },
@@ -948,6 +1185,7 @@ async function applyWorkspaceMaintenance(
     }
     const before = await store.tombstones.count();
     await store.clearAllTombstones();
+    if (before === 0) return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
     return {
       status: "applied",
       undoData: { ...(deltaId !== null ? { deltaId } : {}), removed: before },
@@ -971,6 +1209,7 @@ async function applyWorkspaceMaintenance(
       });
     }
     await store.setCheckpointPinned(checkpointId, pinned);
+    if (previousPinned === pinned) return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
     return {
       status: "applied",
       undoData: { ...(deltaId !== null ? { deltaId } : {}), checkpointId, previousPinned, pinned },
@@ -1023,7 +1262,17 @@ async function applyWorkspaceMaintenance(
         captureReports: true,
       });
     }
-    await store.reports.bulkDelete(deletedReports.map((report) => report.id));
+    const total = estimateProposalAffectedCount(proposal);
+    let done = 0;
+    const deadline = options.watchdogMs !== undefined && options.watchdogMs > 0 ? Date.now() + options.watchdogMs : null;
+    for (let index = 0; index < deletedReports.length; index += BATCH_APPLY_CHUNK_SIZE) {
+      if (deadline !== null && Date.now() > deadline) throw new Error("Batch apply watchdog timeout");
+      const chunk = deletedReports.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
+      await store.reports.bulkDelete(chunk.map((report) => report.id));
+      done += chunk.length;
+      options.onProgress?.(Math.min(done, total), total);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
     if (clearLastReportCheckpoint) writeLastReportTs(0);
     return {
       status: "applied",
@@ -1293,32 +1542,45 @@ async function applyLockedEdits(
       captureProjects: true,
     });
   }
+  const total = estimateProposalAffectedCount(proposal);
+  const deadline = options.watchdogMs !== undefined && options.watchdogMs > 0 ? Date.now() + options.watchdogMs : null;
   let applied = 0;
-  for (const item of sanitized.items) {
-    if (item.targetType === "email") {
-      if (item.mode === "unlock") {
-        await releaseEmailLockedModification(store, item.emailId);
-        applied += 1;
+  let done = 0;
+  for (let chunkStart = 0; chunkStart < sanitized.items.length; chunkStart += BATCH_APPLY_CHUNK_SIZE) {
+    if (deadline !== null && Date.now() > deadline) throw new Error("Batch apply watchdog timeout");
+    const chunk = sanitized.items.slice(chunkStart, chunkStart + BATCH_APPLY_CHUNK_SIZE);
+    for (const item of chunk) {
+      if (item.targetType === "email") {
+        if (item.mode === "unlock") {
+          await releaseEmailLockedModification(store, item.emailId);
+          applied += 1;
+          continue;
+        }
+        const existing = getEmailOverride(item.emailId);
+        const changes: EmailLockedModificationChanges = {};
+        if (item.ruleId !== undefined) changes.ruleId = item.ruleId;
+        if (item.extraTags !== undefined) changes.extraTags = sanitizeEmailTags(item.extraTags, { reservedKeys: item.ruleId !== null && item.ruleId !== undefined ? [item.ruleId] : [] });
+        if (item.priority !== undefined) changes.priority = item.priority;
+        if (item.title !== undefined) changes.title = item.title;
+        if (item.summary !== undefined) changes.summary = item.summary;
+        if (item.fields !== undefined) changes.fields = { ...(existing?.fields ?? {}), ...item.fields };
+        const result = await applyEmailLockedModification(store, item.emailId, changes);
+        if (result !== null) applied += 1;
         continue;
       }
-      const existing = getEmailOverride(item.emailId);
-      const changes: EmailLockedModificationChanges = {};
-      if (item.ruleId !== undefined) changes.ruleId = item.ruleId;
-      if (item.extraTags !== undefined) changes.extraTags = sanitizeEmailTags(item.extraTags, { reservedKeys: item.ruleId !== null && item.ruleId !== undefined ? [item.ruleId] : [] });
-      if (item.priority !== undefined) changes.priority = item.priority;
-      if (item.title !== undefined) changes.title = item.title;
-      if (item.summary !== undefined) changes.summary = item.summary;
-      if (item.fields !== undefined) changes.fields = { ...(existing?.fields ?? {}), ...item.fields };
-      const result = await applyEmailLockedModification(store, item.emailId, changes);
-      if (result !== null) applied += 1;
-      continue;
+      if (item.mode === "unlock") {
+        projectActions.unlockCell(item.projectId, item.rowId, item.colKey);
+      } else {
+        projectActions.lockCell(item.projectId, item.rowId, item.colKey, item.value);
+      }
+      applied += 1;
     }
-    if (item.mode === "unlock") {
-      projectActions.unlockCell(item.projectId, item.rowId, item.colKey);
-    } else {
-      projectActions.lockCell(item.projectId, item.rowId, item.colKey, item.value);
-    }
-    applied += 1;
+    done += chunk.length;
+    options.onProgress?.(Math.min(done, total), total);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  if (applied === 0) {
+    return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
   }
   return {
     status: "applied",
@@ -1424,25 +1686,33 @@ export async function applyProposal(
       }
       patch(result);
     } else if (proposal.tool === "organize_project_table") {
+      const tableResult = applyProjectTable(proposal, locale);
+      patch(tableResult);
       if (canRecord) {
+        const previous = tableResult.undoData?.["previousProject"];
+        const createdId = asString(tableResult.undoData?.["createdProjectId"]);
         await recordProposalDelta({
           sessionId: sessionId as string,
           turnId: turnId as string,
           label: "Update project table",
-          captureProjects: true,
+          scopedProjectsBefore: isRecord(previous) ? [toProjectRow(previous as unknown as TrackedProject)] : [],
+          scopedCreatedProjectIds: createdId.length > 0 ? [createdId] : [],
         });
       }
-      patch(applyProjectTable(proposal));
     } else if (proposal.tool === "write_memory") {
+      const memoryResult = applyMemory(proposal);
+      patch(memoryResult);
       if (canRecord) {
+        const previous = memoryResult.undoData?.["previousNote"];
+        const noteId = asString(memoryResult.undoData?.["noteId"]);
         await recordProposalDelta({
           sessionId: sessionId as string,
           turnId: turnId as string,
           label: "Save memory note",
-          captureMemories: true,
+          scopedMemoriesBefore: isRecord(previous) ? [previous] : [],
+          scopedCreatedMemoryIds: isRecord(previous) ? [] : (noteId.length > 0 ? [noteId] : []),
         });
       }
-      patch(applyMemory(proposal));
     } else if (proposal.tool === "propose_local_cleanup") {
       patch(await applyCleanup(proposal, locale, options));
     }
@@ -1461,6 +1731,7 @@ export async function applyToolProposal(
   selectedOpIndices: readonly number[] = [],
   rerun?: RulePatchRerunSelection,
   locale: LocaleCode = "en-US",
+  opts?: BatchApplyOptions,
 ): Promise<void> {
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null) return;
@@ -1469,10 +1740,12 @@ export async function applyToolProposal(
     turnId,
     selectedOpIndices,
     ...(rerun !== undefined ? { rerun } : {}),
+    ...(opts?.onProgress !== undefined ? { onProgress: opts.onProgress } : {}),
+    ...(opts?.watchdogMs !== undefined ? { watchdogMs: opts.watchdogMs } : {}),
   });
 }
 
-export async function undoToolProposal(sessionId: string, turnId: string, proposalId: string): Promise<void> {
+export async function undoToolProposal(sessionId: string, turnId: string, proposalId: string, opts?: BatchApplyOptions): Promise<void> {
   const proposal = findProposal(sessionId, turnId, proposalId);
   if (proposal === null || proposal.status !== "applied") return;
   try {
@@ -1492,11 +1765,21 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       const chainsJson = asString(proposal.undoData?.["previousEventChainsJson"]);
       const nodesJson = asString(proposal.undoData?.["previousEventNodesJson"]);
       const suppressionsJson = asString(proposal.undoData?.["previousEventChainSuppressionsJson"]);
-      if (chainsJson.length > 0 && nodesJson.length > 0) {
-        const chains = JSON.parse(chainsJson) as EventChainRecord[];
-        const nodes = JSON.parse(nodesJson) as EventNodeRecord[];
-        const suppressions = suppressionsJson.length > 0 ? JSON.parse(suppressionsJson) as EventChainSuppressionRecord[] : undefined;
-        await store.replaceAllEventChainsAndNodes(chains, nodes, suppressions);
+      const scopedRaw = proposal.undoData?.["scopedEventChainDelta"];
+      if (isRecord(scopedRaw)) {
+        await store.applyScopedEventChainDelta(scopedRaw as unknown as ScopedEventChainInverseDelta);
+      } else if (chainsJson.length > 0 && nodesJson.length > 0) {
+        const targetChains = JSON.parse(chainsJson) as EventChainRecord[];
+        const targetNodes = JSON.parse(nodesJson) as EventNodeRecord[];
+        const targetSuppressions = suppressionsJson.length > 0 ? JSON.parse(suppressionsJson) as EventChainSuppressionRecord[] : [];
+        const currentChains = await store.event_chains.toArray();
+        const currentNodes = await store.event_nodes.toArray();
+        const currentSuppressions = await store.listEventChainSuppressions();
+        const fallbackDelta = computeScopedEventChainInverseDelta(
+          { chains: targetChains, nodes: targetNodes, suppressions: targetSuppressions },
+          { chains: currentChains, nodes: currentNodes, suppressions: currentSuppressions },
+        );
+        await store.applyScopedEventChainDelta(fallbackDelta);
         const snapshotsRaw = proposal.undoData?.["previousSuppressedItemSnapshots"];
         const capturedTrue = new Set<string>();
         if (Array.isArray(snapshotsRaw)) {
@@ -1505,8 +1788,8 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
           }
         }
         const restoredEmailIds = new Set<string>();
-        for (const chain of chains) for (const emailId of chain.boundEmailIds) restoredEmailIds.add(emailId);
-        for (const node of nodes) if (node.emailId !== null) restoredEmailIds.add(node.emailId);
+        for (const chain of targetChains) for (const emailId of chain.boundEmailIds) restoredEmailIds.add(emailId);
+        for (const node of targetNodes) if (node.emailId !== null) restoredEmailIds.add(node.emailId);
         if (restoredEmailIds.size > 0) {
           const items = await store.items.where("emailId").anyOf([...restoredEmailIds]).toArray();
           const toPut: ExtractedItem[] = [];
@@ -1639,6 +1922,8 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       if (deltaId.length > 0) await store.deleteChatDeltas([deltaId]);
     }
     patchProposal(sessionId, turnId, proposalId, { status: "undone" });
+    const total = estimateProposalAffectedCount(proposal);
+    opts?.onProgress?.(total, total);
   } catch {
     return;
   }

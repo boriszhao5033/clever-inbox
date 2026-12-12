@@ -5,6 +5,10 @@ import App from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { DETECTED_BROWSER_LOCALE, isHarnessActive, queries, store } from "./services/runtime";
 import { hydrateDataRepairCheckpoint, isDataRepairRunning } from "./services/dataRepairEngine";
+import { hydrateChatStoreFromDb } from "./state/chatStore";
+import { hydrateProjectsFromDb } from "./state/projectStore";
+import { hydrateManualOverridesFromDb } from "./state/manualOverrideStore";
+import { healWorkspaceOrphanReferences } from "./services/orphanSelfHealService";
 
 function StartupError({ locale, message }: { locale: LocaleCode; message: string }): JSX.Element {
   const isZh = locale.toLowerCase().startsWith("zh");
@@ -46,8 +50,22 @@ export async function mountApp(container: HTMLElement): Promise<Root> {
       const { hydrateDevHarnessIfRequested } = await import("./services/devHarnessClient");
       await hydrateDevHarnessIfRequested(store);
     }
+    try {
+      await Promise.all([
+        hydrateChatStoreFromDb(store),
+        hydrateProjectsFromDb(store),
+        hydrateManualOverridesFromDb(store),
+      ]);
+    } catch {
+      /* local migration failures must never block startup */
+    }
     await queries.getConfig();
     await store.migratePromptPolicies();
+    try {
+      await healWorkspaceOrphanReferences(store);
+    } catch {
+      /* orphan reference healing must never block startup */
+    }
     if (!isDataRepairRunning()) {
       try {
         await hydrateDataRepairCheckpoint(store);
