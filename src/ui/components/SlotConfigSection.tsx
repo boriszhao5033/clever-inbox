@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type SlotName } from "../../index";
 import { ALL_SLOTS } from "../services/keyFile";
@@ -28,8 +29,9 @@ function blankDrafts(): Record<SlotName, SlotDraft> {
 }
 
 export function SlotConfigSection({ locale }: SlotConfigSectionProps) {
-  const keys = useLiveQuery(() => queries.listNamedKeys(), []);
-  const masked = useLiveQuery(() => queries.listMaskedSlots(), []);
+  const refreshEpoch = useWorkspaceRefreshEpoch();
+  const keys = useLiveQuery(() => queries.listNamedKeys(), [refreshEpoch]);
+  const masked = useLiveQuery(() => queries.listMaskedSlots(), [refreshEpoch]);
   const [drafts, setDrafts] = useState<Record<SlotName, SlotDraft>>(blankDrafts);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -79,6 +81,7 @@ export function SlotConfigSection({ locale }: SlotConfigSectionProps) {
       model: draft.model,
       ...(reuse ? { usePrimarySlot: true } : {}),
     });
+    await forceRefreshWorkspace();
     setNotice({ slot, kind: "saved" });
     return true;
   }

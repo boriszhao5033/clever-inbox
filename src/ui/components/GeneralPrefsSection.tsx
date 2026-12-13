@@ -5,6 +5,7 @@ import { queries, updateGlobalPreferences } from "../services/runtime";
 import { AccentColorPickerCard } from "./AccentColorPickerCard";
 import { TimezonePicker } from "./TimezonePicker";
 import { uiActions, useUiState, type UiTheme } from "../state/uiStore";
+import { useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface GeneralPrefsSectionProps {
   locale: LocaleCode;
@@ -40,7 +41,8 @@ function localeLabel(code: string): string {
 }
 
 export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
-  const config = useLiveQuery(() => queries.getConfig(), []);
+  const refreshEpoch = useWorkspaceRefreshEpoch();
+  const config = useLiveQuery(() => queries.getConfig(), [refreshEpoch]);
   const uiState = useUiState();
   const uiLocale = config?.global.ui_locale ?? locale;
   const [outputLanguage, setOutputLanguage] = useState("");
@@ -54,12 +56,12 @@ export function GeneralPrefsSection({ locale }: GeneralPrefsSectionProps) {
   const blockedSenders = config?.global.blocked_senders ?? [];
 
   useEffect(() => {
-    if (config === undefined || initialized.current) return;
+    if (config === undefined) return;
     initialized.current = true;
     setOutputLanguage(config.global.output_language);
     setTimezone(config.global.timezone);
     setMaxTagsInput(String(config.global.max_tags_per_email ?? 25));
-  }, [config]);
+  }, [config?.global.output_language, config?.global.timezone, config?.global.max_tags_per_email]);
 
   async function persist(changes: Partial<GlobalConfig>): Promise<void> {
     setBusy(true);

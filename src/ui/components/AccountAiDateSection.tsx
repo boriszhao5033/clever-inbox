@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { uiT, type LocaleCode, type MailAccountInfo } from "../../index";
 import { setAccountAiMinDate, useAccountAiMinDates } from "../services/runtimeSupport";
 import { listAvailableAccounts } from "../services/runtime";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface AccountAiDateSectionProps {
   locale: LocaleCode;
@@ -13,6 +14,7 @@ const LABEL = "text-[11px] font-medium uppercase tracking-wide text-[var(--ci-te
 
 export function AccountAiDateSection({ locale }: AccountAiDateSectionProps) {
   const dates = useAccountAiMinDates();
+  const refreshEpoch = useWorkspaceRefreshEpoch();
   const [accounts, setAccounts] = useState<readonly MailAccountInfo[]>([]);
 
   useEffect(() => {
@@ -21,7 +23,7 @@ export function AccountAiDateSection({ locale }: AccountAiDateSectionProps) {
       .then((list) => { if (active) setAccounts(list); })
       .catch(() => { if (active) setAccounts([]); });
     return () => { active = false; };
-  }, []);
+  }, [refreshEpoch]);
 
   return (
     <section className="ci-card overflow-hidden">
@@ -40,11 +42,11 @@ export function AccountAiDateSection({ locale }: AccountAiDateSectionProps) {
                 type="date"
                 value={dates[account.id] ?? ""}
                 aria-label={`${uiT(locale, "settings.aiDates.label")}: ${account.name || account.id}`}
-                onChange={(event) => setAccountAiMinDate(account.id, event.target.value.length > 0 ? event.target.value : null)}
+                onChange={(event) => { setAccountAiMinDate(account.id, event.target.value.length > 0 ? event.target.value : null); void forceRefreshWorkspace(); }}
                 className={FIELD}
               />
             </label>
-            <button type="button" onClick={() => setAccountAiMinDate(account.id, null)} className={BUTTON}>{uiT(locale, "settings.aiDates.clear")}</button>
+            <button type="button" onClick={() => { setAccountAiMinDate(account.id, null); void forceRefreshWorkspace(); }} className={BUTTON}>{uiT(locale, "settings.aiDates.clear")}</button>
           </div>
         ))}
       </div>

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 export const RADAR_DISMISSED_KEY = "ci.radar.dismissed";
+export const HOME_RADAR_DEFAULT_CAPACITY = 6;
 
 function sanitizeIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -29,7 +30,10 @@ function readDismissed(): string[] {
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
-let dismissed: readonly string[] = readDismissed();
+const displayListeners = new Set<Listener>();
+let dismissed: readonly string[] = Object.freeze(readDismissed());
+let currentlyDisplayedRadarIds: readonly string[] = Object.freeze([]);
+let currentlyDisplayedRadarCapacity = HOME_RADAR_DEFAULT_CAPACITY;
 
 function persist(): void {
   try {
@@ -44,10 +48,12 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
+function emitDisplay(): void {
+  for (const listener of displayListeners) listener();
+}
+
 function commit(next: readonly string[]): void {
-  const normalized = sanitizeIds(next);
-  if (normalized.length === dismissed.length && normalized.every((id, index) => id === dismissed[index])) return;
-  dismissed = normalized;
+  dismissed = Object.freeze(sanitizeIds(next));
   persist();
   emit();
 }
@@ -56,6 +62,13 @@ function subscribe(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+function subscribeDisplay(listener: Listener): () => void {
+  displayListeners.add(listener);
+  return () => {
+    displayListeners.delete(listener);
   };
 }
 
@@ -82,10 +95,44 @@ export function clearDismissedRadarItems(): void {
 }
 
 export function reloadRadarDismissedFromStorage(): void {
-  dismissed = readDismissed();
-  emit();
+  const next = sanitizeIds(readDismissed());
+  const changed = next.length !== dismissed.length || next.some((id, index) => id !== dismissed[index]);
+  dismissed = Object.freeze(next);
+  if (changed) emit();
 }
 
 export function useDismissedRadarIds(): readonly string[] {
   return useSyncExternalStore(subscribe, getDismissedRadarIds, getDismissedRadarIds);
+}
+
+export function getCurrentlyDisplayedRadarIds(): readonly string[] {
+  return currentlyDisplayedRadarIds;
+}
+
+export function getCurrentlyDisplayedRadarCapacity(): number {
+  return currentlyDisplayedRadarCapacity;
+}
+
+export function setCurrentlyDisplayedRadarIds(ids: readonly string[], capacity?: number): void {
+  currentlyDisplayedRadarIds = Object.freeze(sanitizeIds(ids));
+  if (capacity !== undefined && Number.isFinite(capacity) && capacity >= 0) {
+    currentlyDisplayedRadarCapacity = Math.floor(capacity);
+  }
+  emitDisplay();
+}
+
+export function clearCurrentlyDisplayedRadarIds(): void {
+  currentlyDisplayedRadarIds = Object.freeze([]);
+  emitDisplay();
+}
+
+export function useCurrentlyDisplayedRadarIds(): readonly string[] {
+  return useSyncExternalStore(subscribeDisplay, getCurrentlyDisplayedRadarIds, getCurrentlyDisplayedRadarIds);
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (event: StorageEvent): void => {
+    if (event.key !== RADAR_DISMISSED_KEY) return;
+    reloadRadarDismissedFromStorage();
+  });
 }

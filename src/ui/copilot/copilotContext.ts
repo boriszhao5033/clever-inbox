@@ -8,7 +8,7 @@ import { buildChatMemoryCatalog, getMemorySnapshot } from "../state/memoryStore"
 import { getUiSnapshot, type ViewportContext } from "../state/uiStore";
 import { getProjectsSnapshot, type TrackedProject } from "../state/projectStore";
 import { getOverridesSnapshot, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
-import { getDismissedRadarIds } from "../state/radarStore";
+import { getCurrentlyDisplayedRadarCapacity, getDismissedRadarIds } from "../state/radarStore";
 import { selectActiveRadarCards } from "../services/radarSelector";
 import { resolveCurrentFilteredEmails } from "../services/currentFilterResolver";
 import { buildCopilotToolProtocolSection } from "./copilotToolSpecs";
@@ -386,7 +386,7 @@ export async function buildLiveScreenDigest(locale?: LocaleCode): Promise<string
     eventChains: chains,
     eventNodes: nodes,
     nowMs: Date.now(),
-    limit: 25,
+    limit: Math.max(25, getCurrentlyDisplayedRadarCapacity()),
   });
   const activeRadarCards: LiveRadarCard[] = radar.map((entry) => ({
     itemId: entry.itemId,

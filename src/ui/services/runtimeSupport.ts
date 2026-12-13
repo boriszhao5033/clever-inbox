@@ -1,4 +1,4 @@
-﻿import { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { tokenActions } from "../state/tokenStore";
 import { handleDemoFetch, isDemoEndpoint } from "./demoResponder";
 import { createGovernedFetch, estimateBilingualTokens, recordGovernorTokenUsage, setRateGovernorHeartbeat } from "./llmRateGovernor";
@@ -399,6 +399,10 @@ export function getAccountAiMinTimestamps(): Record<string, number> {
 }
 export function useAccountAiMinDates(): Record<string, string> {
   return useSyncExternalStore(subscribeAccountDates, getHookSnapshot, getHookSnapshot);
+}
+export function reloadAccountAiMinDatesFromStorage(): void {
+  hookSnapshot = readAccountDates();
+  for (const listener of accountDateListeners) listener();
 }
 
 let cleanupEpoch = 0;

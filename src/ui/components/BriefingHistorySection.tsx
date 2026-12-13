@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { uiT, type LocaleCode, type StoredReport, type UiKey } from "../../index";
 import { clearSavedReportCheckpointTs, getSavedReportCheckpointTs, saveReportCheckpointTs } from "../services/runtimeSupport";
 import { store } from "../services/runtime";
@@ -8,7 +8,7 @@ import { createBriefingTagResolver } from "./briefingTagColorResolver";
 import { ActionUndoToast, ConfirmDeleteModal, type BatchProgress } from "./ActionFeedbackOverlay";
 import { useProjectState } from "../state/projectStore";
 import { resolveIsDarkTheme, useUiState } from "../state/uiStore";
-import { useWorkspaceLiveData } from "../state/workspaceLiveStore";
+import { forceRefreshWorkspace, useWorkspaceLiveData } from "../state/workspaceLiveStore";
 
 export interface BriefingHistorySectionProps {
   locale: LocaleCode;
@@ -92,6 +92,7 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
     setPending(null);
     setExpandedId(null);
     setUndoState({ reports: [...targets], previousCheckpoint });
+    await forceRefreshWorkspace();
     setNote(uiT(locale, "briefing.historyDeleted", { count: targets.length }));
   }
 
@@ -102,6 +103,7 @@ export function BriefingHistorySection({ locale, reports }: BriefingHistorySecti
     else clearSavedReportCheckpointTs();
     setUndoState(null);
     setNote(null);
+    await forceRefreshWorkspace();
   }
 
   function requestDelete(targets: readonly StoredReport[]): void {

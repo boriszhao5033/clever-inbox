@@ -153,6 +153,37 @@ function subscribe(listener: Listener): () => void {
 export function getUiSnapshot(): UiState {
   return state;
 }
+export function reloadUiPrefsFromStorage(): void {
+  const theme = readTheme();
+  const accentColor = readAccentColor();
+  const bootstrapPrompt = readBootstrapPrompt();
+  const autoReportOnStartup = readAutoReport();
+  const autoApproveLockedEdits = readAutoApproveLockedEdits();
+  const ignoredDisplayMode = readIgnoredMode();
+  const onboardingCompleted = readOnboardingCompleted();
+  applyTheme(theme, accentColor);
+  if (
+    state.theme === theme
+    && state.accentColor === accentColor
+    && state.bootstrapPrompt === bootstrapPrompt
+    && state.autoReportOnStartup === autoReportOnStartup
+    && state.autoApproveLockedEdits === autoApproveLockedEdits
+    && state.ignoredDisplayMode === ignoredDisplayMode
+    && state.onboardingCompleted === onboardingCompleted
+  ) {
+    return;
+  }
+  commit({
+    ...state,
+    theme,
+    accentColor,
+    bootstrapPrompt,
+    autoReportOnStartup,
+    autoApproveLockedEdits,
+    ignoredDisplayMode,
+    onboardingCompleted,
+  });
+}
 function commit(next: UiState): void {
   state = next;
   emit();

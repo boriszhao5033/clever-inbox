@@ -392,8 +392,11 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
     });
     const ackPreview = ackEntries.map(toPreview);
     const keepPreview = keepEntries.map(toPreview);
-    const emailIds = uniqueStrings(ackPreview.map((entry) => entry.emailId));
-    const itemIds = uniqueStrings(ackPreview.map((entry) => entry.itemId));
+    const planEmailIds = listOf(plan["acknowledgeEmailIds"]).map((entry) => textOf(entry)).filter((id) => id.length > 0);
+    const planItemIds = listOf(plan["acknowledgeItemIds"]).map((entry) => textOf(entry)).filter((id) => id.length > 0);
+    const emailIds = planEmailIds.length > 0 ? uniqueStrings(planEmailIds) : uniqueStrings(ackPreview.map((entry) => entry.emailId));
+    const itemIds = planItemIds.length > 0 ? uniqueStrings(planItemIds) : uniqueStrings(ackPreview.map((entry) => entry.itemId));
+    const acknowledgeCount = numberOf(plan["acknowledgeCount"]) || ackPreview.length;
     const currentOps = listOf(payload["operations"]).map(recordOf);
     const radarIndex = currentOps.findIndex((operation) => textOf(operation["action"]) === "acknowledge_radar");
     if (radarIndex < 0) return;
@@ -405,7 +408,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
       keptPreview: keepPreview,
       targetRadarKeys: uniqueStrings([...emailIds, ...itemIds]),
       radarScope: scope,
-      radarReminderCount: ackPreview.length,
+      radarReminderCount: acknowledgeCount,
     } : operation);
     const allEmailIds = new Set<string>();
     const allItemIds = new Set<string>();
@@ -422,6 +425,7 @@ export function ToolConfirmCard({ locale, proposal, sessionId, turnId, onConfirm
         itemCount: allItemIds.size,
         acknowledgedPreview: ackPreview,
         keptPreview: keepPreview,
+        targetRadarKeys: uniqueStrings([...emailIds, ...itemIds]),
       },
     });
   }

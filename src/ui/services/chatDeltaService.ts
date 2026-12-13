@@ -1,4 +1,4 @@
-﻿import {
+import {
   RulesConfigSchema,
   bumpRunEpoch,
   type ChatDeltaEmailChunkRecord,
@@ -30,6 +30,7 @@ import { getDismissedRadarIds, replaceDismissedRadarIds } from "../state/radarSt
 import { invalidateEmailIndex } from "./emailLookupIndex";
 import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
 import { store as runtimeStore, stopAndDrainActiveJob } from "./runtime";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 import { normalizeEventChainRecords } from "./eventChainService";
 import { getAccountAiMinDates, replaceAccountAiMinDates } from "./runtimeSupport";
 
@@ -708,6 +709,7 @@ async function runRollback(
   if (policyRestored && typeof window !== "undefined") {
     window.dispatchEvent(new Event("ci:prompt-policy-updated"));
   }
+  await forceRefreshWorkspace();
   return { removedTurns: preview.removedTurnIds.length, revertedDeltas: matching.length, restoredEmails };
 }
 
@@ -727,6 +729,7 @@ export function rollbackChatToBeforeTurn(
 export async function deleteChatSessionWithDeltas(sessionId: string, targetStore?: CleverInboxStore): Promise<void> {
   await resolveStore(targetStore).clearSessionChatDeltas(sessionId);
   chatActions.deleteSession(sessionId);
+  await forceRefreshWorkspace();
 }
 
 export async function captureUiDataRepairSnapshot(
@@ -915,6 +918,7 @@ export async function undoLastUiDataRepair(targetStore?: CleverInboxStore): Prom
   const restored = await applyDelta(store, delta);
   await store.deleteChatDeltas([UI_DATA_REPAIR_DELTA_ID]);
   invalidateEmailIndex(store);
+  await forceRefreshWorkspace();
   return restored;
 }
 
@@ -927,6 +931,7 @@ export async function revertChatDeltaById(deltaId: string, targetStore?: CleverI
   const restored = await applyDelta(store, delta);
   await store.deleteChatDeltas([deltaId]);
   invalidateEmailIndex(store);
+  await forceRefreshWorkspace();
   return restored;
 }
 

@@ -12,7 +12,7 @@ import { getTokenSnapshot, tokenActions } from "../state/tokenStore";
 import { buildScopedBackgroundMemory } from "../state/memoryStore";
 import { monitoredFetch } from "./runtimeSupport";
 import { getAccountAiMinTimestamps, getSavedReportCheckpointTs, saveReportCheckpointTs } from "./runtimeSupport";
-import { refreshWorkspaceLiveStore } from "../state/workspaceLiveStore";
+import { forceRefreshWorkspace, refreshWorkspaceLiveStore } from "../state/workspaceLiveStore";
 import { WindowedAdapter } from "./windowedAdapter";
 import { createPipelineFetch } from "./aiPipelineBridge";
 import { createPipelineEngine } from "./pipelineEngine";
@@ -302,6 +302,7 @@ async function runJob(kind: JobKind, operation: () => Promise<unknown>): Promise
       return false;
     } finally {
       if (activeController === controller) { activeController = null; clearJobTimeout(); clearProgressFlush(); }
+      await forceRefreshWorkspace();
     }
   })();
   activeJobPromises.add(task);
@@ -412,6 +413,7 @@ export async function updateGlobalPreferences(changes: Partial<GlobalConfig>, su
   if (changes.output_language !== undefined && typeof window !== "undefined") {
     window.dispatchEvent(new Event("ci:prompt-policy-updated"));
   }
+  await forceRefreshWorkspace();
   return result.newConfig;
 }
 export function useJobState(): JobState {
@@ -485,7 +487,7 @@ async function runReportJobBody(params: GenerateReportParams): Promise<StoredRep
     if (report.checkpointEligible || (params.timeScope.mode === "since_last_report" && params.filters === undefined)) {
       saveReportCheckpointTs(report.coveredToTs);
     }
-    try { await refreshWorkspaceLiveStore(); } catch { /* workspace snapshot refresh is best-effort */ }
+    try { await forceRefreshWorkspace(); } catch { /* workspace snapshot refresh is best-effort */ }
     setJobState({ running: false, jobKind: null, phaseKey: "status.syncDone", cancelled: false, errorMessage: null, streamingBriefingMarkdown: null });
     return report;
   } catch (error) {

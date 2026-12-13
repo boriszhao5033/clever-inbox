@@ -8,6 +8,7 @@ import {
 import { resolveStructured } from "./bodyBackfillService";
 import { evaluateIgnoreGate } from "./ignoreGate";
 import { getCleanupEpoch, getLlmSuccessCount } from "./runtimeSupport";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 import {
   adapter, beginJob, DETECTED_BROWSER_LOCALE, engine, formatCoreError, getJobState,
   handleFinalizingStage, handleProgress, isCleanupRunning, releaseJobController, setJobState, store, trackActiveJobPromise,
@@ -329,6 +330,7 @@ async function forceReprocessEmailsBody(
       errorMessage,
     });
   }
+  await forceRefreshWorkspace();
   return { ok: failedIds.length === 0, processedIds, failedIds, errorMessage };
 }
 

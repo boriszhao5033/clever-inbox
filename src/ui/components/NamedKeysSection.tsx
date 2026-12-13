@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode } from "../../index";
 import { queries, store } from "../services/runtime";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface NamedKeysSectionProps {
   locale: LocaleCode;
@@ -15,7 +16,8 @@ const smallButtonClass = "ci-btn ci-btn-xs";
 const primaryButtonClass = "ci-btn ci-btn-primary ci-btn-sm";
 
 export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
-  const keys = useLiveQuery(() => queries.listNamedKeys(), []);
+  const refreshEpoch = useWorkspaceRefreshEpoch();
+  const keys = useLiveQuery(() => queries.listNamedKeys(), [refreshEpoch]);
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -33,6 +35,7 @@ export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
       return;
     }
     await store.saveNamedKey({ name: name.trim(), baseUrl: baseUrl.trim(), apiKey });
+    await forceRefreshWorkspace();
     setName("");
     setBaseUrl("");
     setApiKey("");
@@ -52,6 +55,7 @@ export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
       return;
     }
     await store.saveNamedKey({ id, name: nameValue, baseUrl: urlValue, apiKey: editSecret });
+    await forceRefreshWorkspace();
     setEditSecret("");
     setEditingId(null);
     setEditError(false);
@@ -60,6 +64,7 @@ export function NamedKeysSection({ locale }: NamedKeysSectionProps) {
 
   async function confirmDelete(id: string): Promise<void> {
     await store.deleteNamedKey(id);
+    await forceRefreshWorkspace();
     setPendingDelete(null);
     if (editingId === id) setEditingId(null);
     setStatus("saved");

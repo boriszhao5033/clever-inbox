@@ -1,4 +1,5 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   CANONICAL_EVENT_STAGES,
   defaultStageLabel,
@@ -34,6 +35,7 @@ import {
 import { store } from "../services/runtime";
 import type { TrackedProject } from "../state/projectStore";
 import { uiActions } from "../state/uiStore";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 import { EventChainStatusBadge } from "./EventChainStatusBadge";
 import { EventChainManageModal } from "./EventChainManageModal";
 import { ActionUndoToast, ConfirmDeleteModal, type BatchProgress } from "./ActionFeedbackOverlay";
@@ -347,6 +349,47 @@ export function EventChainListPanel({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadGateRef = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshedDone, setRefreshedDone] = useState(false);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (refreshTimerRef.current !== null) {
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const valid = new Set<string>();
+    for (const chain of chains) valid.add(chain.id);
+    for (const chain of archivedChains) valid.add(chain.id);
+    setSelectedIds((previous) => {
+      const next = previous.filter((id) => valid.has(id));
+      return next.length === previous.length ? previous : next;
+    });
+    setDeleteConfirmIds((previous) => {
+      if (previous === null) return previous;
+      const next = previous.filter((id) => valid.has(id));
+      if (next.length === 0) return null;
+      return next.length === previous.length ? previous : next;
+    });
+  }, [chains, archivedChains]);
+
+  function handleRefresh(): void {
+    if (refreshing) return;
+    setRefreshedDone(false);
+    setRefreshing(true);
+    void forceRefreshWorkspace({ broadcast: false, source: "manual" }).finally(() => {
+      setRefreshing(false);
+      setRefreshedDone(true);
+      if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => {
+        refreshTimerRef.current = null;
+        setRefreshedDone(false);
+      }, 1200);
+    });
+  }
 
   const archivedList = sortPartitionedChains(archivedChains, sortMode);
   const sourceChains = showArchived ? archivedList : chains;
@@ -583,6 +626,16 @@ export function EventChainListPanel({
             onClick={() => setNodeTimeOrder((value) => value === "asc" ? "desc" : "asc")}
           >
             {uiT(locale, nodeTimeOrder === "asc" ? "chains.nodeTimeOrderAsc" : "chains.nodeTimeOrderDesc")}
+          </button>
+          <button
+            type="button"
+            data-testid="projects-refresh-view-btn"
+            title={uiT(locale, "top.refreshViewHint")}
+            aria-label={uiT(locale, "top.refreshViewHint")}
+            className={BUTTON}
+            onClick={handleRefresh}
+          >
+            {refreshedDone ? "✓" : <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />}
           </button>
         </div>
         {batchMode && !showArchived ? (

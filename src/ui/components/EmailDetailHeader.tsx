@@ -3,6 +3,7 @@ import { CircleStop, Loader, RotateCcw } from "lucide-react";
 import { uiT, type EmailTranslationDisplayMode, type LocaleCode, type StoredEmail } from "../../index";
 import { engine, forceReprocessEmail, stopActiveJob, useJobState } from "../services/runtime";
 import { formatMessageDate } from "./emailDetailHelpers";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 
 export type DetailTab = "cleaned" | "raw";
 
@@ -59,6 +60,7 @@ export function EmailDetailHeader({ email, locale, tab, onTabChange, onOpenClien
   async function toggleIgnore(): Promise<void> {
     try {
       await engine.setIgnored({ emailIds: [email.id] }, !email.isIgnored);
+      await forceRefreshWorkspace();
     } catch {
       return;
     }

@@ -116,4 +116,7 @@ export const uiShellEn = {
 
   "top.usageBadge": "Today {used}",
   "top.usageBadgeTitle": "Today used {used} of {limit}",
+  "top.refreshView": "Refresh",
+  "top.refreshViewDone": "✓ Refreshed",
+  "top.refreshViewHint": "Refresh current view and all lists (reloads local data only; does not fetch new mail online or use quota)",
 } as const;

@@ -6,6 +6,7 @@ import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
 import { engine, queries, store, stopAndDrainActiveJob } from "./runtime";
 import { normalizeEventChainRecords } from "./eventChainService";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 
 const IMPORT_EVENT = "ci:workspace-imported";
 const INVALID_PROFILE = "INVALID_WORKSPACE_PROFILE";
@@ -116,6 +117,7 @@ export async function importWorkspaceProfileJson(rawText: string): Promise<void>
   const projects = parsed["projects"];
   if (Array.isArray(projects)) projectActions.replaceAllProjects(projects);
   await Promise.all([flushProjectPersistence(), flushOverridePersistence()]);
+  await forceRefreshWorkspace();
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
     window.dispatchEvent(new Event(IMPORT_EVENT));
     window.dispatchEvent(new Event("ci:prompt-policy-updated"));

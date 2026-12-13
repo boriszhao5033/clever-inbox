@@ -21,6 +21,7 @@ import {
   syncOutdatedPromptPoliciesToDefault,
 } from "../services/promptPolicyStore";
 import { uiActions, useUiState } from "../state/uiStore";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface PromptPolicySectionProps {
   locale: LocaleCode;
@@ -66,6 +67,7 @@ function emptyDrafts(policies: Record<PromptStageId, PromptPolicyRecord>): Recor
 
 export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
   const uiState = useUiState();
+  const refreshEpoch = useWorkspaceRefreshEpoch();
   const [policies, setPolicies] = useState<Record<PromptStageId, PromptPolicyRecord> | null>(null);
   const [drafts, setDrafts] = useState<Record<PromptStageId, string> | null>(null);
   const [stage, setStage] = useState<PromptStageId>("stage1_screening");
@@ -110,6 +112,19 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
   const currentPolicy = policies === null ? null : policies[stage];
   const currentDraft = drafts === null ? "" : drafts[stage];
   const dirty = currentPolicy !== null && currentDraft !== currentPolicy.directive;
+  useEffect(() => {
+    if (dirty) return;
+    let cancelled = false;
+    void Promise.all([listPromptPolicies(), getActiveOutputLanguage()])
+      .then(([loaded, language]) => {
+        if (cancelled) return;
+        setPolicies(loaded);
+        setDrafts(emptyDrafts(loaded));
+        setOutputLanguage(language);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [refreshEpoch]);
   const customized = currentPolicy !== null && hasDirectiveChangedFromDefault(currentPolicy, outputLanguage);
   const outdatedStages = policies === null ? [] : listOutdatedCustomStages(policies);
   const diffLines = diffOpen ? computeDirectiveDiff(getFactoryStageDirective(stage, outputLanguage), currentDraft) : [];
@@ -130,6 +145,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
       setPolicies(synced);
       setDrafts(emptyDrafts(synced));
       setNotice(uiT(locale, "promptPolicy.factorySyncDone"));
+      await forceRefreshWorkspace();
       window.dispatchEvent(new Event("ci:prompt-policy-updated"));
     } catch {
       setError(uiT(locale, "settings.saveError"));
@@ -151,6 +167,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
       setPolicies((previous) => previous === null ? previous : { ...previous, [stage]: saved });
       setDrafts((previous) => previous === null ? previous : { ...previous, [stage]: saved.directive });
       setNotice(uiT(locale, "promptPolicy.saved"));
+      await forceRefreshWorkspace();
       window.dispatchEvent(new Event("ci:prompt-policy-updated"));
     } catch {
       setError(uiT(locale, "settings.saveError"));
@@ -167,6 +184,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
       setPolicies((previous) => previous === null ? previous : { ...previous, [stage]: restored });
       setDrafts((previous) => previous === null ? previous : { ...previous, [stage]: restored.directive });
       setNotice(uiT(locale, "promptPolicy.resetDone"));
+      await forceRefreshWorkspace();
       window.dispatchEvent(new Event("ci:prompt-policy-updated"));
     } catch {
       setError(uiT(locale, "settings.saveError"));
@@ -179,6 +197,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
     uiActions.setBootstrapPrompt(bootstrapDraft);
     markBootstrapGuidanceCustomized(bootstrapDraft);
     setNotice(uiT(locale, "promptPolicy.bootstrapSaved"));
+    void forceRefreshWorkspace();
   }
 
   function clearBootstrap(): void {
@@ -186,6 +205,7 @@ export function PromptPolicySection({ locale }: PromptPolicySectionProps) {
     uiActions.setBootstrapPrompt("");
     markBootstrapGuidanceCustomized("");
     setNotice(uiT(locale, "promptPolicy.bootstrapSaved"));
+    void forceRefreshWorkspace();
   }
 
   function jumpToDataRepair(): void {

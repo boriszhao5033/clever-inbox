@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode } from "../../index";
 import { queries, useCleanupRunning, useJobState } from "../services/runtime";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 import {
   clearAllTombstoneRecords,
   filterTombstoneRecords,
@@ -18,7 +19,8 @@ const BUTTON_CLASS = "ci-btn ci-btn-xs disabled:cursor-not-allowed disabled:opac
 const DANGER_BUTTON = "ci-btn ci-btn-danger ci-btn-xs disabled:cursor-not-allowed disabled:opacity-50";
 
 export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDrawerProps) {
-  const records = useLiveQuery(() => queries.listTombstones(), []);
+  const refreshEpoch = useWorkspaceRefreshEpoch();
+  const records = useLiveQuery(() => queries.listTombstones(), [refreshEpoch]);
   const [open, setOpen] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -58,6 +60,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
     setError(null);
     try {
       const removed = await removeTombstoneRecords(emailIds);
+      await forceRefreshWorkspace();
       setMessage(uiT(locale, "data.blockedRemoved", { count: removed }));
     } catch {
       setError(uiT(locale, "status.error"));
@@ -73,6 +76,7 @@ export function LocalCleanupTombstoneDrawer({ locale }: LocalCleanupTombstoneDra
     setError(null);
     try {
       await clearAllTombstoneRecords();
+      await forceRefreshWorkspace();
       setConfirmClear(false);
       setMessage(uiT(locale, "data.blockedCleared"));
     } catch {

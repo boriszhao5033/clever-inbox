@@ -1,4 +1,4 @@
-﻿export const uiWorkspaceZh = {
+export const uiWorkspaceZh = {
   "demo.loadButton": "载入离线演示邮件",
   "demo.loading": "正在准备演示数据…",
   "demo.ready": "离线演示数据已就绪。",
@@ -11,7 +11,9 @@
   "radar.otpBadge": "验证码",
   "radar.urgentBadge": "紧急",
   "radar.acknowledge": "已知晓",
-  "radar.count": "{count} 项紧急",
+  "radar.count": "{count} 项需要你关注",
+  "radar.showingHint": "当前展示 {shown} 项，下拉底部可展开更多行",
+  "radar.resetHeight": "恢复默认高度",
   "radar.resizeHint": "拖拽调整雷达高度，双击恢复默认",
   "briefing.title": "今日简报",
   "briefing.refresh": "刷新简报",

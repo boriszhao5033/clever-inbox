@@ -1,6 +1,13 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v1.0.3. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v1.0.4. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+
+## What's New in v1.0.4
+
+- **Changes show up right away.** After you change something on any page, the Home lists, Project Tracking, and every count read the latest local data and update immediately, with no manual page refresh.
+- **A Refresh button in the top bar reads only local data.** A new Refresh button sits just left of Sync Now. It re-reads data already saved on this computer, never fetches new mail online, and never uses model quota, so one click brings the whole workspace up to date.
+- **The Home high-priority radar lays itself out and grows when you drag.** The panel arranges into 1 to 4 columns based on screen width. Drag the bottom edge downward to add more visible rows on top of the current height and see more reminders, and press Restore Default Height to return to the default size in one click.
+- **The assistant's currently shown scope follows the cards the radar actually expands to.** When you ask the assistant to handle radar reminders, choosing the currently shown scope matches exactly the reminders visible on screen, so it handles exactly what you see, no more and no less.
 
 ## What's New in v1.0.3
 

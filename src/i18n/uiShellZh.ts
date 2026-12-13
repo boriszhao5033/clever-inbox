@@ -116,4 +116,7 @@ export const uiShellZh = {
 
   "top.usageBadge": "今日 {used}",
   "top.usageBadgeTitle": "今日已用 {used} / {limit}",
+  "top.refreshView": "刷新",
+  "top.refreshViewDone": "✓ 已刷新",
+  "top.refreshViewHint": "刷新当前界面与全部列表数据（仅重读本地数据，不联网拉取新邮件、不消耗额度）",
 } as const;

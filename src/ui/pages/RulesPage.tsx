@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { uiT, type LocaleCode, type Rule } from "../../index";
 import { RuleEditorForm } from "../components/RuleEditorForm";
@@ -18,7 +18,7 @@ import {
 } from "../components/ruleFormHelpers";
 import { engine, formatCoreError, queries, store } from "../services/runtime";
 import { useManualOverrides } from "../state/manualOverrideStore";
-import { useMergedWorkspaceItems, useWorkspaceLiveData, useWorkspaceMetadataIndex } from "../state/workspaceLiveStore";
+import { useMergedWorkspaceItems, useWorkspaceLiveData, useWorkspaceMetadataIndex, useWorkspaceRefreshEpoch, forceRefreshWorkspace } from "../state/workspaceLiveStore";
 import { uiActions } from "../state/uiStore";
 
 export interface RulesPageProps {
@@ -39,7 +39,8 @@ export function RulesPage({ locale }: RulesPageProps) {
   const workspace = useWorkspaceLiveData();
   const { itemsByEmail } = useMergedWorkspaceItems();
   const metadataIndex = useWorkspaceMetadataIndex();
-  const snapshots = useLiveQuery(() => queries.listSnapshots(), []);
+  const refreshEpoch = useWorkspaceRefreshEpoch();
+  const snapshots = useLiveQuery(() => queries.listSnapshots(), [refreshEpoch]);
   const overrides = useManualOverrides();
   const [filters, setFilters] = useState<MailFilterState>(EMPTY_MAIL_FILTERS);
   const [editorRule, setEditorRule] = useState<Rule | null | undefined>(undefined);
@@ -108,6 +109,11 @@ export function RulesPage({ locale }: RulesPageProps) {
   };
 
   useEffect(() => { setTagLimit(RULES_TAG_POOL_CHUNK_SIZE); tagLoadGateRef.current = 0; }, [tagSearch]);
+  useEffect(() => {
+    if (selectedTag.length === 0) return;
+    if (metadataIndex.emailIdsByTag.has(selectedTag)) return;
+    setSelectedTag("");
+  }, [selectedTag, metadataIndex]);
   useEffect(() => { setPreviewLimit(RULES_PREVIEW_CHUNK_SIZE); previewLoadGateRef.current = 0; }, [filters, selectedTag]);
   useEffect(() => {
     const sentinel = tagSentinelRef.current;
@@ -139,6 +145,7 @@ export function RulesPage({ locale }: RulesPageProps) {
       const patch = { patch_version: 1, summary, operations };
       await queries.previewPatch(patch);
       await engine.applyPatch(patch);
+      await forceRefreshWorkspace();
     } catch (err) {
       setError(formatCoreError(err, locale));
     }
@@ -148,6 +155,7 @@ export function RulesPage({ locale }: RulesPageProps) {
     setError(null);
     try {
       await store.rollbackToSnapshot(snapshotId);
+      await forceRefreshWorkspace();
       setNotice(uiT(locale, "rules.rolledBack"));
     } catch (err) {
       setError(formatCoreError(err, locale));

@@ -1,9 +1,10 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { uiT, type LocaleCode } from "../../index";
 import { chatActions, useChatState, type ChatSnapshot, type ToolProposal } from "../state/chatStore";
 import { reloadEmailOverrides } from "../state/manualOverrideStore";
 import { reloadProjectsFromStorage } from "../state/projectStore";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 import { applyLockedEditsAndContinue, continueDependentProposals, dismissToolProposal, estimateProposalAffectedCount, LARGE_BATCH_WARNING_THRESHOLD } from "./copilotApply";
 import {
   broadcastLockedEditsResolution,
@@ -96,12 +97,12 @@ export function LockedEditsReviewModal({ locale }: LockedEditsReviewModalProps) 
     });
     const unsubscribeResolution = subscribeLockedEditsResolution((resolution) => {
       setManualTarget((current) => current !== null && current.proposalId === resolution.proposalId ? null : current);
-      if (resolution.resolution === "applied") {
-        chatActions.hydrate();
-        reloadEmailOverrides();
-        reloadProjectsFromStorage();
-        void continueDependentProposals(resolution.sessionId, resolution.turnId, resolution.proposalId, locale);
-      }
+      void (async () => {
+        await forceRefreshWorkspace({ broadcast: false, source: "remote" });
+        if (resolution.resolution === "applied") {
+          await continueDependentProposals(resolution.sessionId, resolution.turnId, resolution.proposalId, locale);
+        }
+      })();
     });
     return () => {
       unsubscribeOpen();

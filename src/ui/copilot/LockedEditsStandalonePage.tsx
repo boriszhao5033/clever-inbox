@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { uiT, type LocaleCode } from "../../index";
 import { chatActions, useChatState } from "../state/chatStore";
+import { hydrateManualOverridesFromDb } from "../state/manualOverrideStore";
+import { hydrateProjectsFromDb } from "../state/projectStore";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
+import { store } from "../services/runtime";
 import { applyLockedEditsAndContinue, dismissToolProposal } from "./copilotApply";
 import { findProposalForTarget, readLockedEditReviewRows } from "./LockedEditsReviewModal";
 import {
@@ -41,7 +45,17 @@ export function LockedEditsStandalonePage(props: LockedEditsStandalonePageProps)
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    chatActions.hydrate();
+    void (async () => {
+      try {
+        await Promise.all([
+          chatActions.hydrateFromDb(store),
+          hydrateProjectsFromDb(store),
+          hydrateManualOverridesFromDb(store),
+        ]);
+      } catch {
+        chatActions.hydrate();
+      }
+    })();
   }, []);
 
   const proposal = useMemo(
@@ -57,6 +71,7 @@ export function LockedEditsStandalonePage(props: LockedEditsStandalonePageProps)
     setBusy(true);
     try {
       await applyLockedEditsAndContinue(target.sessionId, target.turnId, target.proposalId, locale);
+      await forceRefreshWorkspace();
       broadcastLockedEditsResolution({
         type: "locked_edits_resolved",
         sessionId: target.sessionId,
@@ -73,6 +88,7 @@ export function LockedEditsStandalonePage(props: LockedEditsStandalonePageProps)
   function cancel(): void {
     if (target === null) return;
     dismissToolProposal(target.sessionId, target.turnId, target.proposalId);
+    void forceRefreshWorkspace();
     broadcastLockedEditsResolution({
       type: "locked_edits_resolved",
       sessionId: target.sessionId,

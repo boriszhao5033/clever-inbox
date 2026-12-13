@@ -1,4 +1,4 @@
-﻿export const uiWorkspaceEn = {
+export const uiWorkspaceEn = {
   "demo.loadButton": "Load Offline Demo Mail",
   "demo.loading": "Preparing demo…",
   "demo.ready": "Demo workspace loaded.",
@@ -11,7 +11,9 @@
   "radar.otpBadge": "Verification code",
   "radar.urgentBadge": "Urgent",
   "radar.acknowledge": "Acknowledge",
-  "radar.count": "{count} urgent",
+  "radar.count": "{count} need your attention",
+  "radar.showingHint": "Showing {shown}; drag bottom edge to reveal more rows",
+  "radar.resetHeight": "Reset default height",
   "radar.resizeHint": "Drag to resize radar; double-click to reset",
   "briefing.title": "Today's Briefing",
   "briefing.refresh": "Refresh Briefing",

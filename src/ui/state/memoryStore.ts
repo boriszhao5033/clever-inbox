@@ -189,6 +189,10 @@ export function buildScopedBackgroundMemory(opts?: { ruleId?: string; projectId?
   if (opts?.projectId !== undefined) parts.push(...scopeContents(`project:${opts.projectId}`));
   return parts.join("\n");
 }
+export function reloadMemoriesFromStorage(): void {
+  notes = readNotes();
+  emit();
+}
 export function getMemorySnapshot(): readonly MemoryNote[] { return notes; }
 export function getMemoryToastSnapshot(): MemoryWriteToastState | null { return activeToast; }
 export const memoryActions = Object.freeze({ upsertNote, deleteNote, togglePin, restoreNoteSnapshot, replaceAllNotes, replaceAll, restoreScopedMemories, dismissToast, undoToast });

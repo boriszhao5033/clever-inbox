@@ -9,6 +9,8 @@ import { classifyCopilotError, COPILOT_WATCHDOG_MS, withCopilotWatchdog, type Co
 import { store } from "../services/runtime";
 import { canCompressSession, chatActions, computeSessionContextBreakdown, createTurn, findSession, useChatState, type CopilotTurnError } from "../state/chatStore";
 import { uiActions, useUiState } from "../state/uiStore";
+import { useMemoryState } from "../state/memoryStore";
+import { useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 import { CopilotMessageList } from "./CopilotMessageList";
 import { MemoryNotepadModal } from "./MemoryNotepadModal";
 import { buildViewportBadge, MAX_SELECTED_BODY_CHARS } from "./copilotContext";
@@ -188,9 +190,11 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
     chatActions.switchSession(id);
   }
   const selectedEmailId = uiState.viewportContext.selected_email_id;
+  const memoryNotes = useMemoryState();
+  const refreshEpoch = useWorkspaceRefreshEpoch();
   const selectedEmail = useLiveQuery<StoredEmail | undefined>(
     (): Promise<StoredEmail | undefined> => (selectedEmailId === null ? Promise.resolve(undefined) : store.emails.get(selectedEmailId)),
-    [selectedEmailId],
+    [selectedEmailId, refreshEpoch],
   );
   useEffect(() => {
     if (controllerRef.current === null && (chat.isSending || chat.isCompacting)) chatActions.resetTransientState();
@@ -395,7 +399,7 @@ export function CopilotSidebar({ locale, onCollapse, watchdogMs = COPILOT_WATCHD
             <button type="button" onClick={() => { void compress(); }} disabled={busy || !compressible} title={!compressible ? uiT(locale, "copilot.compressDisabledHint") : undefined} className={BUTTON}>{uiT(locale, "copilot.compress")}</button>
           </div>
           <div className="flex items-center gap-1 border-t border-[var(--ci-border-default)] px-3 py-1.5 dark:border-[var(--ci-border-default)]">
-            <button type="button" onClick={() => setMemoryOpen(true)} className={`${BUTTON} flex items-center gap-1`}><BookOpen size={12} />{uiT(locale, "copilot.openMemory")}</button>
+            <button type="button" onClick={() => setMemoryOpen(true)} className={`${BUTTON} flex items-center gap-1`}><BookOpen size={12} />{uiT(locale, "copilot.openMemory")}{memoryNotes.length > 0 ? <span data-testid="copilot-memory-count-badge" className="ci-badge-neutral px-1 py-0 text-[10px] tabular-nums">{memoryNotes.length}</span> : null}</button>
             <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ci-text-muted)]" title={buildViewportBadge(locale, uiState.viewportContext, selectedSubject)}>
               {uiT(locale, "copilot.viewportBadge", { summary: buildViewportBadge(locale, uiState.viewportContext, selectedSubject) })}
             </span>

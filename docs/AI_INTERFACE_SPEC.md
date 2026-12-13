@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v1.0.3
+**Version / 版本:** v1.0.4
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -206,6 +206,13 @@ interface PromptPolicyRecord {
 - **v1.0.3 fast model-not-found diagnostics.** An HTTP 400/404/422 response whose body identifies a missing model raises `LLMHttpError` on the first fetch with `slotName`, `modelName`, and `baseUrl`; no degradation retries run. Copilot error cards show the task-slot label and the current model name and always offer Open Models & Keys Settings plus Retry. Failed apply or undo writes persist `status: "failed"` with `errorDiagnostic` and `failedPhase`, and the confirm card renders a dedicated retry card.
 - **v1.0.3 safety fusion and checkpoint overrides.** A failed `hydrateProjectsFromDb` records hydration failure and causes `healWorkspaceOrphanReferences` and `reconcileEventChains` to skip orphan-project unbinding. Global checkpoints include `manualOverridesJson` and restore both memory and the persisted `manual_overrides` table. `callTextLLM` injects `thinking: { type: "disabled" }` by default when `thinkingMode` is undefined.
 - **v1.0.3 packaging.** Packaging produces `clever-inbox-v1.0.3.xpi`.
+### 1.19 v1.0.3 → v1.0.4 Runtime Additions / v1.0.3 → v1.0.4 运行时新增
+
+- **v1.0.4 write-after refresh and cross-tab mutation bus.** `forceRefreshWorkspace()` in `workspaceLiveStore.ts` flushes project, override, and chat persistence, invalidates the email index, re-syncs projects and overrides, reloads radar dismissals, memories, UI prefs, and account dates, rehydrates chat when idle, refreshes the workspace live store, and increments `getWorkspaceRefreshEpoch()`. The top bar exposes `global-refresh-view-btn` (manual refresh, local data only, no network and no quota, `broadcast: false`). Mutations broadcast `{ type: "ci_workspace_mutated", senderTabId, timestamp }` on `BroadcastChannel("ci_workspace_mutation_bus")` plus a `localStorage` fallback, and remote handlers refresh with `broadcast: false` so the bus never loops.
+- **v1.0.4 dynamic radar columns, rows, and displayed scope.** `HighPriorityRadar.tsx` resolves 1 column below 600px, 2 at 600-959px, 3 at 960-1399px, and 4 at 1400px and above, computes at least 2 visible rows from the measured panel height, and supports drag-to-grow rows with a reset to the 148px default. `radarStore.ts` tracks `currentlyDisplayedRadarIds` and the displayed capacity, so `propose_email_governance` with `radarScope: "displayed"` locks onto exactly the visible cards (`radarReminderCount` equals the expanded card count) while `radarScope: "all_unacknowledged"` keeps the full unacknowledged pool.
+- **v1.0.4 full-id scope switching and same-mail precision.** The confirm card's `radar-scope-toggle-btn` swaps between the `displayedScopePlan` and `allUnacknowledgedScopePlan` using the complete `acknowledgeItemIds` / `acknowledgeEmailIds` lists, so switching scopes never truncates a list above 60 items into the 60-entry preview. Exclusions are applied per reminder, so acknowledging one reminder on a message that carries several reminders never silently drops a sibling reminder that should be kept.
+- **v1.0.4 live query recovery and selection hygiene.** The workspace live query pauses while a sync or repair job runs, then reconnects and refreshes when the job ends so chain and count views update without a manual reload; after a batch chain deletion the list prunes deleted ids from the selection so the residual selected count returns to zero.
+- **v1.0.4 packaging.** Packaging produces `clever-inbox-v1.0.4.xpi`.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **20** registered tools: 7 read-only tools and 13 propose-then-confirm tools.

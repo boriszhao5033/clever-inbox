@@ -17,7 +17,7 @@ import type {
   CleanupMode, CleanupStageCounts, LocalCleanupFilter, LocalCleanupSampleSubject,
 } from "../services/localCleanupEngine";
 import { getEmailOverride, getOverridesSnapshot, mergeEmailItemsWithOverride } from "../state/manualOverrideStore";
-import { getDismissedRadarIds } from "../state/radarStore";
+import { getCurrentlyDisplayedRadarCapacity, getCurrentlyDisplayedRadarIds, getDismissedRadarIds } from "../state/radarStore";
 import { HOME_RADAR_DISPLAY_LIMIT, selectRadarEntries } from "../services/radarSelector";
 import type { RadarResolvedEntry } from "../services/radarSelector";
 import { resolveCurrentFilteredEmails } from "../services/currentFilterResolver";
@@ -1996,6 +1996,7 @@ async function buildLockedEditsProposal(rawArgs: Record<string, unknown>, locale
   return { content: `Prepared a pending locked modification proposal for ${sanitized.items.length} item(s). Nothing has been written yet.`, proposal };
 }
 const EMAIL_GOVERNANCE_MAX = 5000;
+const RADAR_BULK_ACKNOWLEDGE_LIMIT = 5000;
 const PROJECT_MANAGE_MAX_OPERATIONS = 20;
 const PROJECT_MANAGE_MAX_EMAILS = 500;
 const MAINTENANCE_REMOVE_MAX = 500;
@@ -2072,13 +2073,14 @@ interface RadarEvalContext {
 }
 
 async function loadRadarEvalContext(): Promise<RadarEvalContext> {
-  const [emails, items, eventChains, eventNodes, config] = await Promise.all([
+  const [emails, rawItems, eventChains, eventNodes, config] = await Promise.all([
     store.emails.toArray(),
     store.items.toArray(),
     store.event_chains.toArray(),
     store.event_nodes.toArray(),
     store.getConfig(),
   ]);
+  const items = rawItems.filter((item) => item.ext["tier1Pending"] !== true);
   const overrides = getOverridesSnapshot();
   const rawByEmail = new Map<string, ExtractedItem[]>();
   for (const item of items) {
@@ -2104,6 +2106,19 @@ function radarEntriesForContext(ctx: RadarEvalContext, includeDismissed: boolean
     nowMs: Date.now(),
     includeDismissed,
   });
+}
+
+function resolveDisplayedRadarEntries(allUnacknowledged: readonly RadarResolvedEntry[]): RadarResolvedEntry[] {
+  const displayedIds = getCurrentlyDisplayedRadarIds();
+  const capacity = getCurrentlyDisplayedRadarCapacity();
+  if (displayedIds.length > 0) {
+    const displayedIdSet = new Set(displayedIds);
+    const matched = allUnacknowledged.filter(
+      (entry) => displayedIdSet.has(entry.itemId) || displayedIdSet.has(entry.emailId),
+    );
+    if (matched.length > 0) return matched;
+  }
+  return allUnacknowledged.slice(0, Math.max(HOME_RADAR_DISPLAY_LIMIT, capacity));
 }
 
 function radarExtraTags(item: ExtractedItem): string[] {
@@ -2205,7 +2220,7 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
       if (radarCtx === null) radarCtx = await loadRadarEvalContext();
       const allEntries = radarEntriesForContext(radarCtx, true);
       const allUnacknowledged = allEntries.filter((entry) => !entry.dismissed);
-      const displayedEntries = allUnacknowledged.slice(0, HOME_RADAR_DISPLAY_LIMIT);
+      const displayedEntries = resolveDisplayedRadarEntries(allUnacknowledged);
       const ruleNameById = new Map<string, string>();
       for (const rule of radarCtx.rules) ruleNameById.set(rule.id, rule.name.toLowerCase());
       const splitByExclusions = (pool: readonly RadarResolvedEntry[]): { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] } => {
@@ -2234,24 +2249,39 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
       const chosenScope: "displayed" | "all_unacknowledged" = requestedScope
         ?? (rawExcludeKeywords.length > 0 && allUnacknowledged.length > HOME_RADAR_DISPLAY_LIMIT ? "all_unacknowledged" : "displayed");
       const chosen = chosenScope === "all_unacknowledged" ? allSplit : displayedSplit;
+      const keptEmailIdsOf = (split: { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] }): Set<string> =>
+        new Set(split.keep.map((entry) => entry.emailId));
+      const ackEmailIdsOf = (split: { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] }): string[] => {
+        const kept = keptEmailIdsOf(split);
+        return dedupeTrimmed(
+          split.acknowledge.filter((entry) => !kept.has(entry.emailId)).map((entry) => entry.emailId),
+          RADAR_BULK_ACKNOWLEDGE_LIMIT,
+        );
+      };
+      const ackItemIdsOf = (split: { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] }): string[] =>
+        dedupeTrimmed(split.acknowledge.map((entry) => entry.itemId), RADAR_BULK_ACKNOWLEDGE_LIMIT);
       const planOf = (split: { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] }): Record<string, unknown> => ({
         total: split.acknowledge.length + split.keep.length,
         acknowledgeCount: split.acknowledge.length,
         keepCount: split.keep.length,
         acknowledge: split.acknowledge.slice(0, 60).map(radarPreviewEntry),
         keep: split.keep.slice(0, 60).map(radarPreviewEntry),
+        acknowledgeEmailIds: ackEmailIdsOf(split),
+        acknowledgeItemIds: ackItemIdsOf(split),
       });
+      const chosenAckEmailIds = ackEmailIdsOf(chosen);
+      const chosenAckItemIds = ackItemIdsOf(chosen);
       operation = {
         action,
-        emailIds: dedupeTrimmed(chosen.acknowledge.map((entry) => entry.emailId), EMAIL_GOVERNANCE_MAX),
-        itemIds: dedupeTrimmed(chosen.acknowledge.map((entry) => entry.itemId), EMAIL_GOVERNANCE_MAX),
+        emailIds: chosenAckEmailIds,
+        itemIds: chosenAckItemIds,
         ignored: true,
         acknowledged: true,
         acknowledgedPreview: chosen.acknowledge.slice(0, 60).map(radarPreviewEntry),
         keptPreview: chosen.keep.slice(0, 60).map(radarPreviewEntry),
         targetRadarKeys: dedupeTrimmed([
-          ...chosen.acknowledge.map((entry) => entry.emailId),
-          ...chosen.acknowledge.map((entry) => entry.itemId),
+          ...chosenAckEmailIds,
+          ...chosenAckItemIds,
         ], EMAIL_GOVERNANCE_MAX * 2),
         radarScope: chosenScope,
         displayedScopePlan: planOf(displayedSplit),
@@ -2364,7 +2394,7 @@ async function buildRadarReadReport(args: Record<string, unknown>, locale: Local
   const ctx = await loadRadarEvalContext();
   const entries = radarEntriesForContext(ctx, includeAcknowledged);
   const allActive = entries.filter((entry) => !entry.dismissed);
-  const displayedPool = allActive.slice(0, HOME_RADAR_DISPLAY_LIMIT);
+  const displayedPool = resolveDisplayedRadarEntries(allActive);
   const scopePool = radarScope === "all_unacknowledged" ? allActive : displayedPool;
   const active = scopePool.slice(0, limit);
   const acknowledgedAll = includeAcknowledged ? entries.filter((entry) => entry.dismissed) : [];

@@ -16,6 +16,7 @@ import {
   setGlobalCheckpointPinned,
   type CheckpointDiffPreview,
 } from "../services/checkpointService";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface ConfigCheckpointsSectionProps {
   locale: LocaleCode;
@@ -40,6 +41,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const refreshEpoch = useWorkspaceRefreshEpoch();
 
   async function reload(): Promise<void> {
     try {
@@ -51,7 +53,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
 
   useEffect(() => {
     void reload();
-  }, []);
+  }, [refreshEpoch]);
 
   async function handleCreate(): Promise<void> {
     setBusy(true);
@@ -60,6 +62,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
       await createGlobalCheckpoint(note);
       setNote("");
       await reload();
+      await forceRefreshWorkspace();
       setNotice(uiT(locale, "checkpoint.created"));
     } catch {
       setError(uiT(locale, "checkpoint.actionError"));
@@ -87,6 +90,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
       setPreview(null);
       window.dispatchEvent(new Event("ci:prompt-policy-updated"));
       await reload();
+      await forceRefreshWorkspace();
       setNotice(uiT(locale, "checkpoint.restored"));
     } catch {
       setError(uiT(locale, "checkpoint.actionError"));
@@ -104,6 +108,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
       if (confirmId === id) setConfirmId(null);
       if (deleteConfirmId === id) setDeleteConfirmId(null);
       await reload();
+      await forceRefreshWorkspace();
       setNotice(uiT(locale, "checkpoint.deleted"));
     } catch {
       setError(uiT(locale, "checkpoint.actionError"));
@@ -118,6 +123,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
     try {
       await setGlobalCheckpointPinned(id, pinned);
       await reload();
+      await forceRefreshWorkspace();
     } catch {
       setError(uiT(locale, "checkpoint.actionError"));
     } finally {

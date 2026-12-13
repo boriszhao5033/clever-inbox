@@ -25,6 +25,7 @@ import {
 } from "../services/localCleanupEngine";
 import { useManualOverrides } from "../state/manualOverrideStore";
 import { LocalCleanupTombstoneDrawer } from "./LocalCleanupTombstoneDrawer";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 
 export interface ArchiveAndBackupSectionProps {
   locale: LocaleCode;
@@ -259,6 +260,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
         ? uiT(locale, "data.cleanupDoneBlock", { emails: result.deletedEmails, items: result.deletedItems, blocked: result.tombstonesWritten })
         : uiT(locale, "data.cleanupDone", { emails: result.deletedEmails, items: result.deletedItems }));
       setConfirmOpen(false);
+      await forceRefreshWorkspace();
     } catch (err) {
       setError(formatCoreError(err, locale));
     } finally {
@@ -287,6 +289,7 @@ export function ArchiveAndBackupSection({ locale, emails, items, rules }: Archiv
     try {
       const text = await file.text();
       await importWorkspaceProfileJson(text);
+      await forceRefreshWorkspace();
       setBackupMessage(uiT(locale, "data.backupSuccess"));
     } catch {
       setBackupError(uiT(locale, "data.backupInvalid"));

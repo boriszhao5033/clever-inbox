@@ -765,6 +765,21 @@ export async function hydrateProjectsFromDb(targetStore?: CleverInboxStore): Pro
   return { ok: true };
 }
 
+export async function syncProjectsFromDb(targetStore?: CleverInboxStore): Promise<{ ok: boolean }> {
+  if (targetStore === undefined) return { ok: true };
+  let rows: StoredTrackedProjectRow[];
+  try {
+    rows = await targetStore.listTrackedProjectRows();
+  } catch (error) {
+    console.warn("[CleverInbox] syncProjectsFromDb failed:", error);
+    return { ok: false };
+  }
+  projectsHydrationState = "ok";
+  projects = rows.map(trackedProjectFromRow);
+  emit();
+  return { ok: true };
+}
+
 export function areProjectsHydratedOk(): boolean {
   return projectsHydrationState === "ok";
 }

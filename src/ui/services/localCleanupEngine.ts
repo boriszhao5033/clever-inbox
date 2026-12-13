@@ -14,6 +14,7 @@ import { invalidateEmailIndex } from "./emailLookupIndex";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { setCleanupRunning, stopActiveJob, store as runtimeStore } from "./runtime";
 import { bumpCleanupEpoch } from "./runtimeSupport";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 export { bumpCleanupEpoch, getCleanupEpoch } from "./runtimeSupport";
 
 export type CleanupStage = "unprocessed" | "tier1_only" | "failed" | "tier2_done";
@@ -515,6 +516,7 @@ export async function executeLocalCleanup(params: ExecuteLocalCleanupParams): Pr
     evictPipelineBridgeCache(ids);
     invalidateEmailIndex(targetStore);
 
+    if (usingDefaultStore) await forceRefreshWorkspace();
     return { deletedEmails, deletedItems, tombstonesWritten, mode: params.mode, stageCounts };
     } finally {
       if (usingDefaultStore) setCleanupRunning(false);

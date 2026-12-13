@@ -8,7 +8,7 @@ import { OnboardingWizard } from "../components/OnboardingWizard";
 import { ResizablePane } from "../components/ResizablePane";
 import { TodayBriefingPanel } from "../components/TodayBriefingPanel";
 import { isMailClientEnv, loadOfflineDemoWorkspace, openEmailInClient, store } from "../services/runtime";
-import { useMergedWorkspaceItems, useWorkspaceLiveData } from "../state/workspaceLiveStore";
+import { useMergedWorkspaceItems, useWorkspaceLiveData, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 import { uiActions, useUiState } from "../state/uiStore";
 
 export interface HomePageProps {
@@ -44,6 +44,7 @@ function writeCustomHeight(value: number | null): void {
 
 export function HomePage({ locale }: HomePageProps) {
   const data = useWorkspaceLiveData();
+  const refreshEpoch = useWorkspaceRefreshEpoch();
   const { itemsByEmail, effectiveItems } = useMergedWorkspaceItems();
   const uiState = useUiState();
   const [clientWarning, setClientWarning] = useState(false);
@@ -56,7 +57,7 @@ export function HomePage({ locale }: HomePageProps) {
   const activeAccount = uiState.viewportContext.active_account;
   const selectedEmail = useLiveQuery<StoredEmail | undefined>(
     () => (selectedEmailId === null ? Promise.resolve(undefined) : store.emails.get(selectedEmailId)),
-    [selectedEmailId],
+    [selectedEmailId, refreshEpoch],
   );
 
   const setCanvas = useCallback((node: HTMLDivElement | null) => {
@@ -67,6 +68,18 @@ export function HomePage({ locale }: HomePageProps) {
   useEffect(() => {
     uiActions.setViewportContext({ active_account: activeAccount, selected_email_id: selectedEmailId });
   }, [activeAccount, selectedEmailId]);
+
+  const sawWorkspaceRef = useRef(false);
+  useEffect(() => {
+    if (data === undefined) return;
+    if (!sawWorkspaceRef.current) {
+      sawWorkspaceRef.current = true;
+      return;
+    }
+    if (selectedEmailId === null) return;
+    if (data.emails.some((email) => email.id === selectedEmailId)) return;
+    uiActions.setViewportContext({ selected_email_id: null });
+  }, [data, selectedEmailId]);
 
   useEffect(() => {
     if (canvasEl === null) return;

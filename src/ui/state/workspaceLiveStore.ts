@@ -60,6 +60,7 @@ let lastData: WorkspaceLiveData | null = null;
 let lastCommitAt = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let queryTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let lastQueryAt = 0;
 let dirtyWhileBusy = false;
 let queryCount = 0;
@@ -76,6 +77,101 @@ let jobUnsubscribe: (() => void) | null = null;
 let repairUnsubscribe: (() => void) | null = null;
 let transitionsBound = false;
 const listeners = new Set<() => void>();
+
+export type WorkspaceRefreshSource = "mutation" | "manual" | "remote";
+export interface ForceRefreshWorkspaceOptions {
+  broadcast?: boolean;
+  source?: WorkspaceRefreshSource;
+}
+export const WORKSPACE_MUTATION_CHANNEL = "ci_workspace_mutation_bus";
+export const WORKSPACE_MUTATION_STORAGE_KEY = "ci_workspace_mutation_bus.event";
+
+const TAB_INSTANCE_ID = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+let refreshEpoch = 0;
+const epochListeners = new Set<() => void>();
+let mutationChannel: BroadcastChannel | null = null;
+let mutationBusBound = false;
+
+function subscribeEpoch(listener: () => void): () => void {
+  epochListeners.add(listener);
+  return () => {
+    epochListeners.delete(listener);
+  };
+}
+function notifyEpoch(): void {
+  for (const listener of epochListeners) listener();
+}
+export function getWorkspaceRefreshEpoch(): number {
+  return refreshEpoch;
+}
+export function useWorkspaceRefreshEpoch(): number {
+  return useSyncExternalStore(subscribeEpoch, getWorkspaceRefreshEpoch, getWorkspaceRefreshEpoch);
+}
+
+function getMutationChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === "undefined") return null;
+  if (mutationChannel === null) {
+    try {
+      mutationChannel = new BroadcastChannel(WORKSPACE_MUTATION_CHANNEL);
+    } catch {
+      mutationChannel = null;
+    }
+  }
+  return mutationChannel;
+}
+
+function broadcastWorkspaceMutation(): void {
+  const payload = { type: "ci_workspace_mutated", senderTabId: TAB_INSTANCE_ID, timestamp: Date.now() };
+  const channel = getMutationChannel();
+  if (channel !== null) {
+    try {
+      channel.postMessage(payload);
+    } catch {
+      /* cross-tab broadcast is best-effort */
+    }
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(WORKSPACE_MUTATION_STORAGE_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    /* cross-tab storage fallback is best-effort */
+  }
+}
+
+function parseMutationPayload(raw: string | null): unknown {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function handleRemoteMutation(payload: unknown): void {
+  if (typeof payload !== "object" || payload === null) return;
+  const record = payload as Record<string, unknown>;
+  const type = record["type"];
+  if (type !== undefined && type !== "ci_workspace_mutated") return;
+  if (record["senderTabId"] === TAB_INSTANCE_ID) return;
+  void forceRefreshWorkspace({ broadcast: false, source: "remote" });
+}
+
+function bindMutationBus(): void {
+  if (mutationBusBound) return;
+  if (typeof window === "undefined") return;
+  mutationBusBound = true;
+  const channel = getMutationChannel();
+  if (channel !== null) {
+    channel.onmessage = (event: MessageEvent<unknown>): void => {
+      handleRemoteMutation(event.data);
+    };
+  }
+  window.addEventListener("storage", (event: StorageEvent): void => {
+    if (event.key !== WORKSPACE_MUTATION_STORAGE_KEY) return;
+    handleRemoteMutation(parseMutationPayload(event.newValue));
+  });
+}
 
 function isBackgroundBusy(): boolean {
   return getJobState().running || isDataRepairRunning();
@@ -117,16 +213,19 @@ export function projectEmailForList(email: StoredEmail): StoredEmail {
 }
 
 let cachedConfigUpdatedAt: number | null = null;
+let cachedConfigRawRef: RulesConfig | undefined;
 let cachedConfig: RulesConfig | undefined;
 function parseConfig(row: { config: RulesConfig; updatedAt: number } | undefined): RulesConfig | undefined {
   if (row === undefined) {
     cachedConfigUpdatedAt = null;
+    cachedConfigRawRef = undefined;
     cachedConfig = undefined;
     return undefined;
   }
-  if (cachedConfigUpdatedAt === row.updatedAt) return cachedConfig;
+  if (cachedConfigUpdatedAt === row.updatedAt && cachedConfigRawRef === row.config) return cachedConfig;
   const parsed = RulesConfigSchema.safeParse(row.config);
   cachedConfigUpdatedAt = row.updatedAt;
+  cachedConfigRawRef = row.config;
   cachedConfig = parsed.success ? parsed.data : row.config;
   return cachedConfig;
 }
@@ -246,10 +345,19 @@ function queryWorkspaceData(): Promise<WorkspaceLiveData> {
   const current = lastData;
   if (snapshot === undefined || current === null || !isBackgroundBusy()) return runQueryNow();
   dirtyWhileBusy = true;
+  if (subscription !== null) {
+    subscription.unsubscribe();
+    subscription = null;
+    subscriptionGeneration += 1;
+  }
   return Promise.resolve(current);
 }
 
 export async function refreshWorkspaceLiveStore(): Promise<void> {
+  cachedConfigUpdatedAt = null;
+  cachedConfigRawRef = undefined;
+  cachedConfig = undefined;
+  mergeCache.clear();
   const data = await runQueryNow();
   commitData(data);
   resolveQueryWaiters(data);
@@ -284,28 +392,42 @@ function handleData(data: WorkspaceLiveData): void {
   commitData(data);
 }
 
+function scheduleReconnect(): void {
+  if (reconnectTimer !== null) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (listeners.size > 0 && subscription === null && !isBackgroundBusy()) start();
+  }, 0);
+}
+
 function handleBusyTransition(): void {
   const nextBusy = isBackgroundBusy();
-  if (busy && !nextBusy) {
-    if (flushTimer !== null) {
-      clearTimeout(flushTimer);
-      flushTimer = null;
+  if (busy === nextBusy) return;
+  if (nextBusy) {
+    busy = true;
+    dirtyWhileBusy = true;
+    if (subscription !== null) {
+      subscription.unsubscribe();
+      subscription = null;
+      subscriptionGeneration += 1;
     }
-    if (queryTimer !== null) {
-      clearTimeout(queryTimer);
-      queryTimer = null;
-    }
-    const hadSuspendedData = dirtyWhileBusy || pendingData !== null || queryWaiters.length > 0;
-    dirtyWhileBusy = false;
-    pendingData = null;
-    if (hadSuspendedData) {
-      void refreshWorkspaceLiveStore();
-    } else {
-      flushPending();
-      void flushDeferredQuery();
-    }
+    return;
   }
-  busy = nextBusy;
+  busy = false;
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (queryTimer !== null) {
+    clearTimeout(queryTimer);
+    queryTimer = null;
+  }
+  pendingData = null;
+  dirtyWhileBusy = false;
+  if (listeners.size > 0) {
+    start();
+    void refreshWorkspaceLiveStore();
+  }
 }
 
 function start(): void {
@@ -313,6 +435,15 @@ function start(): void {
   subscriptionGeneration += 1;
   const generation = subscriptionGeneration;
   busy = isBackgroundBusy();
+  if (!transitionsBound) {
+    transitionsBound = true;
+    jobUnsubscribe = subscribeJobState(handleBusyTransition);
+    repairUnsubscribe = subscribeDataRepairState(handleBusyTransition);
+  }
+  if (busy && snapshot !== undefined) {
+    dirtyWhileBusy = true;
+    return;
+  }
   try {
     subscription = liveQuery(queryWorkspaceData).subscribe({
       next: (data) => {
@@ -321,16 +452,14 @@ function start(): void {
       },
       error: (error: unknown) => {
         console.error("[CleverInbox]", error);
-        subscription = null;
+        if (generation === subscriptionGeneration) subscription = null;
+        scheduleReconnect();
       },
     });
   } catch (error) {
     console.error("[CleverInbox]", error);
-  }
-  if (!transitionsBound) {
-    transitionsBound = true;
-    jobUnsubscribe = subscribeJobState(handleBusyTransition);
-    repairUnsubscribe = subscribeDataRepairState(handleBusyTransition);
+    subscription = null;
+    scheduleReconnect();
   }
 }
 
@@ -342,6 +471,10 @@ function stop(): void {
   if (queryTimer !== null) {
     clearTimeout(queryTimer);
     queryTimer = null;
+  }
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
   }
   if (lastData !== null && queryWaiters.length > 0) resolveQueryWaiters(lastData);
   queryWaiters = [];
@@ -382,6 +515,7 @@ export function useWorkspaceEmails(): readonly StoredEmail[] {
 interface MergeCacheEntry {
   rawItems: readonly ExtractedItem[];
   override: EmailManualOverride | undefined;
+  isIgnored: boolean;
   merged: ExtractedItem[];
 }
 
@@ -393,11 +527,16 @@ export function mergeWorkspaceItems(
   override: EmailManualOverride | undefined,
 ): ExtractedItem[] {
   const cached = mergeCache.get(email.id);
-  if (cached !== undefined && cached.rawItems === rawItems && cached.override === override) {
+  if (
+    cached !== undefined
+    && cached.rawItems === rawItems
+    && cached.override === override
+    && cached.isIgnored === email.isIgnored
+  ) {
     return cached.merged;
   }
   const merged = mergeEmailItemsWithOverride(email, rawItems, override);
-  mergeCache.set(email.id, { rawItems, override, merged });
+  mergeCache.set(email.id, { rawItems, override, isIgnored: email.isIgnored, merged });
   return merged;
 }
 
@@ -479,12 +618,11 @@ function buildMetadataIndex(
   for (const email of data.emails) {
     const items = rawByEmail.get(email.id) ?? EMPTY_ITEMS;
     const override = overrides[email.id];
+    const mergedItems = mergeEmailItemsWithOverride(email, items, override);
     const ruleIds = new Set<string>();
     const tags = new Set<string>();
-    for (const item of mergeEmailItemsWithOverride(email, items, override)) {
+    for (const item of mergedItems) {
       if (typeof item.ruleId === "string" && item.ruleId.trim().length > 0) ruleIds.add(item.ruleId);
-    }
-    for (const item of items) {
       for (const tag of collectExtraTags(item)) tags.add(tag);
     }
     for (const tag of override?.extraTags ?? []) {
@@ -515,3 +653,74 @@ export function useWorkspaceMetadataIndex(): WorkspaceMetadataIndex {
     [data, overrides],
   );
 }
+export async function forceRefreshWorkspace(options?: ForceRefreshWorkspaceOptions): Promise<void> {
+  const source = options?.source ?? "mutation";
+  const shouldBroadcast = options?.broadcast !== false;
+  try {
+  const [
+    projectModule,
+    overrideModule,
+    chatModule,
+    radarModule,
+    memoryModule,
+    uiModule,
+    supportModule,
+    searchModule,
+  ] = await Promise.all([
+    import("./projectStore"),
+    import("./manualOverrideStore"),
+    import("./chatStore"),
+    import("./radarStore"),
+    import("./memoryStore"),
+    import("./uiStore"),
+    import("../services/runtimeSupport"),
+    import("../services/emailLookupIndex"),
+  ]);
+  await Promise.all([
+    projectModule.flushProjectPersistence(),
+    overrideModule.flushOverridePersistence(),
+    chatModule.flushChatPersistence(),
+  ]);
+  searchModule.invalidateEmailIndex(runtimeStore);
+  await Promise.all([
+    projectModule.syncProjectsFromDb(runtimeStore),
+    overrideModule.syncManualOverridesFromDb(runtimeStore),
+  ]);
+  radarModule.reloadRadarDismissedFromStorage();
+  memoryModule.reloadMemoriesFromStorage();
+  if (source === "remote" || source === "manual") {
+    uiModule.reloadUiPrefsFromStorage();
+    supportModule.reloadAccountAiMinDatesFromStorage();
+    const chat = chatModule.getChatSnapshot();
+    if (!chat.isSending && !chat.isCompacting) {
+      try {
+        await chatModule.hydrateChatStoreFromDb(runtimeStore);
+      } catch {
+        /* chat rehydration is best-effort */
+      }
+    }
+  }
+  await refreshWorkspaceLiveStore();
+  if (listeners.size > 0 && subscription === null && !isBackgroundBusy()) start();
+  const latest = snapshot;
+  if (latest !== undefined) {
+    const ctx = uiModule.getUiSnapshot().viewportContext;
+    const emailIds = new Set(latest.emails.map((email) => email.id));
+    if (ctx.selected_email_id !== null && !emailIds.has(ctx.selected_email_id)) {
+      uiModule.uiActions.setViewportContext({ selected_email_id: null });
+    }
+    const projectIds = new Set(projectModule.getProjectsSnapshot().map((project) => project.id));
+    if (ctx.active_project_id !== null && !projectIds.has(ctx.active_project_id)) {
+      uiModule.uiActions.setViewportContext({ active_project_id: null });
+    }
+  }
+  } catch (error) {
+    console.warn("[CleverInbox] forceRefreshWorkspace failed:", error);
+  }
+  refreshEpoch += 1;
+  notifyEpoch();
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("ci:prompt-policy-updated"));
+  if (shouldBroadcast) broadcastWorkspaceMutation();
+}
+
+bindMutationBus();

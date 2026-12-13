@@ -97,7 +97,7 @@ import { getTokenSnapshot } from "../state/tokenStore";
 import { getProjectsSnapshot } from "../state/projectStore";
 import { reconcileEventChains } from "./eventChainService";
 import { invalidateEmailIndex } from "./emailLookupIndex";
-import { refreshWorkspaceLiveStore } from "../state/workspaceLiveStore";
+import { forceRefreshWorkspace, refreshWorkspaceLiveStore } from "../state/workspaceLiveStore";
 import {
   getEmailOverride,
   getOverridesSnapshot,
@@ -2803,6 +2803,7 @@ async function runDataRepairJobBody(opts: DataRepairRunOptions): Promise<DataRep
   if (activeRepairCounters === counters) activeRepairCounters = null;
   if (activeRepairExpectedEpoch === expectedEpoch) activeRepairExpectedEpoch = null;
   if (activeRepairFlags === flags) activeRepairFlags = null;
+  await forceRefreshWorkspace();
   return finalProgress;
 }
 export async function hydrateDataRepairCheckpoint(

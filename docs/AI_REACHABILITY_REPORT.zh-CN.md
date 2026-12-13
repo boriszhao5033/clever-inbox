@@ -1,6 +1,6 @@
-# 智件箱 v1.0.3｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.0.4｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v1.0.3（Phase 5.17）。
+> 适用版本：v1.0.4（Phase 5.18）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（20 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -263,6 +263,7 @@
 | `tests/phase516DomainAuditAndIncrementalUx.test.tsx`（v1.0.2 新增） | 领域外键核对与同回合自愈、孤儿外键启动自愈、大批量删链（含 `onlyInactive14d` / `inactiveDays` 与 5000 上限）、`patch_table` 增量改表与锁定单元格保护、雷达范围切换、超 50 条确认卡明细展开、消息列表翻看历史不跳屏、专项追踪固定批量工具栏、删除确认弹窗与可暂停通知条、本地持久化与范围化逆增量撤销。 |
 | `tests/phase516LiveDeepSeekGate.test.ts`（v1.0.2 新增） | 真实模型实弹闸门：领域核对自愈、批量删链与冻结、增量改表、雷达范围、当前筛选与完整撤销恢复；测试内不写临时文件。 |
 | `tests/phase517FullWiringAndP0Fixes.test.tsx`（v1.0.3 新增） | 账户读取兜底与同步范围加载/故障状态、物理手势贴底、20 工具契约对齐、截断安全删链（真实 `deepseek-flash` 120 条精准删除 105 条）、一次请求模型不存在诊断、应用/撤销失败重试卡、项目水合熔断、锁定修改存档、默认禁用思考与外键校验候选。 |
+| `tests/phase518FullRefreshAndDynamicRadar.test.tsx`（v1.0.4 新增） | 高优雷达消警写后即时同步与撤销、超过 60 项范围切换完整编号、专项追踪跑批后实时查询恢复与 150 删 120 及残留勾选清零、雷达 2→4 行拖拽扩展与「当前显示」12 张精准锁定、1~4 列响应式断点、顶栏手动刷新与跨页 `ci_workspace_mutation_bus` 单次同步不循环。 |
 
 ### 5.3 关键修改文件
 
@@ -339,10 +340,23 @@
 
 ---
 
-# 附录：v1.0.3（Phase 5.17）版本与打包
+### 5.9 v1.0.4（Phase 5.18）增量清点
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.3`。
-- 打包产物：`clever-inbox-v1.0.3.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+| 文件 / 能力 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| 全站写后自动刷新（`workspaceLiveStore.ts` 的 `forceRefreshWorkspace`） | 统一冲刷项目、手动覆盖与对话持久化，失效邮件检索索引，重读雷达已读、记忆、界面偏好与账户日期，空闲时重水合对话，刷新工作区实时快照并递增 `getWorkspaceRefreshEpoch()`；顶栏「刷新」按钮只重读本地数据，不联网、不耗额度。 | `tests/phase518FullRefreshAndDynamicRadar.test.tsx` |
+| 跨页刷新总线（`ci_workspace_mutation_bus`） | 本地变更写入后广播 `{ type: "ci_workspace_mutated", senderTabId, timestamp }`，并以 `localStorage` 兜底；远端处理以 `broadcast: false` 刷新，杜绝无限回环。 | `tests/phase518FullRefreshAndDynamicRadar.test.tsx` |
+| 动态多行高优雷达（`HighPriorityRadar.tsx` / `radarStore.ts`） | 按宽度自适应 1~4 列，按面板高度至少 2 行；向下拖拽底边自动增行并可一键恢复 148px 默认高度；`currentlyDisplayedRadarIds` 与「当前显示」容量实时同步。 | `tests/phase518FullRefreshAndDynamicRadar.test.tsx` |
+| 显示范围精准联动与超 60 项完整编号（`copilotToolRunner.ts` / `ToolConfirmCard.tsx`） | `radarScope: "displayed"` 精准锁定屏幕可见卡片数量；范围切换使用完整 `acknowledgeItemIds` / `acknowledgeEmailIds`，不会把 90 项截断为 60 项预览；同邮件多事项精准排除，保留应保留的兄弟提醒。 | `tests/phase518FullRefreshAndDynamicRadar.test.tsx` |
+| 实时查询跑批恢复与勾选清理（`EventChainListPanel.tsx` / `workspaceLiveStore.ts`） | 跑批期间暂停实时查询，结束后自动重连刷新；批量删链后从选中集剔除已删编号，残留勾选计数自动清零，链总数与计数无需手工刷新即时更新。 | `tests/phase518FullRefreshAndDynamicRadar.test.tsx` |
+| 打包产物 | 根目录生成 `clever-inbox-v1.0.4.xpi`，生产包零开发靶场残留、零 `U+FFFD`。 | `tests/phase5Packaging.test.ts` |
+
+---
+
+# 附录：v1.0.4（Phase 5.18）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.4`。
+- 打包产物：`clever-inbox-v1.0.4.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 
@@ -353,6 +367,7 @@
 - `npm run build`
 - `npm run package:xpi`
 - `npx vitest run tests/uiPhase4a.test.tsx tests/phase5Packaging.test.ts`
+- `npx vitest run tests/phase518FullRefreshAndDynamicRadar.test.tsx tests/uiPhase4a.test.tsx`
 
 ---
 

@@ -18,6 +18,7 @@ import { engine, formatCoreError, queries, useJobState } from "../services/runti
 import { estimateBodyStoreBytes } from "../services/emailBodyStore";
 import { useDataRepairState } from "../services/dataRepairEngine";
 import { downloadTextFile } from "../services/workspaceBackup";
+import { useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface DataCenterPageProps {
   locale: LocaleCode;
@@ -45,15 +46,16 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
   const jobState = useJobState();
   const repairState = useDataRepairState();
   const activeTaskRunning = jobState.running || repairState.running;
+  const refreshEpoch = useWorkspaceRefreshEpoch();
   const emailsRef = useRef<StoredEmail[]>([]);
   const itemsRef = useRef<ExtractedItem[]>([]);
   const emailRows = useLiveQuery(
     () => activeTaskRunning ? Promise.resolve(emailsRef.current) : queries.listEmails({ filters: { excludeIgnored: false } }),
-    [activeTaskRunning],
+    [activeTaskRunning, refreshEpoch],
   );
   const itemRows = useLiveQuery(
     () => activeTaskRunning ? Promise.resolve(itemsRef.current) : queries.listItems({ filters: { excludeIgnored: false } }),
-    [activeTaskRunning],
+    [activeTaskRunning, refreshEpoch],
   );
   useEffect(() => {
     if (!activeTaskRunning && emailRows !== undefined) emailsRef.current = [...emailRows];
@@ -61,8 +63,8 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
   useEffect(() => {
     if (!activeTaskRunning && itemRows !== undefined) itemsRef.current = [...itemRows];
   }, [activeTaskRunning, itemRows]);
-  const reportRows = useLiveQuery(() => queries.listReports(), []);
-  const config = useLiveQuery(() => queries.getConfig(), []);
+  const reportRows = useLiveQuery(() => queries.listReports(), [refreshEpoch]);
+  const config = useLiveQuery(() => queries.getConfig(), [refreshEpoch]);
   const emails = emailRows ?? [];
   const items = itemRows ?? [];
   const reports = reportRows ?? [];
@@ -106,7 +108,7 @@ export function DataCenterPage({ locale }: DataCenterPageProps) {
       .then((value) => { if (!cancelled) setBodyStoreBytes(value); })
       .catch(() => { if (!cancelled) setBodyStoreBytes(null); });
     return () => { cancelled = true; };
-  }, [emails.length, activeTaskRunning]);
+  }, [emails.length, activeTaskRunning, refreshEpoch]);
   const totalBytes = metaChars + (bodyStoreBytes?.approxBytes ?? 0);
   const stats = [
     { key: "home.statsEmails" as const, count: emails.length },

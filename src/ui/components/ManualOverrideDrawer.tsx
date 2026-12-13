@@ -3,7 +3,8 @@ import { ChevronDown, ChevronRight, Lock } from "lucide-react";
 import { sanitizeEmailTags, uiT, type ExtractedItem, type LocaleCode, type Rule, type RulePriority, type StoredEmail } from "../../index";
 import { engine, queries, store, updateGlobalPreferences } from "../services/runtime";
 import { memoryActions } from "../state/memoryStore";
-import { applyEmailLockedModification, getEmailOverride, releaseEmailLockedModification, type EmailManualOverride } from "../state/manualOverrideStore";
+import { applyEmailLockedModification, releaseEmailLockedModification, useManualOverrides, type EmailManualOverride } from "../state/manualOverrideStore";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 
 export interface FieldRow {
   key: string;
@@ -61,7 +62,8 @@ const PRIMARY_CLASS = "ci-btn ci-btn-primary ci-btn-sm";
 const LOCK_BADGE = "ci-badge-warn px-1.5 py-0.5 text-[10px]";
 
 export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverrideDrawerProps) {
-  const existing = getEmailOverride(email.id);
+  const overrides = useManualOverrides();
+  const existing = overrides[email.id];
   const initialRule = rules.find((rule) => rule.id === (existing?.ruleId ?? item?.ruleId ?? null));
   const [expanded, setExpanded] = useState(false);
   const [ruleId, setRuleId] = useState<string | null>(existing?.ruleId ?? item?.ruleId ?? null);
@@ -77,10 +79,23 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
     setRows(buildRows(rules.find((rule) => rule.id === ruleId), item, existing));
   }, [ruleId]);
 
+  useEffect(() => {
+    const rule = rules.find((entry) => entry.id === (existing?.ruleId ?? item?.ruleId ?? null));
+    setRuleId(existing?.ruleId ?? item?.ruleId ?? null);
+    setExtraTags((existing?.extraTags ?? []).join(", "));
+    setPriority(existing?.priority ?? rule?.priority ?? "medium");
+    setTitle(existing?.title ?? item?.title ?? email.subject);
+    setSummary(existing?.summary ?? item?.summary ?? "");
+    setRows(buildRows(rule, item, existing));
+    setIgnored(email.isIgnored);
+    setLocked(existing?.user_locked === true || item?.ext["user_locked"] === true);
+  }, [email.id, email.isIgnored, existing, item]);
+
   async function toggleIgnore(next: boolean): Promise<void> {
     setIgnored(next);
     try {
       await engine.setIgnored({ emailIds: [email.id] }, next);
+      await forceRefreshWorkspace();
     } catch {
       setIgnored(!next);
     }
@@ -93,6 +108,7 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
     const next = current.includes(pattern) ? current : [...current, pattern];
     await updateGlobalPreferences(kind === "positive" ? { positive_feedback: next } : { negative_feedback: next });
     appendMemory(`${kind === "positive" ? "Prioritize" : "Less like"}: ${pattern}`);
+    await forceRefreshWorkspace();
   }
 
   async function save(): Promise<void> {
@@ -107,11 +123,13 @@ export function ManualOverrideDrawer({ email, item, rules, locale }: ManualOverr
       fields: rowsToFields(rows),
     });
     setLocked(true);
+    await forceRefreshWorkspace();
   }
 
   async function unlock(): Promise<void> {
     await releaseEmailLockedModification(store, email.id);
     setLocked(false);
+    await forceRefreshWorkspace();
   }
 
   const badge = locked ? <span className={LOCK_BADGE}>{uiT(locale, "inbox.lockedBadge")}</span> : null;

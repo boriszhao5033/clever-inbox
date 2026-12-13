@@ -10,6 +10,7 @@ import {
   type MaskedAcceleratorEndpoint,
 } from "../services/batchAcceleratorPool";
 import { store } from "../services/runtime";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface BatchAcceleratorPoolSectionProps {
   locale: LocaleCode;
@@ -28,6 +29,7 @@ const EMPTY_FORM: EndpointForm = { id: null, name: "", baseUrl: "", model: "", a
 export function BatchAcceleratorPoolSection({ locale }: BatchAcceleratorPoolSectionProps) {
   const [expanded, setExpanded] = useState(false);
   const [endpoints, setEndpoints] = useState<MaskedAcceleratorEndpoint[]>([]);
+  const refreshEpoch = useWorkspaceRefreshEpoch();
   const [form, setForm] = useState<EndpointForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function BatchAcceleratorPoolSection({ locale }: BatchAcceleratorPoolSect
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refreshEpoch]);
 
   function beginCreate(): void {
     setError(null);
@@ -74,6 +76,7 @@ export function BatchAcceleratorPoolSection({ locale }: BatchAcceleratorPoolSect
       setForm(null);
       setNotice(uiT(locale, "accelerator.saved"));
       await refresh();
+      await forceRefreshWorkspace();
     } catch {
       setError(uiT(locale, "accelerator.saveError"));
     } finally {
@@ -84,12 +87,14 @@ export function BatchAcceleratorPoolSection({ locale }: BatchAcceleratorPoolSect
   async function handleToggle(endpoint: MaskedAcceleratorEndpoint): Promise<void> {
     await setAcceleratorEndpointEnabled(endpoint.id, !endpoint.enabled);
     await refresh();
+    await forceRefreshWorkspace();
   }
 
   async function handleDelete(endpoint: MaskedAcceleratorEndpoint): Promise<void> {
     await deleteAcceleratorEndpoint(store, endpoint.id);
     if (form !== null && form.id === endpoint.id) setForm(null);
     await refresh();
+    await forceRefreshWorkspace();
   }
 
   return (

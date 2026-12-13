@@ -9,6 +9,7 @@ import { chatActions, findSession, type CopilotTurnError, type ToolProposal } fr
 import { classifyCopilotError, COPILOT_ACTION_WATCHDOG_MS, CopilotWatchdogTimeoutError } from "../services/copilotRuntime";
 import { applyEmailLockedModification, getEmailOverride, getOverridesSnapshot, pruneOrphanOverrides, releaseEmailLockedModification, type EmailLockedModificationChanges } from "../state/manualOverrideStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 import { acknowledgeRadarEntries, getDismissedRadarIds, restoreRadarEntries } from "../state/radarStore";
 import { memoryActions, type MemoryNote } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, toProjectRow, type ProjectTablePatchInput, type TrackedProject } from "../state/projectStore";
@@ -2000,6 +2001,7 @@ export async function applyToolProposal(
     ...(opts?.onProgress !== undefined ? { onProgress: opts.onProgress } : {}),
     ...(opts?.watchdogMs !== undefined ? { watchdogMs: opts.watchdogMs } : {}),
   });
+  await forceRefreshWorkspace();
 }
 
 export async function undoToolProposal(sessionId: string, turnId: string, proposalId: string, opts?: BatchApplyOptions): Promise<void> {
@@ -2193,6 +2195,7 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
     const total = estimateProposalAffectedCount(proposal);
     progressOptions.onProgress?.(total, total);
     }, progressOptions.watchdogMs !== undefined && progressOptions.watchdogMs > 0 ? progressOptions.watchdogMs : COPILOT_ACTION_WATCHDOG_MS);
+    await forceRefreshWorkspace();
   } catch (error) {
     chatActions.setProposalError(sessionId, turnId, proposalId, "undo", diagnosticOf(error, locale, proposal));
   }

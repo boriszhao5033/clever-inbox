@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, Copy } from "lucide-react";
 import { uiT, type EventChainRecord, type EventNodeRecord, type ExtractedItem, type LocaleCode, type Rule, type StoredEmail } from "../../index";
-import { acknowledgeRadarEntries, useDismissedRadarIds } from "../state/radarStore";
-import { HOME_RADAR_DISPLAY_LIMIT, selectActiveRadarCards, type RadarResolvedEntry } from "../services/radarSelector";
+import {
+  acknowledgeRadarEntries,
+  clearCurrentlyDisplayedRadarIds,
+  HOME_RADAR_DEFAULT_CAPACITY,
+  setCurrentlyDisplayedRadarIds,
+  useDismissedRadarIds,
+} from "../state/radarStore";
+import { selectActiveRadarCards, type RadarResolvedEntry } from "../services/radarSelector";
 
 export { clearDismissedRadarItems } from "../state/radarStore";
 export { isExpiredOtpRadarItem, isResolvedByEventChain } from "../services/radarSelector";
@@ -24,7 +30,28 @@ const COLLAPSED_KEY = "ci.radar.collapsed";
 const HEIGHT_KEY = "ci.radar.height";
 const DEFAULT_HEIGHT = 148;
 const MIN_HEIGHT = 76;
-const MAX_HEIGHT = 460;
+const MAX_HEIGHT = 760;
+
+export const CARD_ROW_HEIGHT = 96;
+export const ROW_GAP = 8;
+export const PANEL_VERTICAL_PADDING = 12;
+
+export function resolveRadarColumns(width: number): number {
+  if (!Number.isFinite(width) || width < 600) return 1;
+  if (width < 960) return 2;
+  if (width < 1400) return 3;
+  return 4;
+}
+
+export function computeRadarVisibleRows(panelInnerHeight: number): number {
+  const safe = Number.isFinite(panelInnerHeight) ? panelInnerHeight : 0;
+  return Math.max(2, Math.floor((safe + ROW_GAP) / (CARD_ROW_HEIGHT + ROW_GAP)));
+}
+
+function fallbackContainerWidth(): number {
+  if (typeof window !== "undefined" && window.innerWidth > 0) return window.innerWidth;
+  return 1024;
+}
 
 function readCollapsed(): boolean {
   try {
@@ -93,7 +120,7 @@ function RadarCard({ item, email, otp, code, due, locale, onSelectEmail, onOpenC
   }
   const badge = otp ? uiT(locale, "radar.otpBadge") : uiT(locale, "radar.urgentBadge");
   return (
-    <li className="ci-card flex flex-col gap-1 px-2 py-1.5">
+    <li data-testid={"radar-card-" + item.id} className="ci-card flex flex-col gap-1 px-2 py-1.5">
       <div className="flex items-center justify-between gap-1">
         <span className="ci-badge-neutral px-1 py-0.5 text-[10px] uppercase tracking-wide">{badge}</span>
         <div className="flex items-center gap-1">
@@ -148,9 +175,23 @@ export function HighPriorityRadar({
   const [clock, setClock] = useState<number>(() => nowMs ?? Date.now());
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [height, setHeight] = useState<number>(readHeight);
+  const [containerWidth, setContainerWidth] = useState<number>(() => fallbackContainerWidth());
+  const [measuredBodyInnerHeight, setMeasuredBodyInnerHeight] = useState<number>(0);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const dismissed = useDismissedRadarIds();
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
+
+  function commitHeight(next: number): void {
+    setMeasuredBodyInnerHeight(0);
+    setHeight(next);
+  }
+
+  function resetHeight(): void {
+    commitHeight(DEFAULT_HEIGHT);
+    writeStorage(HEIGHT_KEY, String(DEFAULT_HEIGHT));
+  }
 
   useEffect(() => {
     if (nowMs !== undefined) {
@@ -174,7 +215,7 @@ export function HighPriorityRadar({
       const drag = dragRef.current;
       if (drag === null) return;
       const next = clampHeight(drag.startHeight + (event.clientY - drag.startY));
-      setHeight(next);
+      commitHeight(next);
       writeStorage(HEIGHT_KEY, String(next));
     }
     function handleUp(): void {
@@ -209,17 +250,8 @@ export function HighPriorityRadar({
     document.body.style.cursor = "ns-resize";
   }
 
-  function resetHeight(): void {
-    setHeight(DEFAULT_HEIGHT);
-    writeStorage(HEIGHT_KEY, String(DEFAULT_HEIGHT));
-  }
-
-  function dismiss(entry: RadarResolvedEntry): void {
-    acknowledgeRadarEntries([entry.emailId, entry.itemId]);
-  }
-
   const effectiveNow = nowMs ?? clock;
-  const visible = useMemo(() => selectActiveRadarCards({
+  const allActive = useMemo(() => selectActiveRadarCards({
     emails,
     effectiveItems,
     rules,
@@ -227,41 +259,147 @@ export function HighPriorityRadar({
     eventChains,
     eventNodes,
     nowMs: effectiveNow,
-    limit: HOME_RADAR_DISPLAY_LIMIT,
   }), [emails, effectiveItems, rules, effectiveNow, dismissed, eventChains, eventNodes]);
-  const compactEmpty = visible.length === 0;
+  const cols = resolveRadarColumns(containerWidth);
+  const panelInnerHeight = measuredBodyInnerHeight > 0
+    ? measuredBodyInnerHeight
+    : Math.max(0, height - PANEL_VERTICAL_PADDING);
+  const visibleRows = computeRadarVisibleRows(panelInnerHeight);
+  const displayCapacity = visibleRows * cols;
+  const visible = useMemo(() => allActive.slice(0, displayCapacity), [allActive, displayCapacity]);
+  const compactEmpty = allActive.length === 0;
   const isCollapsed = compactEmpty || collapsed;
   const collapseLabel = uiT(locale, collapsed ? "briefing.expand" : "briefing.collapse");
 
+  useLayoutEffect(() => {
+    const section = sectionRef.current;
+
+    function applyWidthFallback(): void {
+      const rect = sectionRef.current?.getBoundingClientRect();
+      if (rect !== undefined && rect.width > 0) {
+        setContainerWidth(rect.width);
+        return;
+      }
+      setContainerWidth(fallbackContainerWidth());
+    }
+
+    function applyBodyHeight(): void {
+      const rect = bodyRef.current?.getBoundingClientRect();
+      if (rect !== undefined && rect.height > 0) setMeasuredBodyInnerHeight(rect.height);
+    }
+
+    applyWidthFallback();
+    applyBodyHeight();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.target === sectionRef.current) {
+            const width = entry.contentRect.width;
+            if (width > 0) setContainerWidth(width);
+            else applyWidthFallback();
+          } else if (entry.target === bodyRef.current) {
+            const bodyHeight = entry.contentRect.height;
+            if (bodyHeight > 0) setMeasuredBodyInnerHeight(bodyHeight);
+          }
+        }
+      });
+      if (section !== null) observer.observe(section);
+      if (bodyRef.current !== null) observer.observe(bodyRef.current);
+    }
+
+    function handleWindowResize(): void {
+      applyWidthFallback();
+      applyBodyHeight();
+    }
+    window.addEventListener("resize", handleWindowResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", handleWindowResize);
+    };
+  }, [isCollapsed]);
+
+  useLayoutEffect(() => {
+    if (isCollapsed) {
+      setCurrentlyDisplayedRadarIds(allActive.slice(0, displayCapacity).map((entry) => entry.itemId), displayCapacity);
+      return;
+    }
+    setCurrentlyDisplayedRadarIds(visible.map((entry) => entry.itemId), displayCapacity);
+  }, [visible, allActive, displayCapacity, isCollapsed]);
+
+  useEffect(() => {
+    return () => {
+      clearCurrentlyDisplayedRadarIds();
+      let empty = false;
+      try {
+        empty = typeof localStorage === "undefined" || localStorage.getItem(HEIGHT_KEY) === null;
+      } catch {
+        empty = true;
+      }
+      if (empty) setCurrentlyDisplayedRadarIds([], HOME_RADAR_DEFAULT_CAPACITY);
+    };
+  }, []);
+
+  function dismiss(entry: RadarResolvedEntry): void {
+    const hasSibling = allActive.some(
+      (other) => other.emailId === entry.emailId && other.itemId !== entry.itemId,
+    );
+    acknowledgeRadarEntries(hasSibling ? [entry.itemId] : [entry.emailId, entry.itemId]);
+  }
+
   return (
-    <section className="ci-card overflow-hidden" data-testid="radar-section" data-collapsed={isCollapsed ? "true" : "false"}>
+    <section ref={sectionRef} className="ci-card overflow-hidden" data-testid="radar-section" data-collapsed={isCollapsed ? "true" : "false"}>
       <div className={"flex items-center justify-between gap-2 bg-[var(--ci-bg-header)] px-2 py-1 " + (compactEmpty ? "" : "border-b border-[var(--ci-border-default)]")}>
         <span className="flex min-w-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide ci-text-secondary">
           {uiT(locale, "radar.title")}
-          {visible.length > 0 ? (
-            <span className="ci-badge-neutral px-1 py-0.5 text-[10px] tracking-normal">{uiT(locale, "radar.count", { count: visible.length })}</span>
+          <span aria-hidden="true" className="font-normal ci-text-muted">·</span>
+          {allActive.length > 0 ? (
+            <span data-testid="radar-total-count" className="ci-badge-neutral px-1 py-0.5 text-[10px] tracking-normal">{uiT(locale, "radar.count", { count: allActive.length })}</span>
           ) : (
             <span className="truncate font-normal normal-case ci-text-muted">{uiT(locale, "radar.empty")}</span>
           )}
+          {!isCollapsed && allActive.length > visible.length ? (
+            <span data-testid="radar-showing-hint" className="truncate text-[10px] font-normal normal-case ci-text-muted">{uiT(locale, "radar.showingHint", { shown: visible.length })}</span>
+          ) : null}
         </span>
-        {visible.length > 0 ? (
-          <button
-            type="button"
-            data-testid="radar-collapse-toggle"
-            aria-expanded={!collapsed}
-            aria-label={collapseLabel}
-            title={collapseLabel}
-            onClick={() => setCollapsed((value) => !value)}
-            className={BUTTON_CLASS}
-          >
-            {collapseLabel}
-          </button>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-1">
+          {!isCollapsed && height > DEFAULT_HEIGHT ? (
+            <button
+              type="button"
+              data-testid="radar-reset-height-btn"
+              onClick={resetHeight}
+              title={uiT(locale, "radar.resetHeight")}
+              className={BUTTON_CLASS}
+            >
+              {uiT(locale, "radar.resetHeight")}
+            </button>
+          ) : null}
+          {allActive.length > 0 ? (
+            <button
+              type="button"
+              data-testid="radar-collapse-toggle"
+              aria-expanded={!collapsed}
+              aria-label={collapseLabel}
+              title={collapseLabel}
+              onClick={() => setCollapsed((value) => !value)}
+              className={BUTTON_CLASS}
+            >
+              {collapseLabel}
+            </button>
+          ) : null}
+        </div>
       </div>
       {isCollapsed ? null : (
         <>
-          <div style={{ height: height + "px", overflowY: "auto" }} className="ci-scroll">
-            <ul className="grid grid-cols-1 gap-1 p-1 sm:grid-cols-2 xl:grid-cols-3">
+          <div ref={bodyRef} style={{ height: height + "px", overflowY: "auto" }} className="ci-scroll">
+            <ul
+              data-testid="radar-card-grid"
+              data-cols={String(cols)}
+              data-visible-rows={String(visibleRows)}
+              className="grid gap-2 p-1.5"
+              style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+            >
               {visible.map((entry) => (
                 <RadarCard
                   key={entry.emailId + "::" + entry.itemId}

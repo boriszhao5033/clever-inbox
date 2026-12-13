@@ -431,6 +431,26 @@ export async function hydrateManualOverridesFromDb(targetStore?: CleverInboxStor
   emit();
   return { ok: true };
 }
+export async function syncManualOverridesFromDb(targetStore?: CleverInboxStore): Promise<{ ok: boolean }> {
+  if (targetStore === undefined) return { ok: true };
+  let rows: StoredManualOverrideRow[];
+  try {
+    rows = await targetStore.listManualOverrideRows();
+  } catch (error) {
+    console.warn("[CleverInbox] syncManualOverridesFromDb failed:", error);
+    return { ok: false };
+  }
+  const next: ManualOverrideMap = {};
+  for (const row of rows) {
+    const override = fromOverrideRow(row);
+    if (override.emailId.trim().length === 0) continue;
+    next[override.emailId] = sanitizeOverride(override);
+  }
+  overrides = next;
+  emit();
+  return { ok: true };
+}
+
 export function reloadEmailOverrides(): void {
   overrides = readOverrides();
   emit();

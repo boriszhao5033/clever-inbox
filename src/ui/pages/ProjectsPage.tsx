@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CANONICAL_EVENT_STAGES,
   computeProjectEffectiveStatus,
@@ -36,7 +36,7 @@ import {
 } from "../services/eventChainService";
 import { store, updateGlobalPreferences } from "../services/runtime";
 import { projectActions, resolveProjectEmails, useProjectState } from "../state/projectStore";
-import { refreshWorkspaceLiveStore, useMergedWorkspaceItems, useWorkspaceLiveData } from "../state/workspaceLiveStore";
+import { forceRefreshWorkspace, useMergedWorkspaceItems, useWorkspaceLiveData } from "../state/workspaceLiveStore";
 import { uiActions, useUiState } from "../state/uiStore";
 export { CHAINS_PAGE_CHUNK_SIZE } from "../components/EventChainListPanel";
 
@@ -67,7 +67,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
   const [, setRevision] = useState(0);
   const onChanged = (): void => {
     setRevision((value) => value + 1);
-    void refreshWorkspaceLiveStore();
+    void forceRefreshWorkspace();
   };
 
   useEffect(() => {
@@ -82,6 +82,14 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
     const active = projects.find((entry) => entry.id === activeId);
     setSetDraft(active?.setName ?? "");
   }, [activeId, projects]);
+  useEffect(() => {
+    const chainIds = new Set((workspace?.eventChains ?? []).map((chain) => chain.id));
+    if (quickChainId.length > 0 && !chainIds.has(quickChainId)) setQuickChainId("");
+    if (junkPreview !== null) {
+      const filtered = junkPreview.filter((entry) => chainIds.has(entry.chain.id));
+      if (filtered.length !== junkPreview.length) setJunkPreview(filtered.length === 0 ? null : filtered);
+    }
+  }, [workspace, quickChainId, junkPreview]);
 
   if (workspace === undefined) {
     return <main className="flex h-full items-center justify-center bg-[var(--ci-bg-canvas)] text-xs text-[var(--ci-text-muted)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-muted)]">{uiT(locale, "common.loading")}</main>;
@@ -343,7 +351,7 @@ export function ProjectsPage({ locale }: ProjectsPageProps) {
                     allowClear
                   />
                 </div>
-                <button type="button" onClick={() => projectActions.setProjectIgnored(project.id, project.isIgnored !== true)} className={BUTTON}>{uiT(locale, project.isIgnored === true ? "projects.restoreProject" : "projects.ignoreProject")}</button>
+                <button type="button" onClick={() => { projectActions.setProjectIgnored(project.id, project.isIgnored !== true); void forceRefreshWorkspace(); }} className={BUTTON}>{uiT(locale, project.isIgnored === true ? "projects.restoreProject" : "projects.ignoreProject")}</button>
               </div>
               {view === "chains" ? (
                 <div className="flex flex-wrap items-center gap-1">

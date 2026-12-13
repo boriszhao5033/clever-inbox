@@ -36,6 +36,7 @@ import { useRateGovernorState } from "../services/llmRateGovernor";
 import { uiActions, useUiState } from "../state/uiStore";
 import { matchesMailFilters, type MailFilterState } from "./ruleFormHelpers";
 import { finalizingStageKey } from "./finalizingStageLabel";
+import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface DataRepairSectionProps {
   locale: LocaleCode;
@@ -158,6 +159,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
   }, [emails]);
 
   const running = repairState.running;
+  const refreshEpoch = useWorkspaceRefreshEpoch();
   const busy = running || preparingBusy || discardBusy;
   const otherJobRunning = jobState.running && jobState.jobKind !== "repair";
   const circuitPaused = (repairState.paused && repairState.pauseReason === "rate_limit_circuit")
@@ -169,7 +171,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .then((record) => { if (!cancelled) setCheckpoint(record); })
       .catch(() => { if (!cancelled) setCheckpoint(null); });
     return () => { cancelled = true; };
-  }, []);
+  }, [refreshEpoch]);
 
   useEffect(() => {
     if (checkpoint === null) return;
@@ -189,7 +191,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .then((record) => { if (!cancelled) setCheckpoint(record ?? null); })
       .catch(() => { if (!cancelled) setCheckpoint(null); });
     return () => { cancelled = true; };
-  }, [running, repairState.paused, repairState.lastCompletedAt]);
+  }, [running, repairState.paused, repairState.lastCompletedAt, refreshEpoch]);
 
   useEffect(() => {
     const scope = repairState.activeScope;
@@ -215,7 +217,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       }
     })();
     return () => { cancelled = true; };
-  }, [locale, checkpoint?.promptSignature, repairState.lastCompletedAt]);
+  }, [locale, checkpoint?.promptSignature, repairState.lastCompletedAt, refreshEpoch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -223,7 +225,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .then((models) => { if (!cancelled) setActiveModels(models); })
       .catch(() => { if (!cancelled) setActiveModels(null); });
     return () => { cancelled = true; };
-  }, [checkpoint?.promptSignature, repairState.lastCompletedAt]);
+  }, [checkpoint?.promptSignature, repairState.lastCompletedAt, refreshEpoch]);
 
   useEffect(() => {
     if (running) return;
@@ -247,7 +249,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .catch(() => { if (!cancelled) setPlan(null); })
       .finally(() => { if (!cancelled) setPlanBusy(false); });
     return () => { cancelled = true; };
-  }, [range, accountId, effectiveFilteredKey, emails.length, items.length, overwriteLocked, running, repairState.paused, repairState.lastCompletedAt]);
+  }, [range, accountId, effectiveFilteredKey, emails.length, items.length, overwriteLocked, running, repairState.paused, repairState.lastCompletedAt, refreshEpoch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -255,7 +257,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .then((value) => { if (!cancelled) setHasUndo(value); })
       .catch(() => { if (!cancelled) setHasUndo(false); });
     return () => { cancelled = true; };
-  }, [repairState.lastCompletedAt]);
+  }, [repairState.lastCompletedAt, refreshEpoch]);
 
   useEffect(() => {
     if (running) return;
@@ -268,7 +270,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       .then((report) => { if (!cancelled) setTagReport(report); })
       .catch(() => { if (!cancelled) setTagReport(null); });
     return () => { cancelled = true; };
-  }, [emails.length, items.length, rules, running, repairState.lastCompletedAt, repairState.paused]);
+  }, [emails.length, items.length, rules, running, repairState.lastCompletedAt, repairState.paused, refreshEpoch]);
 
   const checkpointActive = checkpoint !== null && (checkpoint.pendingEmailIds.length > 0 || checkpoint.failedEmailIds.length > 0) && !running;
   const pausedResumeAvailable = !running && repairState.paused && repairState.remainingCount > 0;
@@ -386,6 +388,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       await yieldToFirstPaint();
       await discardDataRepairCheckpoint();
       await refreshCheckpoint();
+      await forceRefreshWorkspace();
     } catch {
       setRunError(null);
     } finally {
@@ -407,6 +410,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
       });
       setTagReport(fresh);
       await refreshCheckpoint();
+      await forceRefreshWorkspace();
     } catch {
       setUndoNotice(uiT(locale, "data.repairUndoFailed"));
     }
@@ -433,6 +437,7 @@ export function DataRepairSection({ locale, emails, items, rules }: DataRepairSe
         activeRuleNames: rules.map((rule) => rule.name),
       });
       setTagReport(fresh);
+      await forceRefreshWorkspace();
     } catch {
       setTagNotice(uiT(locale, "data.repairTagsFailed"));
     } finally {
