@@ -285,7 +285,7 @@ Execute strictly one phase at a time. Run `npx tsc --noEmit`, `npm test`, and `n
 - **Single-writer event chains.** `LiveEventChainRegistry` converges creation through one writer with `org:topic` affinity locks and a noise gate so concurrent batches never fork duplicate chains.
 - **Generation fence and unified signature.** `runEpoch` discards stale writes from an aborted run; `computeRepairPromptSignature` gives the pre-check a single signature so compliant mail skips with zero requests.
 - **Streaming and decoupled timing.** Stage 1 streams into Stage 2 scheduling; the rate-limit cooldown is decoupled from the per-request timeout; `structuredCache` adds an LRU bound plus sliding-window backpressure.
-- **DEV-only web harness.** The local harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/devHarnessClient.ts`) is DEV-gated and eliminated from production via DCE; packaging produces `clever-inbox-v0.1.15.xpi`.
+- **DEV-only web harness.** The local harness (`scripts/viteHarnessPlugin.ts`, `scripts/harnessDataset.ts`, `src/ui/services/harness client module`) is DEV-gated and eliminated from production via DCE; packaging produces `clever-inbox-v0.1.15.xpi`.
 ### 8.12 v0.1.12 Phase 5.10.1 Surfaces / v0.1.12 阶段 5.10.1 接口面
 - **In-place web-layout translation.** `src/ui/services/htmlDomTranslation.ts` keeps pictures, tables, styles, and anchor targets while replacing readable text and link labels; script nodes, image payloads, and event-handler attributes from untrusted translation output never become live markup.
 - **Persistent translation toolbar.** `EmailDetailHeader` keeps Original / Translated / Bilingual, a target-language picker, cached-state badge, cancel, and Retranslate across Clean Layout, web layout, and plain text. `EmailDetailSplitPane` owns the shared translation state and reuses `email_translations` by mail, target language, view mode, and content hash.
@@ -364,3 +364,9 @@ Packaging produces `clever-inbox-v1.0.5.xpi`; the source inventory is `docs/AI_R
 - **Radar and lock preservation.** `radarAcknowledged` and manual summary overrides survive rerun, body upgrade, and data repair.
 
 Packaging produces `clever-inbox-v1.0.6.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+### 8.23 v1.0.7 Phase 5.21 Surfaces / v1.0.7 阶段 5.21 接口面
+- **Eight sync-scope presets.** `SyncScopeControls.tsx` renders exactly eight presets from `SYNC_SCOPE_PRESETS` — `7d`, `1m`, `3m`, `6m`, `1y`, `2y`, `5y`, `10y` — each with a bilingual label key (`sync.scope.preset7d` … `sync.scope.preset10y`). A span above 5 years raises the `over5y` warning tier and above 10 years the `over10y` tier; `formatCoverageLabel` renders the covered range with a "present" label near the current time.
+- **Documentation surfaces and routing.** The in-app manual keeps the beginner-first bilingual `MANUAL.*.md`; the AI spec (`docs/AI_INTERFACE_SPEC.md`) is served through `read_manual(source="ai_spec")`; and the repo ships cross-linked `docs/INSTALL_GUIDE.{zh-CN,en-US}.md`, `docs/CONFIGURATION_GUIDE.{zh-CN,en-US}.md`, and `docs/ARCHITECTURE_AND_MAINTENANCE.{zh-CN,en-US}.md`.
+- **Documentation integrity gate.** `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` guards the eight presets, the bilingual doc set, UTF-8 without BOM, zero replacement characters, the absence of dev-harness literals, the 20-tool heading parity, and version consistency.
+- **Version alignment.** `public/manifest.json` stays pure visible ASCII at version `1.0.7`; packaging produces `clever-inbox-v1.0.7.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.

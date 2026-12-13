@@ -375,7 +375,7 @@ export const uiSettingsZh = {
   "accelerator.saved": "已保存。",
   "accelerator.saveError": "保存失败，请检查填写内容后重试。",
   "accelerator.limit": "最多两个端点。",
-  "onboarding.step3.staticHint": "按所选时间范围在本地增量拉取并微批清洗：日常百封邮件约 10~20 秒，3,000 封历史邮件约 5~6 分钟；随时可暂停，已保存邮件绝不丢失。",
+  "onboarding.step3.staticHint": "建议首次先选「7天」或「1个月」快速体验（日常百封邮件约 10~20 秒完成），后续随时可扩展至「3个月」「1年」或更早历史，系统会自动只补齐未同步的历史缺口（3,000 封历史邮件约 5~6 分钟）；随时可暂停，已保存邮件绝不丢失。",
   "onboarding.step3.startSync": "开始同步整理",
   "onboarding.step3.skipToWorkspace": "跳过，先进入工作台",
   "onboarding.step3.enterWorkspaceBackground": "进入工作台（后台继续同步）",

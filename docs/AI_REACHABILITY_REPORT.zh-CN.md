@@ -1,6 +1,6 @@
-# 智件箱 v1.0.6｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.0.7｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v1.0.6（Phase 5.20）。
+> 适用版本：v1.0.7（Phase 5.21）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（20 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -379,10 +379,20 @@
 | 单元测试 | `tests/phase520SyncCoverageResilienceAndOnboarding.test.tsx` |
 | 打包产物 | 根目录生成 `clever-inbox-v1.0.6.xpi` |
 
-# 附录：v1.0.6（Phase 5.20）版本与打包
+### 5.12 v1.0.7（Phase 5.21）增量清点
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.5`。
-- 打包产物：`clever-inbox-v1.0.6.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+| 项目 | 说明 | 覆盖测试 |
+| --- | --- | --- |
+| 同步范围 8 档预设 | `SyncScopeControls.tsx` 的 `SYNC_SCOPE_PRESETS` 提供 `7d / 1m / 3m / 6m / 1y / 2y / 5y / 10y` 八档，超过 5 年与 10 年分别给出 `over5y` / `over10y` 提醒。 | `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` |
+| 纯新手双语手册 | `src/docs/MANUAL.zh-CN.md` 与 `MANUAL.en-US.md` 重写为分步图解式纯新手教程，中英键值 100% 对齐且零开发者黑话。 | `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` |
+| 双语 GitHub 文档体系 | 新增 `docs/INSTALL_GUIDE.{zh-CN,en-US}.md`、`docs/CONFIGURATION_GUIDE.{zh-CN,en-US}.md`、`docs/ARCHITECTURE_AND_MAINTENANCE.{zh-CN,en-US}.md`，与本规范、源码清点、手册与契约文档互相链接。 | `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` |
+| 文档完整性门禁 | 校验 8 档预设、双语文档集齐全、UTF-8 解码零 `U+FFFD`、无开发靶场字面量、本文档 20 工具标题对齐，以及 `package.json` / `public/manifest.json` / 打包产物版本一致。 | `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` |
+| 清单与版本 | `public/manifest.json` 保持 `"Clever Inbox"` 与纯可见 ASCII，版本 `1.0.7`。 | `tests/phase5Packaging.test.ts` |
+| 打包产物 | 根目录生成 `clever-inbox-v1.0.7.xpi`，生产包零开发靶场残留、零 `U+FFFD`。 | `tests/phase5Packaging.test.ts` |
+# 附录：v1.0.7（Phase 5.21）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.7`。
+- 打包产物：`clever-inbox-v1.0.7.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 
@@ -394,6 +404,7 @@
 - `npm run package:xpi`
 - `npx vitest run tests/uiPhase4a.test.tsx tests/phase5Packaging.test.ts`
 - `npx vitest run tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx tests/phase5Packaging.test.ts`
+- `npx vitest run tests/phase521SyncPresetsAndDocsIntegrity.test.tsx`
 
 ---
 

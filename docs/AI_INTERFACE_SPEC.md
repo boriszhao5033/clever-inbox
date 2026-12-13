@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v1.0.6
+**Version / 版本:** v1.0.7
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -231,6 +231,14 @@ interface PromptPolicyRecord {
 - **Pure ASCII manifest.** `public/manifest.json` keeps `name` / `short_name` / `action.default_title` as `"Clever Inbox"`, `version` `1.0.6`, and visible ASCII for `name`, `short_name`, `description`, and `action.default_title`.
 - **Packaging.** Packaging produces `clever-inbox-v1.0.6.xpi`.
 
+### 1.22 v1.0.6 -> v1.0.7 Runtime & Documentation Seal / v1.0.6 -> v1.0.7 运行时与文档封板
+
+- **8-tier sync scope presets.** `SyncScopeControls.tsx` exposes exactly eight presets — `7d`, `1m`, `3m`, `6m`, `1y`, `2y`, `5y`, `10y` — via `SYNC_SCOPE_PRESETS`, each carrying a unit, an amount, and a bilingual label key (`sync.scope.preset7d` … `sync.scope.preset10y`). A span above 5 years raises the `over5y` warning tier and above 10 years the `over10y` tier, and coverage labels render through `formatCoverageLabel`.
+- **Rewritten beginner-first bilingual manuals.** `src/docs/MANUAL.zh-CN.md` and `src/docs/MANUAL.en-US.md` were rewritten as plain-language, step-by-step guides with 100% Chinese/English parity, staying free of developer jargon (no tier, schema, patch, tombstone, IndexedDB, MIME, JSON, cron, or adapter terms) and leaking no internal field names.
+- **Full bilingual GitHub documentation set.** The repository now ships `docs/INSTALL_GUIDE.{zh-CN,en-US}.md`, `docs/CONFIGURATION_GUIDE.{zh-CN,en-US}.md`, and `docs/ARCHITECTURE_AND_MAINTENANCE.{zh-CN,en-US}.md` alongside this authoritative spec, the source inventory, the manuals, and the contract documents, all cross-linked with valid relative paths.
+- **Documentation integrity gate.** `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` verifies the 8-tier presets, the bilingual documentation set, UTF-8 decoding with no replacement characters, the absence of dev-harness literals, the 20-tool heading parity in this document, and version consistency across `package.json`, `public/manifest.json`, and the packaged artifact.
+- **Pure ASCII manifest and version.** `public/manifest.json` keeps `name` / `short_name` / `action.default_title` as `"Clever Inbox"`, `version` `1.0.7`, and visible ASCII for `name`, `short_name`, `description`, and `action.default_title`.
+- **Packaging.** Packaging produces `clever-inbox-v1.0.7.xpi`.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **20** registered tools: 7 read-only tools and 13 propose-then-confirm tools.

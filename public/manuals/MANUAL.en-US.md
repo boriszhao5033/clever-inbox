@@ -1,419 +1,185 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v1.0.0. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Current version: v1.0.7 · This manual ships with the extension and works offline. The right-hand Global Assistant can also read it anytime to answer your usage questions.
 
-## What's New in v1.0.0
+Clever Inbox is a local-first workspace for your mail. It connects to your own AI service, automatically screens, extracts, and categorizes hundreds of messages, and turns them into a daily briefing you can scan at a glance. All analysis and organization happen on your own computer, and it **never deletes, moves, or changes a single original message in your Thunderbird mailbox**.
 
-- **Today briefing streams to the screen in seconds, section by section.** After you click generate or refresh, the first points begin to appear live within a second or two, and the colored category tags light up in step. If you press stop while it is still writing, the app immediately drops the unfinished draft and restores the previous complete briefing, so it never leaves a broken briefing and never advances the everyday briefing progress anchor. The briefing automatically ignores one-time verification codes older than 30 minutes and favors important to-dos, bills, and ongoing matters; very large topic briefings are split into parallel sections that are refined and then combined into one finished piece.
-- **A transparent three-step finish and mis-click protection after bulk organizing and repair reach 100%.** Once every message is fully processed at 100%, the Data Center and the bottom status bar show, in order, "Emails processed · Reconciling event chains (1/3)…", "Cleaning redundant and orphan tags (2/3)…", and "Refreshing workspace views (3/3)…", while the pause and stop buttons are temporarily locked to "Finalizing…" so a last-second mis-click cannot interrupt the local save. The whole finish is also noticeably faster.
+## Chapter 1: 3-Minute Quick Start
 
-### Carried over from v0.1.15
+The first time you open Clever Inbox, a four-step setup guide walks you through everything in just a few minutes.
 
-- **Faster, steadier bulk organizing and repair.** Light and heavy mail are now sorted into smart buckets, and several items from the same message are handled together, so thousands of messages finish in far less time with more consistent results.
-- **Safe automatic pause when throttled or out of allowance.** When the service keeps limiting requests, or your account runs out of allowance and the task cannot move forward, the app now pauses safely and saves the full checkpoint. The status bar and Data Center explain why, and once your allowance is restored you can continue from the breakpoint in one click.
-- **Self-healing on stalled connections and a smooth interface while running.** The app now detects empty waits that carry no real content and takes over promptly, so scrolling and reading stay light and smooth while organizing runs in the background. Any changes you lock by hand stay under priority protection and are never overwritten by work still in flight.
+### 1.1 Step 1: Connect Your AI Service Key
 
-### Carried over from v0.1.14
+1. The first step lets you choose the interface language: Simplified Chinese or English. You can change it later in Settings → General Preferences.
+2. The second step asks for the main model connection:
+   - Set the base address to `https://api.deepseek.com`.
+   - For the model name, the recommended first choice is cost-effective, fast-responding `deepseek-flash`.
+   - Paste your key, click "Test Connection", and wait for "Connection successful."
+3. "Also reuse primary model for all other tasks" is checked by default, so one key can power every organizing task. If you want a different model for each task, click "Advanced Setup (Assign Models by Task)".
+4. You can also click "Download Blank Key Template", fill in the address, model, and key, then "Drop a completed key file here, or click to choose" to import them in bulk.
 
-- **Locked edits keep results exactly as you approved them.** You can lock a message's category, tags, priority, title, summary, and extracted fields, or a single cell in a project comparison table. Once locked, daily cleaning, data repair without the overwrite option, and table refreshes never overwrite it. Unlocking removes only the protection marker and keeps the current displayed value exactly as shown.
-- **Review locked edits in a dedicated window.** When the assistant prepares to lock or unlock a batch, it opens a Locked Edit Review window that lists each target, field, and before and after value. You can expand it to full screen or open it in a separate browser tab for a wide side-by-side review. If a later step depends on the lock taking effect first (for example unlocking a batch before re-cleaning it, or locking new values before refreshing a table), the app shows this window first and then continues the follow-up automatically once you confirm. In Settings you can also enable "auto-approve locked edits" so these confirmations pass without a popup.
-- **Let the assistant govern ignored mail and the high-priority radar.** You can ask the right-hand assistant to ignore or restore single or batch mail, or to mark a Home high-priority radar item as acknowledged. Every change shows a confirmation card first, can be undone with one click, and can be rolled back with the whole conversation turn. The Home radar updates right away with no refresh.
-- **Hand the full project lifecycle to the assistant.** The assistant can create or update a project's name, description, keyword filters, linked category rules, color, stage, and status label; bind or exclude messages by hand; ignore or restore a project; and delete a project behind a clear high-risk warning. When a project is deleted, its event chains become free chains, and the whole change can still be undone in one click.
-- **Tune appearance and reading habits in a sentence.** You can ask the assistant to switch between light, dark, or system theme, choose a preset or custom accent color, turn the startup daily briefing on or off, and choose whether ignored mail is collapsed or hidden. Each change shows its before and after value and can be undone with one click.
-- **Blocked re-import records and saved configurations: see, lock, and safely restore.** The assistant can read blocked re-import records and saved configurations, filtered by account or keyword. You can ask it to remove or clear records, lock or unlock a saved configuration, or restore an older configuration after seeing a difference preview. Before restoring, the app keeps a full copy of the current workspace, so even the restore itself can be undone.
-- **Local cleanup is now reversible.** When you ask the assistant to clean local mail copies (up to 2000 messages per request), the app writes a short-term recovery snapshot before deleting, so you can undo it with one click or roll back the whole conversation turn, restoring bodies, extracted results, locked edits, and related records. All cleanup applies only to the plugin's local storage and never deletes or changes any original mail in your mail client.
+> Keys are saved locally and one-way only; the interface never shows them again. If you later change the address or model, re-paste the key so the update is applied together.
 
-### Carried over from v0.1.13
+### 1.2 Step 2: Sync Mail with the Right Time Span
 
-- **Faster organizing and leaner repairs:** A batch now handles more messages smoothly at once, so the whole organize finishes noticeably sooner. Data repair first runs a quick zero-call check and only audits the messages that truly need an update, skipping anything that already matches your current instructions.
-- **Live in-flight progress while running:** While organizing or repairing, progress now shows how many messages are being worked on right now, how many are done, and how many are still queued, so you always know the pace instead of waiting on a silent screen.
-- **Pause stops instantly and never overwrites unfinished mail:** Pressing pause or stop takes effect in an instant, cancels requests already in flight, and leaves unfinished messages exactly as they were, so nothing is overwritten with half-finished content. You can continue later and pick up cleanly from the breakpoint.
-- **Optional parallel accelerator pool:** In Settings you can optionally add up to two batch accelerator services so a large organize can spread its requests across several lines and finish faster. Addresses and keys are stored locally one way only, and the screen shows mask-only status.
-- **Automatic cleanup of stray fragments:** At the end of each run the app now clears orphaned fragment tags and invalid single-message chains, keeping your tag pool and project tracking tidy while fully preserving the normal content you edited by hand.
-- **Smoother scrolling in Rules & Filters and Project Tracking:** The tag pool and matched mail in Rules & Filters, and the event chains in Project Tracking, now load gradually as you scroll: the first batch appears quickly and more flows in seamlessly as you scroll down, so thousands of tags or chains open instantly.
+- Click the blue "Sync Now" at the top right, or pick the mailboxes to import on the last step of the setup guide.
+- In the "Sync Scope" window, under "Recent time span", there are eight quick buttons: `7d`, `1m`, `3m`, `6m`, `1y`, `2y`, `5y`, and `10y`. You can also set a custom number of days, months, or years, or switch to "From a start date" to pick an exact day.
+- For a first run, start with `7d` or `1m` to see results in seconds. Once it feels right, return to "Sync Now" anytime and widen the range to `3m` or `1y`.
+- You can stop syncing at any moment, and every message already imported is kept.
 
-### Carried over from v0.1.12
+### 1.3 Step 3: Review the High-Priority Radar and Today's Briefing
 
-- **Built-in instructions level up smoothly again:** The built-in organizing instructions move to a newer version. Any stage you never edited upgrades on its own, while anything you wrote yourself is kept exactly as written with a clear compare-and-switch notice.
-- **Automatic batch rescue and smart trimming:** If one message in a batch is unusually long or malformed, the app keeps the rest of the batch and handles the problem message on its own, and trims a single over-long message to a sensible length so the whole batch does not fail.
-- **Steadier and more focused event chains:** Each chain is written from one unified entry only, which avoids duplicates and conflicts. Related mail is matched more finely by organization and topic, and unrelated clutter is filtered out so the wrong messages are less likely to be joined.
-- **A cleaner, more complete stop:** After you press stop, an old run can no longer write its pending results back, and a new organize starts cleanly from the beginning without mixing old and new results.
-- **Repairs that use less of your allowance:** Before each repair, the app runs a quick zero-call check and skips any message that already matches your current instructions, so only what truly needs fixing is processed.
-- **Smoother hand-off from screening to deep reading:** Once a quick screening batch is done it flows straight into the deeper processing, so batches keep moving one after another with less waiting.
-- **More relaxed request pacing:** The brief cool-down when the provider signals too many requests is now managed separately from the wait for a single request, so a short too-many-requests notice no longer trips up a long request that is already underway.
+Once sync finishes, go back to Home to start working through your inbox:
 
-### Carried over from v0.1.11
+- The "High-Priority Radar" at the top automatically surfaces near-term deadlines, urgent to-dos, and important verification codes.
+- "Today's Briefing" streams in section by section, so the first points appear within a second or two.
+- Click any card or message to open the details and keep reading, translating, or acting on it.
 
+## Chapter 2: Home Workspace Tour
 
-- **Read every message in your own language from one toolbar:** The mail detail toolbar now keeps Original, Translated, and Bilingual side by side, with a target-language picker and a Retranslate button. It works in Clean Layout, in the original web layout where pictures, tables, and links stay exactly where they were, and in plain text. The app reuses the task model and keys you already configured, and it loads a saved local translation instantly when you open the same message and view again.
-- **A Home reading area that fits your screen and stretches on demand:** The three-pane mail area now fills the full visible screen height by default, so you can read with less scrolling. Click Pin to Top to bring the reading area to the top, or simply scroll down for a full-screen view. Drag the bottom handle to stretch the area taller when you want more room, and double-click the handle or click Reset Screen Height to return to screen height.
-- **More room when you need it:** In mail detail, click the > button on the right summary panel to fold it into a slim rail and let the message body fill the width; click < to bring it back. The left and right side panes can also be folded together for a clean full-width reading view.
-- **One-click chain reading and a clear progress limit:** The Related Mail area gains a read-only Event Chain tab that follows the chain from oldest to newest, highlights the message you are reading, and lets you jump to other mail and offline progress in the same chain. Each chain can hold up to 100 progress nodes; when it is full, the app keeps the chain intact and tells you to split it or start a new one instead of silently dropping progress.
+### 2.1 High-Priority Radar
 
-### Carried over from v0.1.10
+- The radar focuses only on what truly matters: near-term deadlines, urgent to-dos, and important verification codes.
+- The panel arranges into 1 to 4 columns based on window width, packing more on wide screens and staying readable on narrow ones.
+- To see more reminders, drag the bottom edge downward to add more visible rows at the current height. Double-click the bottom edge, or click "Reset default height", to restore it in one click.
+- When you finish a card, click "Acknowledge" on it to clear the alert.
+- If a lot of older reminders pile up, click "Acknowledge >6m" to clear them in bulk. A toast with "Undo" appears at the bottom, and you have 8 seconds to change your mind.
 
-- **Default instructions upgrade on their own:** When the app ships improved built-in guidance, any stage you never edited is refreshed automatically and quietly. If you have written your own instructions, they are kept exactly as written; a clear notice tells you a newer built-in version is available, lets you compare the two, and lets you switch to the new version with one click when you are ready.
-- **A much faster first full organize and data repair:** Many messages are now handled at the same time with no artificial waiting. Ordinary promotions, settled receipts, and expired verification codes are finished in one quick step, while only genuinely detailed mail goes through deeper reading. A gentler protection option capped at 45 requests per minute is still available for free keys that need it.
-- **Data repair keeps running when you change pages:** Leaving the Data Repair area no longer interrupts it. When you come back, the live progress, counters, and controls are still there and continue exactly where they are.
-- **Richer event chain tools:** Choose whether the app discovers and updates event chains automatically or only updates chains you already have. View every chain strictly from oldest to newest or newest to oldest. Build a chain from a single email and let the app pull in closely related messages, open a detailed management window to change a node's date and time, add or remove linked mail, split one chain into two, merge several chains, and clean up empty or single-message clutter with one click.
-- **A Home page that opens instantly with thousands of messages:** The list shows the newest fifty messages first and quietly loads more as you scroll, so a mailbox with several thousand messages opens right away. Changing a search or account view returns to the top of the results almost instantly.
+### 2.2 Today's Briefing and Custom-Range Briefings
 
-### Carried over from v0.1.9
+- Choose any briefing scope you like: "Since last briefing", "Today", "Last 7 days", "Custom dates", or "All mail".
+- After you click "Generate Briefing" or "Refresh Briefing", content streams onto the screen section by section, and category capsules color themselves automatically so key items stand out.
+- If you press stop while it is still writing, the app cleanly restores the previous complete briefing and never leaves a half-written one.
+- Click "History" to preview, copy, or download past briefings, and to clean up briefings you no longer need.
 
-- **Read mail right away on first import:** The first organize imports your local mail immediately so you can read and search it, then organizes from the newest message to the oldest so the last one to two weeks are ready first. If it is interrupted, it resumes automatically next time.
-- **Faster multi-message processing:** Similar messages are grouped into a batch, which dramatically cuts network round-trips and finishes sooner. If one unusual message cannot be read, it is handled on its own without disturbing the rest of its batch.
-- **API Rate Profile:** Under Settings in Usage Guard & Cache you can choose Steady Guard, Balanced, or High Throughput to match your provider's capacity.
-- **Automatic cooldown notice:** When the provider signals too many requests, the app briefly cools down and shows "cooling down Xs before continuing..." at the top, then continues seamlessly without interrupting the task.
-- **Batch exemption from the daily reminder limit (on by default):** Manual full-library repairs and first-time organizing no longer pause partway at the daily reminder limit. Clear the checkbox if you prefer to enforce the limit strictly.
+### 2.3 Two-Mail-View Reading and In-Place Translation
 
-### Carried over from v0.1.8
+- The left inbox list switches between "Smart Clean View" and "Original Mail View", and tabs let you switch between multiple accounts.
+- Click "↑ Pin to Top" to bring the reading area to the top; drag the bottom handle down to stretch the reading area, and double-click or click "Reset Screen Height" to restore it.
+- The right detail header switches between "Cleaned View" and "Original View". The original view offers "Web Layout" or "Plain Text", and you can toggle "Show Remote Images" as needed.
+- The detail header keeps a standing "AI Translate" bar: "Original | Translated | Bilingual", plus a target-language picker and "Retranslate". Web-layout translation keeps the original images, tables, styles, and hyperlinks in place, and finished translations are cached locally so opening the same mail again needs no repeat request.
 
-- **Much faster data repair:** A repair now checks many messages in parallel and skips anything that already meets your current instructions, so it finishes far sooner and uses less of your daily allowance.
-- **Accurate progress:** The progress bar shows exactly how many messages are done out of the real current scope, with a precise percentage, even after you change a filter partway through.
-- **No accidental changes while repairing:** While a repair is running or paused, the scope, account, mode, and overwrite-locked-modification switch lock automatically so you cannot misfire.
-- **See the model in use:** The Data Repair area clearly shows which model is actually handling the audit and deep extraction right now.
-- **Save and resume:** Switching pages, reaching the daily usage reminder, or pressing pause saves your progress automatically. You can continue later in one click or discard it. The right-hand AI assistant can continue the last unfinished repair too.
-## 1. Quick Start and the Four-Step First-Run Guide
+### 2.4 Manual "Locked Modification" and Ignoring Mail
 
-On first launch, Clever Inbox opens a four-step guide so you can get ready in a few minutes.
+- Expand "Locked Modification" on the right of the details to pin this message's category, extra tags, priority, title, summary, and extracted details by hand, then click "Save Locked Modification".
+- Once locked, daily re-analysis and regular data repair never overwrite your edits. To change them, edit and save again, or click "Unlock (Keep Current Values)" to remove the protection.
+- For low-value mail you do not care about, click "Ignore Message". In Settings you can choose whether ignored mail is "Collapse at the bottom of the list" or "Hide completely", and you can always click "Restore Message" to bring it back.
 
-### 1.1 Step One: Choose the Interface Language
+## Chapter 3: Classification Rules & Filtering
 
-- Choose Simplified Chinese or English.
-- The language applies to navigation, buttons, notices, and this manual. You can change it later under Settings → General & Appearance.
-- Interface language and AI output language are independent. Changing the interface language does not rewrite existing summaries or briefings.
+### 3.1 Create and Adjust Category Rules
 
-### 1.2 Step Two: Add a Key or Import a Key File
+- Open the "Rules & Filters" page, then click "New Category Rule" or edit an existing one.
+- Each rule can configure:
+  - A category name and color.
+  - A "Use this rule name as fixed briefing prefix" switch.
+  - A "Matching Hint" that describes, in one sentence, what this mail looks like.
+  - A "Display Style": "Alert Card", "Table Row", or "Compact List".
+  - A "Keep even if mail looks promotional" switch.
+  - Custom extracted details, each of which can turn on "Exact text check" so extracted numbers and dates are provably present in the original text.
+- Every change automatically keeps the most recent 10 configuration snapshots, so you can click "Restore" whenever you are not satisfied.
 
-You can connect your own AI service in two ways:
+### 3.2 Colored Category Capsules in Briefings and Lists
 
-1. Under Settings → Key Management, create a named key, enter the service address, key, and model name, then click Test Connection.
-2. Drag a `.env`, `.txt`, or `.key` key file into the window, or click to choose one.
+- The color you choose in a rule flows automatically to the Home list, the detail tags, and the category capsules inside Today's Briefing.
+- Key items therefore stand out at a glance, so you can tell what matters without reading every message.
 
-After import, each task slot shows whether a key is configured, but the key itself is never displayed. You can:
+### 3.3 Fuzzy Search and Precise Conditional Filtering
 
-- assign different models to different tasks;
-- reuse one named key for every task slot in one click;
-- reuse the primary key for selected slots only;
-- test connectivity at any time, and stop a test while it runs.
+- The search box at the top of the Home inbox ("Search sender, subject, or keyword") runs smart fuzzy matching. Type a keyword to search across subjects, senders, summaries, extracted details, and tags together, entirely on your computer with no AI usage.
+- Click "Filters" to open the filter drawer and combine precise conditions: categories, uncategorized, priority, sender contains, start date, end date, has attachments, and locked modifications only.
+- On the "Rules & Filters" page, "Manual Mail Screening" is handy for filtering while you look, while "Filter by tag" uses the tag pool to match messages carrying a specific tag.
 
-A missing key never blocks saving other settings. Add one before running that task; the interface shows a gentle warning in the meantime.
+### 3.4 Blocked Senders and Scan Scope Management
 
-### 1.3 Step Three: Read the Manual
+- In "Settings → General Preferences → Blocked Senders", add sender addresses you do not want sent to AI. Mail from these senders is skipped entirely and uses no model quota.
+- In "Settings → Accounts & AI Scope", set an "Earliest date" per mailbox so older history is skipped automatically.
+- If you want to change which folder types are scanned (Inbox, Sent, Archive, or a custom folder), just tell the right-hand Global Assistant and it will set it up in one sentence.
 
-- Open this manual at any time with the Manual button in the top bar.
-- The manual switches between Chinese and English and opens inside the current window.
-- The right-hand AI assistant can also read this manual, so you can ask questions such as “How do I set a daily usage limit?” or “How do I clean local cache?”.
+## Chapter 4: Project Tracking — Event Chains & Comparison Tables
 
-### 1.4 Step Four: Choose Mail Scope and Start the First Organize
+### 4.1 Automatic Event Chain Tracking and No-Revival Batch Management
 
-- Select the mail accounts to process.
-- Choose a history range or a custom start date.
-- Click Estimate Mail Scope. The app fetches and cleans locally, then shows the estimated message count and usage range with zero AI calls.
-- When the scope looks reasonable, start the first organize. You can stop or cancel at any time.
+- The system links related mail on the same topic into a time-ordered event chain, using either "Auto-discover and update chains" or "Only update existing chains". A single chain holds up to 100 progress nodes.
+- You can also click "Create Event Chain" from a message's details, or manually add "+ Log Offline Progress" for things that happen outside mail.
+- Click "Batch select" in the sticky toolbar to tick several chains, or "Select all in filter", then "Archive selected", "Move selected", or "Delete selected" in one pass.
+- After a permanent delete, the system remembers the cleanup, so a later sync will not rebuild the same old matter and bring it back. If you deleted by mistake, click "Undo" in the bottom toast to restore it.
+- Open "Manage / Edit" to adjust node times, add or remove linked mail, split or merge chains, or click "Clean Invalid and Single-Mail Junk Chains" to keep the list tidy.
 
-## 2. Workspace Layout and the Light/Dark Theme
+### 4.2 Create Tracked Projects and Smart Multi-Dimensional Comparison Tables
 
-### 2.1 Three-Pane Layout and Shortcuts
+- Click "New Project" on the left to set a project set, keywords, linked categories, and a tag color.
+- Switch to the "Comparison table" view to "Add Column" or "Add Row" by hand, or click "Organize Table in Assistant" and let AI distill a structured, multi-dimensional comparison table from linked mail.
+- The table updates incrementally by row and column, changing only the relevant parts while leaving everything else intact.
+- Click any cell to edit it by hand; the edit automatically gains "Locked Modification" protection, so later AI table updates never overwrite a locked cell. Click the lock icon on the cell to unlock it.
 
-The workspace has a collapsible left navigation rail, a top status and sync bar, a central content area, and a collapsible right-hand AI assistant sidebar.
-
-- Left navigation: Home, Rules & Filters, Project Tracking, Data Center, Settings.
-- Top bar: Sync Now, Stop Task, Sync Scope, Manual, theme switch, and collapse or expand the assistant.
-- The left rail and right assistant can both collapse to free space for the main content.
-- Appearance supports three modes: Light, Dark, and Follow System.
-- Under Settings → General & Appearance, choose one of eight preset accent colors or open the custom color picker to adjust hue, tune brightness and saturation, type a color value, and preview light and dark results side by side.
+## Chapter 5: Global Assistant — Natural-Language Control Guide
 
-Common shortcuts:
-
-- `Ctrl/Cmd + Shift + L`: switch between Light, Dark, and Follow System.
-- `Ctrl/Cmd + B`: collapse or expand the right-hand AI assistant.
-- `Ctrl/Cmd + Enter`: open the sync scope window, then sync now after confirmation.
-- `Esc`: close the current dialog or drawer; in the mail list it also clears the current selection.
-
-### 2.2 Home Scrolling and the Adjustable Today Briefing
-
-- Today Briefing starts expanded and can collapse into a compact single-line title bar.
-- Click Fit Content to fully expand the briefing.
-- Drag the horizontal handle at the bottom of the briefing to raise or tighten its height; double-click the handle to restore the default height.
-- When the briefing is expanded or taller, scroll down the whole Home page to browse and operate the three-pane mail workspace below.
-- The mail list and mail detail are never squeezed, and scrolling stays smooth.
-- The three-pane mail area fills the full visible screen height by default. Click Pin to Top to jump the reading area to the top, or scroll down for a full-screen reading view.
-- Drag the bottom handle of the mail area to stretch it taller when you want more room. Double-click the handle or click Reset Screen Height to return to screen height.
-- The list opens with the newest fifty messages and quietly adds more as you scroll near the bottom, so a mailbox with thousands of messages opens instantly; changing the search text or account returns the list to the top almost immediately.
-
-- The priority radar collapses to a single line when nothing urgent needs attention, expands when urgent mail arrives, and can be resized with the drag handle.
-- Dismissed radar items stay hidden on the next visit until you clear the dismissed list.
-
-### 2.3 Mail Detail Split View and Right-Side Vertical Split
-
-- In mail detail, the left side is the body and the right side is the information panel; drag left and right to adjust widths.
-- The right information panel has Summary / Key Facts / Locked Modification on top and Related Mail below.
-- Drag the divider between them to adjust the height ratio; double-click the divider to restore the default ratio.
-- Related Mail can collapse or expand in one click.
-- Click the > button on the right summary panel to fold it into a slim rail and let the message fill the width; click < to bring the panel back. The left and right side panes can also be folded together for a full-width reading view.
-- When a message belongs to an event chain, a read-only Event Chain tab lists the chain from oldest to newest, highlights the current message, and lets you jump to other mail or offline progress in the same chain.
-
-### 2.4 Kilo-Style Two-Column Settings
-
-The Settings page has a secondary navigation column on the left with live search in Chinese and English. Settings are grouped into seven modules:
-
-1. Key Management
-2. Model Assignment
-3. General & Appearance
-4. Accounts & AI Access Scope
-5. Usage Guard & Cache
-6. Local Rerun & Maintenance
-7. Cleaning & Briefing Instructions
-
-Under Model Assignment, a flexible Data Audit & Repair task slot is also available; when it is left unconfigured, a nearby task's working key is reused automatically.
-
-## 3. Full-Format Reading and the Privacy Sandbox
-
-### 3.1 Clean Layout View
-
-Clean Layout extracts a clear body and keeps as much readable structure as possible:
-
-- renders tables and lists;
-- shows a calendar invite card with time, location, and organizer;
-- shows an attachment list;
-- folds quoted history and reports how much was folded.
-
-- The top toolbar keeps Original, Translated, and Bilingual within reach while you read, and also offers a target-language picker and Retranslate.
-- Translation works in Clean Layout, in the original web layout, and in plain text. In the web layout, pictures, tables, styles, and links stay in place; only the readable text changes and link labels follow the translation.
-- A finished translation is cached locally. Reopening the same message and view shows it instantly without another request; Retranslate forces a fresh version when you want one.
-
-### 3.2 Original Mail Safe Sandbox View
-
-- Restores the original web layout inside an isolated sandbox and shows inline images automatically.
-- Blocks remote network images by default so senders cannot use tracking pixels to learn when you read mail.
-- Lets you show remote images for the current message on demand.
-- Offers a plain-text view as an alternative.
-- The same translation toolbar stays available in both the web layout and the plain-text view, so you can translate without leaving the original-mail reading mode.
-- Supports Open in Mail Client to jump to the original message.
+The right-hand "Global Assistant" supports multiple sessions and lets you hand off tedious work in the most natural, everyday words.
 
-## 4. Direct Summaries, Field Verification, Micro Summaries, and Single-Message Reprocess
-
-- Summaries are bottom-line-first: they lead with the core conclusion, deadline, amount, or action instead of shell phrases such as “This email is about…”.
-- Ordinary notifications that do not enter deep extraction still receive a concise micro summary, never a blank field.
-- Key facts appear as pills with their original-text verification state:
-  - Verified: the value matches the original text.
-  - No full match found in the original: shown as a clear warning, never silently ignored.
-- Key facts can be copied in one click.
-- The Locked Modification drawer lets you:
-  - adjust category, extra tags, priority, title, summary, and fields;
-  - save a locked modification so daily cleaning and reruns never overwrite it;
-  - mark the sender for priority attention or reduced interruption.
-- Every mail header supports Reprocess. Even a message previously marked ignored can be force-reanalyzed for that single message.
+### 5.1 Everyday Command Examples
 
-## 5. Local Multi-Word Fuzzy Search and Multi-Dimensional Filters
+- Govern mail across the whole library by condition, for example "mark all verification code emails as ignored" or "ignore every promotional email from three months ago".
+- Acknowledge Home high-priority radar with exceptions, for example "except scholarships and rent bills, mark all other high-priority reminders as acknowledged".
+- Clean up stale event chains in bulk, for example "delete the free event chains that have been idle for more than 14 days and are unrelated to job hunting".
+- Do more in one sentence: create or edit a category rule, switch to dark theme and an accent color, create a project and organize its comparison table, generate a topic briefing on demand, or adjust the staged organizing instructions.
 
-- Switch the viewing scope by mail account.
-- Multi-word fuzzy search covers subject, sender, body, summary, category name, extracted fields, and tags.
-- Search runs entirely locally and never calls AI.
-- The filter drawer combines:
-  - category rules;
-  - uncategorized;
-  - high, medium, and low priority;
-  - sender keyword;
-  - start and end dates;
-  - has attachments;
-  - locked modifications only.
-- The interface shows the number of active filter conditions in real time and supports one-click clear.
+### 5.2 Safety Confirmation and Empty-Filter Protection
 
-## 6. Category Rule Management
+- Every action that changes data strictly follows the rule "preview the confirmation card first, then click 'Confirm & Apply' to make it take effect". Nothing happens behind your back.
+- When you ask it to "process the current filter" but the page has no filter set, the assistant stops and warns you automatically, so it never sweeps your whole mailbox at once.
 
-- Create, edit, enable, disable, and delete rules.
-- For each rule, set:
-  - a custom color;
-  - priority;
-  - display mode;
-  - recognition hints;
-  - extraction fields, with required and exact-verification options.
-- Before changing rules, preview the historical impact to see how many old messages are involved and the rough usage range.
-- Roll back the previous rule change when needed.
+### 5.3 Large-Batch Notices, Standalone-Tab Review, and Double Undo
 
-- Briefing tags can display in a rule or project color as a readable colored pill.
-- Turn on the fixed briefing prefix for a rule when its tag should always appear before the title.
+- When a single action affects 50 items or more, the confirmation card shows a clear large-batch notice and lets you "Show details"; after you confirm, it runs safely in batches.
+- For batch "Locked Modification" changes, you can open a dedicated review window, expand it to fullscreen, or click "Open in a New Tab" for a wide, line-by-line review.
+- Every applied confirmation card offers its own "Undo" button, and every conversation bubble offers "Roll back before this turn". You can therefore fully restore multi-step changes in reverse order whenever you want.
 
-## 7. Project Tracking and Project-Set Tree Grouping
+### 5.4 Long-Term Memory Notepad
 
-- Manage multiple projects in a collapsible project-set tree.
-- Ignored projects automatically fold into a bottom group to keep the list clean.
-- Switch between Timeline and Multi-Dimensional Comparison Table:
-  - the timeline is best for reviewing progress in order;
-  - the table is best for comparing deadlines, amounts, status, and other key facts side by side.
-- Table cells support inline editing; locked modifications are protected from AI refresh. Click the lock badge to unlock while keeping the current value.
-- Add or remove columns, hide or order columns, and add or remove linked mail manually.
+- Click "Memory Notepad" at the top of the assistant, or simply tell the assistant to remember your background and preferences.
+- Notes can be transparently reviewed by "Global", "Chat Only", a specific project, or a specific category, and you can pin, edit, or delete them, so you always know exactly what the assistant remembers.
 
-- Each tracked matter can show a progress timeline that combines mail updates with offline progress.
-- Choose between automatic event discovery and update-only mode; in update-only mode new follow-up mail is added to an existing chain but no brand-new chain is created.
-- Every chain can be viewed strictly in time order, oldest to newest or newest to oldest, and each mail keeps its own distinct subject line inside the chain.
-- In mail detail, the read-only Event Chain tab follows the chain from oldest to newest, highlights the message you are reading, and opens other mail or offline progress in the same chain without any edit or delete controls.
-- Each event chain can hold up to 100 progress nodes. When a chain is full, the app keeps it intact and asks you to split it or start a new one instead of silently dropping progress.
-- Build a chain from a single email and let the app pull in closely related messages, or open the detailed management window to change a node's date and time, add or remove linked mail, split one chain into two, or merge several chains.
-- Clean up empty or single-message clutter with one click; mail in the mail client is never touched.
-- Use clear status badges to see what is urgent, active, mostly done, or completed; matters with no activity for 14 days are marked.
-- Give each project its own color so it is easy to recognize across the workspace.
+## Chapter 6: Data Center, Settings & Troubleshooting
 
-## 8. Per-Account Earliest AI Date and Automatic Ignore Skips
+### 6.1 The Difference Between "Refresh" and "Sync Now"
 
-Under Settings → Accounts & AI Access Scope, set an independent Earliest Processable Date for each mailbox.
+- "Refresh" on the left only re-reads data already saved on your computer to align lists and counts. It never fetches mail online and uses zero quota.
+- "Sync Now" on the right connects to your mail client, incrementally pulls new mail, and sends it to AI cleaning. It is the one that truly fetches new mail.
 
-The following mail is skipped automatically during sync, batch rerun, and both today and custom briefings, with zero model requests:
+### 6.2 Synced-Range Memory
 
-- mail older than that mailbox's earliest processable date;
-- mail you manually ignored;
-- mail from blocked senders;
-- mail linked to an ignored project or an ignored project set.
+- Under each mailbox account you will see the synced date range, for example "Synced: 2026-11-13 to present".
+- Clicking sync again only scans the newest mail. When you widen the span from `7d` to `3m` or `1y`, the system automatically works out and fetches only the history gaps not yet covered, so it never wastes traffic on repeats.
 
-## 9. Top Soft Usage Limit and One-Click Reset
+### 6.3 Data Repair and Repairing Incomplete Bodies
 
-- Settings provides a daily soft limit for successful calls.
-- The fastest request profile is the default and runs without artificial pacing; if a free key needs protection, a gentler profile of at most 45 requests per minute is still available.
-- When the limit is reached, background calls pause automatically and the top bar shows a gentle notice.
-- You can:
-  - click Reset Today's Count and Continue;
-  - or temporarily allow the rest of today's tasks.
+- After changing category rules or cleaning instructions, open "Data Center → Data Repair" and choose "AI step-by-step audit and targeted repair (recommended)" or "Full re-run with current instructions".
+- Repair automatically skips mail that already matches your current instructions and protects your locked modifications. You can pause at any time, resume from the breakpoint, and use "Undo last repair".
+- If an older message body was not fully read during fetching, use "Repair Incomplete Historical Bodies (Zero-Token Local Re-Read)". It runs entirely on your computer and uses no model quota.
 
-## 10. Data Center and Local Fine-Grained Cleanup
+### 6.4 Four-Stage Fine-Grained Local Cache Cleanup and Re-Import Blocks
 
-### 10.1 Export External Knowledge Files
+- In "Data Center → Fine-Grained Local Cache Cleanup", precisely clear local copies by processing stage (pending / not cleaned, quick screening done only, cleaning failed, deep extraction complete), tag, priority, and time range.
+- There are two cleanup modes:
+  - "Full clear · no trace": clears local copies, so a later wider sync can import them again.
+  - "Clear and block re-import": clears local copies and records a block under "Blocked Re-import Records", so later syncs skip these messages automatically. You can review or "Remove record" at any time.
 
-- Export Markdown files for notes tools or external large-model analysis.
-- Exports never contain keys.
-- Filter by time, account, tag, or sender first, then export the needed range.
+### 6.5 Global Configuration Checkpoints and Daily Usage Guard
 
-### 10.2 Backfill Incomplete Historical Bodies
+- In "Settings → Cleaning & Briefing Instructions → Global Configuration Checkpoints" (or "Data Center → Workspace Profile Backup"), you can "Create Configuration Checkpoint", "Pin" an important one, click "Preview Differences", then "Export current config" or "Export file" to save it locally. Exporting strips all model keys automatically, so it is safe by design.
+- On a new computer, use "Import checkpoint file" to restore the whole set of rules, instructions, memory, projects, and locked modifications.
+- In "Settings → Usage Guard & Cache", set the "Daily reminder limit" (default 200,000). Manual batch tasks can be exempted from pausing at the limit by default, and you can switch the API rate profile as needed.
 
-- Backfill incomplete historical bodies in one click.
-- Backfill reads bodies and attachment structure from the local mail client only; it calls no AI and never changes the original mailbox.
+### 6.6 Common Error Diagnostic Cards
 
-### 10.3 Briefing History
+When something goes wrong, a plain-language diagnostic card explains the cause and the fix. Common cases include:
 
-- Browse, download, and copy historical briefings.
-- Clean briefing history by time.
-- When cleaning, you may keep the progress anchor to avoid re-summarizing old mail later.
+- A wrong model name: the card names the exact task slot and the current model, and offers "Open models & keys settings" in one click.
+- An invalid key or insufficient balance: the card tells you to check the key and account balance, then retry.
+- Too many requests: the app automatically enters a countdown cooldown and resumes seamlessly afterward, with no manual action needed.
+- No mailbox detected: confirm Thunderbird is connected and its accounts are readable, then reopen the "Sync Scope" window and try again.
 
-### 10.4 Four-Stage Local Fine-Grained Cleanup
+### 6.7 100% Read-Only Privacy Promise for Original Mail
 
-The Data Center offers a four-stage cleanup view:
-
-1. Pending
-2. Screened only
-3. Processing error
-4. Deep extraction complete
-
-Combine filters:
-
-- tags;
-- priority;
-- mail account;
-- time range;
-- keyword;
-- ignored mail only.
-
-Download a backup before cleaning when needed. Cleanup offers two modes:
-
-- Clear Local Records Only: re-import remains possible later.
-- Clear and Record for Re-Import Blocking: future syncs skip those messages automatically.
-
-**Important safety note: all cleanup applies only to plugin-local storage. Original mail in the mail client is never deleted or modified.**
-
-### 10.5 Re-Import Blocking Record Management
-
-- A collapsible Re-Import Blocking Records drawer sits at the bottom.
-- Search by account or keyword.
-- Restore a single record, restore filtered records in bulk, or clear everything.
-
-### 10.6 Workspace Configuration Export and Import
-
-- Export the workspace configuration for backup or migration.
-- Import restores rules, memory, projects, and related content.
-- The workspace configuration never contains keys.
-
-- Workspace export also includes your initial organization guidance and tracked event progress, so a backup or migration keeps the full picture.
-
-### 10.7 Data Repair
-
-In the Data Center you can choose the repair scope by time range, by a specific mailbox account, or by the current filtered set. Repair offers two ways to work:
-
-- Smart layered audit and repair: checks from quick screening upward through deep extraction and tags. Messages that already comply with your current instructions are skipped without extra usage, so only the parts that truly need work are repaired.
-- Full re-clean: reprocesses the chosen scope completely under your current instructions.
-
-You can stop at any time and every completed repair is kept. Switching to another page no longer interrupts a repair: return at any time and the live progress and controls are right where you left them. Routine promotions, settled receipts, and expired verification codes are finished in one quick step, while only genuinely detailed mail goes through deeper reading. **Data Repair only updates message extraction results and tags. It never alters any briefing that has already been generated, and it never touches original mail in the mail client.**
-
-### 10.8 Tag Cleanup
-
-- Tags are deduplicated, cleaned, and normalized automatically for every message.
-- Each message keeps at most 25 tags by default (adjustable between 10 and 60); anything beyond the cap is safely trimmed.
-- A one-click cleanup removes orphaned, abnormal, or stale tags while keeping valid tags and your locked modifications.
-## 11. Built-In AI Assistant (Copilot)
-
-- Switch between multiple sessions for different topics.
-- The top shows context usage and warns when it runs high; compress it into a summary in one click to make room.
-- The long-term memory notepad supports four scopes:
-  - global;
-  - current conversation only;
-  - a specific project;
-  - a specific category.
-- Pinned notes stay visible; when the AI writes memory, a notice appears with a one-click undo.
-- The assistant can:
-  - search local mail;
-  - read the manual and memory;
-  - show a confirmation card before changing rules, organizing a comparison table, generating a custom briefing, or planning local cache cleanup.
-- Every data-changing action requires your explicit confirmation; rule and memory changes support one-click undo.
-
-### 11.1 Instruction Diagnosis and Tuning
-
-- When a selected message's summary, extracted facts, tags, or briefing style feels off, tell the assistant directly what is wrong in the right-hand chat.
-- The assistant reads your current instructions and that message's processing state, explains the likely cause, and shows a visual difference confirmation card for the proposed change.
-- After you confirm, you can click Re-analyze Selected Mail Now, or jump to Data Repair to handle a larger range under the new instructions.
-
-### 11.2 Configuration Checkpoints and Conversation Rollback
-
-- Create named configuration checkpoints, preview the differences between the current setup and any checkpoint, and restore any checkpoint in one click.
-- Checkpoints are lightweight: they record settings, instructions, rules, memory, and projects only, and never duplicate original mail.
-- Delete checkpoints you no longer need.
-- Every assistant reply in the right-hand chat offers Roll back before this turn. Using it removes that turn and also reverts any instruction, rule, memory, project, or message extraction update made from that point onward.
-
-
-## 12. Cleaning and Briefing Instructions
-
-Under Settings → Cleaning & Briefing Instructions you can tune three instruction stages to match your preferences:
-
-1. Screening & Summary Instructions: decide which mail is worth tracking and how summaries and entries should read.
-2. Deep Extraction & Tagging Instructions: decide which facts matter, how they are verified, and how tags are chosen.
-3. Briefing Generation Instructions: decide the tone, structure, focus, and level of detail in briefings.
-
-For each stage you can:
-
-- view the current content;
-- edit it freely;
-- compare it with the factory default;
-- restore the factory default in one click.
-
-The organization preference you enter during initial setup is folded into the screening stage automatically, while image text recognition always stays automatic and needs no separate setup.
-
-**System safety protections stay locked automatically.** Untrusted mail is always isolated as pure data, preprocessing notices are filtered, original links are preserved, and the output format is protected. Even if you write very little, or leave one stage empty for now, minimal safety rules still apply, so custom instructions can never weaken safety.
-## 13. Troubleshooting
-
-- **A key is missing**: add the key for that task under Settings → Key Management. Other settings still save normally.
-- **Connection test fails**: check the service address, key validity, and model name, then confirm the network can reach the service.
-- **Some messages are unfinished**: the bottom status bar shows the count. Retry all or retry one by one; retries use locally cached content and do not download mail again.
-- **A task seems stuck**: click Stop Task in the top bar or the stop button in that panel. The interface unlocks immediately, and you can start again later.
-- **The estimate range is empty**: try a wider range, or check whether blocked senders or the earliest processable date are set too strictly.
-- **The interface language is wrong**: choose it again under Settings → General & Appearance or in the first-run guide.
-- **Remote images do not appear**: remote images are blocked by default for privacy; choose to show them for the current message.
-
-## 14. Quick Start Checklist
-
-- First launch: choose the interface language, then connect a working AI service.
-- Import keys: prefer a named key with a connectivity test, or drop in a key file.
-- Read the manual first: learn where navigation, sync, stop, and retry live.
-- Start small: organize the last 7 days before trying a larger range.
-- Check usage: run the zero-cost estimate before starting.
-- Check key facts: verification codes, links, dates, and identifiers follow the verified result.
-- Locked fallback: every AI result can be saved as a locked modification and will not be overwritten; unlocking keeps the current displayed value.
-- Back up regularly: export the range you need in the Data Center before cleanup.
-- Remember the safety baseline: cleanup only touches plugin-local storage, and original mail is always safe.
+All of Clever Inbox's analysis, organizing, ignoring, and local cache cleanup work only on this computer's extension storage, with no third-party relay server. At the permission level, it never deletes, never moves, and never modifies a single original message in your Thunderbird mailbox. Your mail always belongs only to you.

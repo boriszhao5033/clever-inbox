@@ -3,11 +3,41 @@ import { uiT, type LocaleCode, type MailAccountInfo, type SyncCoverageRecord } f
 
 export type SyncScopeMode = "years" | "date";
 export type ScopeWarningTier = "none" | "over5y" | "over10y";
+export type SyncSpanUnit = "days" | "months" | "years";
+export type SyncPresetId = "7d" | "1m" | "3m" | "6m" | "1y" | "2y" | "5y" | "10y";
+
+export interface SyncPresetOption {
+  readonly id: SyncPresetId;
+  readonly unit: SyncSpanUnit;
+  readonly amount: number;
+  readonly labelKey:
+    | "sync.scope.preset7d"
+    | "sync.scope.preset1m"
+    | "sync.scope.preset3m"
+    | "sync.scope.preset6m"
+    | "sync.scope.preset1y"
+    | "sync.scope.preset2y"
+    | "sync.scope.preset5y"
+    | "sync.scope.preset10y";
+}
+
+export const SYNC_SCOPE_PRESETS: readonly SyncPresetOption[] = [
+  { id: "7d", unit: "days", amount: 7, labelKey: "sync.scope.preset7d" },
+  { id: "1m", unit: "months", amount: 1, labelKey: "sync.scope.preset1m" },
+  { id: "3m", unit: "months", amount: 3, labelKey: "sync.scope.preset3m" },
+  { id: "6m", unit: "months", amount: 6, labelKey: "sync.scope.preset6m" },
+  { id: "1y", unit: "years", amount: 1, labelKey: "sync.scope.preset1y" },
+  { id: "2y", unit: "years", amount: 2, labelKey: "sync.scope.preset2y" },
+  { id: "5y", unit: "years", amount: 5, labelKey: "sync.scope.preset5y" },
+  { id: "10y", unit: "years", amount: 10, labelKey: "sync.scope.preset10y" },
+];
 
 export interface SyncScopeValue {
   mode: SyncScopeMode;
   years: number;
   startDate: string;
+  spanUnit?: SyncSpanUnit;
+  spanAmount?: number;
 }
 
 export interface SyncScopePrefs {
@@ -18,9 +48,12 @@ export interface SyncScopePrefs {
 
 export const SYNC_SCOPE_PREFS_KEY = "ci.syncScopePrefs";
 export const DAY_MS = 86_400_000;
-const YEAR_MS = 365.25 * DAY_MS;
+export const MONTH_MS = 30 * DAY_MS;
+export const YEAR_MS = 365.25 * DAY_MS;
 export const MIN_YEARS = 1;
 export const MAX_YEARS = 30;
+const MAX_DAYS = Math.round(MAX_YEARS * 365.25);
+const MAX_MONTHS = MAX_YEARS * 12;
 const PRESENT_THRESHOLD_MS = 36 * 3_600_000;
 
 function pad(value: number): string {
@@ -40,6 +73,52 @@ export function clampYears(years: number): number {
   return rounded;
 }
 
+export function clampSpanAmount(unit: SyncSpanUnit, amount: number): number {
+  if (unit === "days") {
+    if (!Number.isFinite(amount)) return 7;
+    const rounded = Math.round(amount);
+    if (rounded < 1) return 7;
+    if (rounded > MAX_DAYS) return MAX_DAYS;
+    return rounded;
+  }
+  if (unit === "months") {
+    if (!Number.isFinite(amount)) return 1;
+    const rounded = Math.round(amount);
+    if (rounded < 1) return 1;
+    if (rounded > MAX_MONTHS) return MAX_MONTHS;
+    return rounded;
+  }
+  return clampYears(amount);
+}
+
+function maxSpanAmount(unit: SyncSpanUnit): number {
+  if (unit === "days") return MAX_DAYS;
+  if (unit === "months") return MAX_MONTHS;
+  return MAX_YEARS;
+}
+
+function spanToMs(unit: SyncSpanUnit, amount: number): number {
+  if (unit === "days") return amount * DAY_MS;
+  if (unit === "months") return amount * MONTH_MS;
+  return amount * YEAR_MS;
+}
+
+function parseSpanUnit(raw: string): SyncSpanUnit {
+  if (raw === "days" || raw === "months") return raw;
+  return "years";
+}
+
+export function resolveEffectiveSpan(value: SyncScopeValue): { unit: SyncSpanUnit; amount: number } {
+  const unit = value.spanUnit;
+  if (unit === "days" || unit === "months" || unit === "years") {
+    const rawAmount = typeof value.spanAmount === "number" && Number.isFinite(value.spanAmount)
+      ? value.spanAmount
+      : (unit === "years" ? value.years : 1);
+    return { unit, amount: clampSpanAmount(unit, rawAmount) };
+  }
+  return { unit: "years", amount: clampYears(value.years) };
+}
+
 export function yearsToCutoffTs(years: number, nowMs: number = Date.now()): number {
   return nowMs - clampYears(years) * YEAR_MS;
 }
@@ -55,7 +134,12 @@ export function dateToCutoffTs(dateText: string, nowMs: number = Date.now()): nu
 }
 
 export function computeScopeCutoff(value: SyncScopeValue, nowMs: number = Date.now()): number {
-  if (value.mode === "years") return yearsToCutoffTs(value.years, nowMs);
+  if (value.mode === "years") {
+    const { unit, amount } = resolveEffectiveSpan(value);
+    const spanMs = spanToMs(unit, amount);
+    const floor = nowMs - MAX_YEARS * YEAR_MS;
+    return Math.max(floor, Math.min(nowMs, nowMs - spanMs));
+  }
   return dateToCutoffTs(value.startDate, nowMs);
 }
 
@@ -72,7 +156,14 @@ export function getScopeTier(cutoffTs: number, nowMs: number = Date.now()): Scop
 }
 
 export function defaultSyncScopeValue(nowMs: number = Date.now()): SyncScopeValue {
-  return { mode: "years", years: MIN_YEARS, startDate: formatDateInput(yearsToCutoffTs(MIN_YEARS, nowMs)) };
+  const cutoff = nowMs - MONTH_MS;
+  return {
+    mode: "years",
+    years: 1,
+    spanUnit: "months",
+    spanAmount: 1,
+    startDate: formatDateInput(cutoff),
+  };
 }
 
 export function dateInputBounds(nowMs: number = Date.now()): { min: string; max: string } {
@@ -86,11 +177,33 @@ function parseScopePref(value: unknown): SyncScopeValue | null {
   if (rawMode !== "years" && rawMode !== "date") return null;
   const mode: SyncScopeMode = rawMode === "date" ? "date" : "years";
   const rawYears = record["years"];
-  const years = typeof rawYears === "number" && Number.isFinite(rawYears) ? clampYears(rawYears) : MIN_YEARS;
+  let years = typeof rawYears === "number" && Number.isFinite(rawYears) ? clampYears(rawYears) : MIN_YEARS;
+  const rawSpanUnit = record["spanUnit"];
+  const hasSpanUnit = rawSpanUnit === "days" || rawSpanUnit === "months" || rawSpanUnit === "years";
+  const rawSpanAmount = record["spanAmount"];
+  const hasSpanAmount = typeof rawSpanAmount === "number" && Number.isFinite(rawSpanAmount);
+  let spanUnit: SyncSpanUnit | undefined;
+  let spanAmount: number | undefined;
+  if (hasSpanUnit) {
+    spanUnit = rawSpanUnit;
+    spanAmount = hasSpanAmount ? clampSpanAmount(spanUnit, rawSpanAmount) : (spanUnit === "years" ? years : 1);
+    if (spanUnit === "years") years = spanAmount;
+  } else if (mode === "years") {
+    spanUnit = "years";
+    spanAmount = years;
+  }
   const rawStartDate = record["startDate"];
-  const startDate = typeof rawStartDate === "string" && rawStartDate.length > 0
-    ? rawStartDate
-    : formatDateInput(yearsToCutoffTs(years));
+  let startDate: string;
+  if (typeof rawStartDate === "string" && rawStartDate.length > 0) {
+    startDate = rawStartDate;
+  } else if (spanUnit !== undefined && spanAmount !== undefined) {
+    startDate = formatDateInput(computeScopeCutoff({ mode, years, startDate: "", spanUnit, spanAmount }));
+  } else {
+    startDate = formatDateInput(yearsToCutoffTs(years));
+  }
+  if (spanUnit !== undefined && spanAmount !== undefined) {
+    return { mode, years, startDate, spanUnit, spanAmount };
+  }
   return { mode, years, startDate };
 }
 
@@ -163,18 +276,33 @@ export interface SyncScopeControlsProps {
   coverageByAccount?: ReadonlyMap<string, SyncCoverageRecord>;
 }
 
-const YEARS_PRESETS = [1, 2, 5, 10] as const;
 const chipBase = "ci-seg-btn";
 const chipActive = "ci-seg-btn-active";
 const chipIdle = "";
 const inputClass = "w-24 rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
+const numberInputClass = "w-16 rounded-sm border border-[var(--ci-border-default)] bg-[var(--ci-bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--ci-text-primary)] outline-none focus:border-[var(--ci-border-focus)] dark:border-[var(--ci-border-default)] dark:bg-[var(--ci-bg-canvas)] dark:text-[var(--ci-text-primary)]";
+const selectClass = "ci-input px-1 py-0.5 text-[11px]";
 const labelClass = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 export function SyncScopeControls(props: SyncScopeControlsProps) {
   const { locale, accounts, selectedAccountIds, onToggleAccount, onSelectAll, onClearAll, value, onChange, tier, showFirstImportNotice, loading, loadError, coverageByAccount } = props;
   const bounds = dateInputBounds();
+  const nowMs = Date.now();
+  const effective = resolveEffectiveSpan(value);
   const isLoading = loading === true;
   const showCoverage = coverageByAccount !== undefined;
+
+  function applySpan(unit: SyncSpanUnit, rawAmount: number): void {
+    const amount = clampSpanAmount(unit, rawAmount);
+    onChange({
+      ...value,
+      mode: "years",
+      spanUnit: unit,
+      spanAmount: amount,
+      years: unit === "years" ? amount : value.years,
+      startDate: formatDateInput(nowMs - spanToMs(unit, amount)),
+    });
+  }
 
   return (
     <div className="space-y-3">
@@ -234,15 +362,47 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
           <button type="button" onClick={() => onChange({ ...value, mode: "date" })} className={`${chipBase} ${value.mode === "date" ? chipActive : chipIdle}`}>{uiT(locale, "sync.scope.byDate")}</button>
         </div>
         {value.mode === "years" ? (
-          <div className="mt-1 flex flex-wrap items-center gap-1">
-            {YEARS_PRESETS.map((years) => (
-              <button key={years} type="button" onClick={() => onChange({ ...value, years })} className={`${chipBase} ${value.years === years ? chipActive : chipIdle}`}>{`${years}y`}</button>
-            ))}
-            <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
-              {uiT(locale, "sync.scope.yearsLabel")}
-              <input type="number" min={MIN_YEARS} max={MAX_YEARS} value={value.years} onChange={(event) => onChange({ ...value, years: clampYears(Number(event.target.value)) })} className={inputClass} />
-              <span>{uiT(locale, "sync.scope.yearsUnit")}</span>
-            </label>
+          <div className="mt-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-1">
+              {SYNC_SCOPE_PRESETS.map((preset) => {
+                const active = effective.unit === preset.unit && effective.amount === preset.amount;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`sync-preset-${preset.id}`}
+                    onClick={() => applySpan(preset.unit, preset.amount)}
+                    className={`${chipBase} ${active ? chipActive : chipIdle}`}
+                  >
+                    {uiT(locale, preset.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <label className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
+                {uiT(locale, "sync.scope.customSpanLabel")}
+                <input
+                  data-testid="sync-custom-span-input"
+                  type="number"
+                  min={1}
+                  max={maxSpanAmount(effective.unit)}
+                  value={effective.amount}
+                  onChange={(event) => applySpan(effective.unit, Number(event.target.value))}
+                  className={numberInputClass}
+                />
+                <select
+                  data-testid="sync-custom-span-unit"
+                  value={effective.unit}
+                  onChange={(event) => applySpan(parseSpanUnit(event.target.value), effective.amount)}
+                  className={selectClass}
+                >
+                  <option value="days">{uiT(locale, "sync.scope.unitDays")}</option>
+                  <option value="months">{uiT(locale, "sync.scope.unitMonths")}</option>
+                  <option value="years">{uiT(locale, "sync.scope.unitYears")}</option>
+                </select>
+              </label>
+            </div>
           </div>
         ) : (
           <label className="mt-1 flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
