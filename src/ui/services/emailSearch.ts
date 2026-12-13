@@ -1,6 +1,8 @@
 import type { ExtractedItem, LocaleCode, Rule, RulePriority, StoredEmail } from "../../index";
 import { neutralizeFenceMarkers, uiT, wrapUntrustedEmail } from "../../index";
 import { fieldValueText, getExtraTags } from "../components/emailDetailHelpers";
+import { resolveRuleReference } from "../copilot/copilotEntityResolver";
+import { computeEmailFacets, filterEmailsWithServerCriteria, hasAnyBulkCriteria, parseServerBulkCriteria } from "./serverBulkQueryEngine";
 import { queries } from "./runtime";
 
 export interface InboxFilterState {
@@ -130,11 +132,27 @@ function asPriorityArray(value: unknown): RulePriority[] {
 }
 function asBoolean(value: unknown): boolean { return value === true; }
 function clampLimit(value: unknown): number {
-  const parsed = typeof value === "number" ? Math.floor(value) : 8;
-  return Number.isFinite(parsed) ? Math.min(20, Math.max(1, parsed)) : 8;
+  const parsed = typeof value === "number" ? Math.floor(value) : 50;
+  return Number.isFinite(parsed) ? Math.min(200, Math.max(1, parsed)) : 50;
+}
+function clampOffset(value: unknown): number {
+  const parsed = typeof value === "number" ? Math.floor(value) : 0;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 function safeExcerpt(text: string): string {
   return text.replace(/UNTRUSTED_EMAIL_[0-9a-z]*/gi, " ").replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
+}
+function clipSearchText(value: string, max: number): string {
+  const clean = neutralizeFenceMarkers(value).replace(/\s+/g, " ").trim();
+  return clean.length > max ? clean.slice(0, Math.max(0, max - 1)) + "\u2026" : clean;
+}
+function primaryRuleLabel(email: StoredEmail, itemsByEmail: ReadonlyMap<string, readonly ExtractedItem[]>, rules: readonly Rule[]): string {
+  const items = itemsByEmail.get(email.id) ?? [];
+  let primary: ExtractedItem | undefined;
+  for (const item of items) if (primary === undefined || item.importanceScore > primary.importanceScore) primary = item;
+  if (primary === undefined || primary.ruleId === null) return "-";
+  const rule = rules.find((entry) => entry.id === primary.ruleId);
+  return rule?.name ?? primary.ruleId;
 }
 
 export async function runLocalEmailSearchTool(args: Record<string, unknown>, locale: LocaleCode): Promise<{ content: string; count: number }> {
@@ -146,7 +164,13 @@ export async function runLocalEmailSearchTool(args: Record<string, unknown>, loc
   const itemsByEmail = new Map<string, ExtractedItem[]>();
   for (const item of items) { const list = itemsByEmail.get(item.emailId); if (list === undefined) itemsByEmail.set(item.emailId, [item]); else list.push(item); }
   const legacyRuleId = asString(args["ruleId"]);
-  const ruleIds = [...new Set([...(legacyRuleId.length > 0 ? [legacyRuleId] : []), ...asStringArray(args["ruleIds"])])];
+  const rawRuleIds = [...new Set([...(legacyRuleId.length > 0 ? [legacyRuleId] : []), ...asStringArray(args["ruleIds"])])];
+  const ruleIds = [...new Set(rawRuleIds.map((raw) => {
+    const lowered = raw.trim().toLowerCase();
+    if (lowered === "__unmatched__" || lowered === "unclassified" || lowered === "\u672a\u5206\u7c7b") return "__unmatched__";
+    const resolved = resolveRuleReference(raw, config.rules);
+    return resolved.ok && resolved.ruleId !== null ? resolved.ruleId : raw;
+  }))];
   const accountId = asString(args["accountId"]);
   const filters: InboxFilterState = {
     ...EMPTY_INBOX_FILTERS,
@@ -158,17 +182,31 @@ export async function runLocalEmailSearchTool(args: Record<string, unknown>, loc
     hasAttachments: asBoolean(args["hasAttachments"]),
     onlyLocked: asBoolean(args["onlyLocked"]),
   };
-  const matched = filterAndRankEmails(emails, itemsByEmail, config.rules, {
+  const ranked = filterAndRankEmails(emails, itemsByEmail, config.rules, {
     activeAccount: accountId.length > 0 ? accountId : null,
     searchQuery: asString(args["query"]),
     filters,
   });
+  const argsForCriteria: Record<string, unknown> = { ...args };
+  delete argsForCriteria["ruleIds"];
+  delete argsForCriteria["ruleId"];
+  const parsed = parseServerBulkCriteria(argsForCriteria, config.rules);
+  if (parsed.ok !== true) {
+    return { content: JSON.stringify({ tool: "search_local_emails", ...parsed }), count: 0 };
+  }
+  const criteria = { ...parsed.criteria, ruleIds };
+  const bulkActive = hasAnyBulkCriteria(parsed.criteria);
+  let matched = bulkActive ? filterEmailsWithServerCriteria(ranked, itemsByEmail, config.rules, criteria) : ranked;
+  if (asBoolean(args["onlyIgnored"])) matched = matched.filter((email) => email.isIgnored);
+  const facets = computeEmailFacets(matched, itemsByEmail, config.rules, Date.now());
   const limit = clampLimit(args["limit"]);
-  const results = matched.slice(0, limit);
+  const offset = clampOffset(args["offset"]);
+  const results = matched.slice(offset, offset + limit);
+  const hasMore = offset + results.length < matched.length;
   const summary = {
     totalMatched: matched.length,
     previewCount: results.length,
-    hasMore: matched.length > results.length,
+    hasMore,
     filterEcho: {
       query: asString(args["query"]) || null,
       ruleIds,
@@ -178,19 +216,35 @@ export async function runLocalEmailSearchTool(args: Record<string, unknown>, loc
       dateTo: filters.dateTo || null,
       hasAttachments: filters.hasAttachments,
       onlyLocked: filters.onlyLocked,
+      onlyIgnored: asBoolean(args["onlyIgnored"]),
       accountId: accountId.length > 0 ? accountId : null,
+      specialTypes: criteria.specialTypes,
+      includeKeywords: criteria.includeKeywords,
+      allKeywords: criteria.allKeywords,
+      excludeKeywords: criteria.excludeKeywords,
+      senders: criteria.senders,
+      olderThanDays: criteria.olderThanDays,
+      olderThanMonths: criteria.olderThanMonths,
       limit,
+      offset,
     },
+    facets,
   };
   const summaryLine = "Summary: " + JSON.stringify(summary);
-  const truncationWarning = summary.hasMore
+  const truncationWarning = hasMore
     ? "\nWARNING: Preview truncated. For bulk cleanup/governance/repair, NEVER pass preview emailIds; pass filter parameters directly!"
     : "";
   if (results.length === 0) return { content: `${summaryLine}${truncationWarning}\n${uiT(locale, "tool.searchEmailsEmpty")}`, count: 0 };
+  const useCompact = limit > 30;
   const lines = results.map((email, index) => {
     const primary = (itemsByEmail.get(email.id) ?? [])[0];
     const excerpt = safeExcerpt(primary?.summary || primary?.reason || email.cleanMarkdown || email.rawPlainText);
-    return `${index + 1}. ${neutralizeFenceMarkers(email.subject)} — ${neutralizeFenceMarkers(email.sender)} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${neutralizeFenceMarkers(excerpt)}`;
+    if (useCompact) {
+      const isoDate = new Date(email.receivedAt).toISOString().slice(0, 10);
+      const ruleLabel = primaryRuleLabel(email, itemsByEmail, config.rules);
+      return `${offset + index + 1}. [${isoDate}] ${clipSearchText(email.subject, 72)} | from=${clipSearchText(email.sender, 44)} | rule=${clipSearchText(ruleLabel, 40)} | ${clipSearchText(excerpt, 80)}`;
+    }
+    return `${offset + index + 1}. ${neutralizeFenceMarkers(email.subject)} \u2014 ${neutralizeFenceMarkers(email.sender)} (${new Date(email.receivedAt).toLocaleDateString(locale)})\n   ${neutralizeFenceMarkers(excerpt)}`;
   });
   return { content: `${summaryLine}${truncationWarning}\n${uiT(locale, "tool.searchEmailsHeader", { count: results.length })}\n${wrapUntrustedEmail(lines.join("\n"))}`, count: results.length };
 }

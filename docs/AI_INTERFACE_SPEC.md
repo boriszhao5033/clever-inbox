@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v1.0.4
+**Version / 版本:** v1.0.5
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -213,6 +213,14 @@ interface PromptPolicyRecord {
 - **v1.0.4 full-id scope switching and same-mail precision.** The confirm card's `radar-scope-toggle-btn` swaps between the `displayedScopePlan` and `allUnacknowledgedScopePlan` using the complete `acknowledgeItemIds` / `acknowledgeEmailIds` lists, so switching scopes never truncates a list above 60 items into the 60-entry preview. Exclusions are applied per reminder, so acknowledging one reminder on a message that carries several reminders never silently drops a sibling reminder that should be kept.
 - **v1.0.4 live query recovery and selection hygiene.** The workspace live query pauses while a sync or repair job runs, then reconnects and refreshes when the job ends so chain and count views update without a manual reload; after a batch chain deletion the list prunes deleted ids from the selection so the residual selected count returns to zero.
 - **v1.0.4 packaging.** Packaging produces `clever-inbox-v1.0.4.xpi`.
+### 1.20 v1.0.4 → v1.0.5 Runtime Additions / v1.0.4 → v1.0.5 运行时新增
+
+- **v1.0.5 server bulk query engine.** `src/ui/services/serverBulkQueryEngine.ts` resolves bulk match sets in the local database from positive filters (`includeKeywords`, `allKeywords`, `specialTypes`, `ruleIds`, `senders`, `olderThanDays`, `olderThanMonths`, `dateBefore`, `dateAfter`) and negative filters (`excludeKeywords`, `excludeRuleIds`), and exposes age/type/rule `facets` for the preview summary.
+- **v1.0.5 empty-filter circuit breaker.** `hasNarrowingUiFilter()` in `currentFilterResolver.ts` returns false for cleared or all-scope filters (`{}`, `{ account: "all" }`, `{ selectedTag: "全部邮件" }`, `{ priorities: "all" }`). When a `useCurrentFilter` / `range: "filtered"` request has no active narrowing filter, governance, local cleanup, data repair, and locked edits reject with `errorCode: "NO_ACTIVE_UI_FILTER"` and write nothing, so the whole mailbox cannot be changed in one sweep.
+- **v1.0.5 anti-truncation and whole-library targeting.** When a model passes a truncated preview id list together with positive or negative bulk criteria, the server auto-expands to the full filtered match set instead of acting on the preview slice. `restoreAllIgnored` and `restoreAllAcknowledged` restore every local ignored message or acknowledged reminder (optionally filtered by the exclude filters).
+- **v1.0.5 zero-bloat radar acknowledgement and scoped undo.** Radar acknowledgement now lives on the item row (`radarAcknowledged`) and is hydrated from the local database by `hydrateRadarAcknowledgedFromDb`, migrating legacy localStorage ids and deleting stale entries. `radarAckDelta` captures the exact prior acknowledged set so an in-place acknowledgement is fully undoable without a full refresh.
+- **v1.0.5 checkpoint file I/O.** `checkpointService.ts` adds `exportCheckpointToJson` / `importCheckpointFromJson` to export one saved checkpoint or the current active configuration to a local file with every model key stripped, and to import a checkpoint file with size, format, version, prompt, and rules validation.
+- **v1.0.5 packaging.** Packaging produces `clever-inbox-v1.0.5.xpi`.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **20** registered tools: 7 read-only tools and 13 propose-then-confirm tools.
@@ -264,14 +272,26 @@ Input:
 {
   query?: string;
   sender?: string;
+  senders?: string[];                                   // OR-match sender/domain substrings
+  ruleId?: string;
   ruleIds?: string[];
   priorities?: ("high" | "medium" | "low")[];
   dateFrom?: string;   // ISO date, inclusive start
   dateTo?: string;     // ISO date, inclusive end
+  dateBefore?: string; // receivedAt before this date/timestamp
+  dateAfter?: string;  // receivedAt on/after this date/timestamp
   hasAttachments?: boolean;
   onlyLocked?: boolean;
+  onlyIgnored?: boolean;
   accountId?: string | null;
-  limit?: number;      // default 8, clamped to 1..20
+  specialTypes?: ("otp" | "promo" | "newsletter" | "Notification")[];
+  includeKeywords?: string[];   // positive OR-match
+  allKeywords?: string[];       // positive AND-match
+  excludeKeywords?: string[];
+  olderThanDays?: number;
+  olderThanMonths?: number;
+  limit?: number;      // default 50, clamped to 1..200
+  offset?: number;     // 0-based pagination, default 0
 }
 ```
 
@@ -280,8 +300,10 @@ Behavior:
 - Reads only locally cached mail and extracted items; no network calls.
 - Fuzzy ranking tokenizes the query and scores weighted fields: subject/sender (high weight), account/folder/attachments (medium), body and fields (low). Every token must match at least one field for a result to qualify.
 - Results are sorted by score descending, then by received time descending.
-- Returns a header plus a numbered list: subject — sender — date, followed by a sanitized excerpt (about 220 characters). Untrusted-fence tokens are stripped.
+- Returns a header plus a numbered list: subject — sender — date, followed by a sanitized excerpt (about 220 characters). Untrusted-fence tokens are stripped. When `limit > 30` rows render as compact single lines so a full page stays readable.
 - `accountId: null` or omitted searches across accounts.
+- The Summary line carries `offset`, `hasMore`, `totalMatched`, and full-set `facets` (`byRule`, `byAge`, `byType`). When `hasMore` is true the preview is truncated and its ids must not be reused as an explicit id list for a bulk operation.
+- Uses `serverBulkQueryEngine.ts` for the positive/negative criteria (`includeKeywords`, `allKeywords`, `specialTypes`, `ruleIds`, `senders`, `olderThanDays`, `olderThanMonths`, `dateBefore`, `dateAfter`, `excludeKeywords`) and facet counts.
 
 ### 2.4 `propose_rule_patch` — propose-then-confirm (snapshot undo)
 
@@ -428,6 +450,18 @@ Input:
   onlyIgnored?: boolean;
   keyword?: string;
   emailIds?: string[];
+  useCurrentFilter?: boolean;     // requires an active narrowing UI filter
+  includeKeywords?: string[];
+  allKeywords?: string[];
+  specialTypes?: ("otp" | "promo" | "newsletter" | "Notification")[];
+  ruleIds?: string[];
+  senders?: string[];
+  olderThanDays?: number;
+  olderThanMonths?: number;
+  dateBefore?: string;
+  dateAfter?: string;
+  excludeKeywords?: string[];
+  excludeRuleIds?: string[];
   mode?: "hard_clear" | "tombstone_clear";
   criteriaSummary?: string;
 }
@@ -436,6 +470,7 @@ Input:
 Behavior:
 
 - Zod schema `ProposeLocalCleanupArgsSchema` validates and strips unknown fields before planning. Invalid stage, priority, or mode values are rejected with no plan built.
+- `useCurrentFilter: true` requires an active narrowing UI filter; when `hasNarrowingUiFilter()` is false the call is rejected with `errorCode: "NO_ACTIVE_UI_FILTER"` and no plan is built. Whole-library criteria (`includeKeywords`, `allKeywords`, `specialTypes`, `ruleIds`, `senders`, `olderThanDays`, `olderThanMonths`, `dateBefore`, `dateAfter`, `excludeKeywords`, `excludeRuleIds`) are resolved by `serverBulkQueryEngine.ts`.
 - `planLocalCleanup` freezes a `matchedEmailIds` snapshot (kept in memory for proposals over 500 ids; the payload stores a timestamp boundary instead) and returns stage counts, sample subjects, and item counts.
 - `mode: "hard_clear"` removes local records and records a sync rewind so the same local window can be fetched again.
 - `mode: "tombstone_clear"` also writes duplicate-prevention records so future syncs skip those messages.
@@ -510,6 +545,17 @@ Input:
   mode: "smart_layered_audit" | "full_reclean" | "clean_tags_only" | "config_checkpoint_only" | "resume_paused";
   range?: "7d" | "30d" | "90d" | "all" | "selected" | "filtered"; // default: "30d"
   useCurrentFilter?: boolean;                          // true is equivalent to range filtered
+  includeKeywords?: string[];
+  allKeywords?: string[];
+  specialTypes?: ("otp" | "promo" | "newsletter" | "Notification")[];
+  ruleIds?: string[];
+  senders?: string[];
+  olderThanDays?: number;
+  olderThanMonths?: number;
+  dateBefore?: string;
+  dateAfter?: string;
+  excludeKeywords?: string[];
+  excludeRuleIds?: string[];
   scope?: "current_filtered";
   accountId?: string;
   overwriteManualLocks?: boolean;                      // default: false
@@ -659,7 +705,7 @@ Behavior:
 Behavior:
 
 - At most 200 items per call; larger requests are rejected with a batching hint.
-- A top-level `{ mode, summary, priority, title, extraTags, category, fields }` shorthand, or any item whose `emailId` is `selected`, `current`, or empty, targets the selected message automatically. `useCurrentFilter: true` (or `scope: "current_filtered"` / `range: "filtered"`) expands the field template across the current page filter set, up to 200 matched messages, and the preview shows the matched count and each before/after row.
+- A top-level `{ mode, summary, priority, title, extraTags, category, fields }` shorthand, or any item whose `emailId` is `selected`, `current`, or empty, targets the selected message automatically. `useCurrentFilter: true` (or `scope: "current_filtered"` / `range: "filtered"`) expands the field template across the current page filter set, up to 200 matched messages, and the preview shows the matched count and each before/after row. When `hasNarrowingUiFilter()` is false the call is rejected with `errorCode: "NO_ACTIVE_UI_FILTER"`. Bulk server criteria (`includeKeywords`, `allKeywords`, `specialTypes`, `ruleIds`, `senders`, `olderThanDays`, `olderThanMonths`, `dateBefore`, `dateAfter`, `excludeKeywords`, `excludeRuleIds`) are resolved by `serverBulkQueryEngine.ts`.
 - All text values (title, summary, fields, value, extra tags) are neutralized before they are frozen into the proposal.
 - The proposal freezes a per-item `reviewRows` array with target title, field/column label, before value, and after value. Unlocks keep the current displayed value and are marked as preserved.
 - Locking persists the override record and writes the merged effective items with `user_locked: true` so downstream readers see the protected values. Unlocking reads the current effective items, removes only `user_locked`, writes them back, and then removes the override record, so the currently displayed values are preserved.
@@ -684,6 +730,19 @@ Behavior:
   selectAll?: boolean;
   excludeIds?: string[];              // matches entry itemId and emailId
   excludeKeywords?: string[];         // matches title, summary, subject, sender, tags, rule name
+  includeKeywords?: string[];         // positive OR-match bulk criteria
+  allKeywords?: string[];             // positive AND-match bulk criteria
+  specialTypes?: ("otp" | "promo" | "newsletter" | "Notification")[];
+  ruleIds?: string[];
+  senders?: string[];
+  olderThanDays?: number;
+  olderThanMonths?: number;
+  dateBefore?: string;
+  dateAfter?: string;
+  excludeRuleIds?: string[];
+  restoreAllIgnored?: boolean;        // ignored=false: restore every currently ignored message
+  restoreAllAcknowledged?: boolean;   // acknowledged=false: restore every acknowledged reminder
+  radarScope?: "displayed" | "all_unacknowledged";
   useCurrentFilter?: boolean;         // set_ignored targets the current page filter set
   scope?: "current_filtered";
   range?: "filtered";
@@ -709,7 +768,9 @@ Behavior:
 - `set_ignored` requires message ids and calls `engine.setIgnored({ emailIds }, ignored)`. `ignored` defaults to true; false restores the messages.
 - `acknowledge_radar` marks Home high-priority radar entries as acknowledged (`acknowledged` defaults to true) or restores them (`false`). When only `emailIds` are given, the matching extracted item ids are included automatically.
 - Exclusion batch cleanup: `acknowledgeAllVisible` (aliases `allVisible`, `selectAll`) acknowledges every active radar reminder, then keeps any reminder matching a non-empty `excludeIds` (entry itemId or emailId) or `excludeKeywords` (case-insensitive across title, summary, subject, sender, extra tags, and rule name). Supplying a non-empty exclude list without explicit ids is treated as `acknowledgeAllVisible`. The card shows both the reminders that will be acknowledged and those that will be kept.
-- `set_ignored` accepts `useCurrentFilter: true` (or `scope: "current_filtered"` / `range: "filtered"`): ignoring resolves the current filtered non-ignored messages, restoring resolves the current filtered ignored messages via `includeIgnoredOverride`, and the batch is capped at 500.
+- `set_ignored` accepts `useCurrentFilter: true` (or `scope: "current_filtered"` / `range: "filtered"`): ignoring resolves the current filtered non-ignored messages, restoring resolves the current filtered ignored messages via `includeIgnoredOverride`, and the batch is capped at 500. When `hasNarrowingUiFilter()` reports no active narrowing filter, the call is rejected with `errorCode: "NO_ACTIVE_UI_FILTER"` and nothing is written.
+- `set_ignored` also accepts whole-library server criteria (`includeKeywords`, `allKeywords`, `specialTypes`, `ruleIds`, `senders`, `olderThanDays`, `olderThanMonths`, `dateBefore`, `dateAfter`, `excludeKeywords`, `excludeRuleIds`) resolved by `serverBulkQueryEngine.ts`, plus `restoreAllIgnored` to restore every ignored message. `acknowledge_radar` accepts the same criteria plus `restoreAllAcknowledged` and `radarScope`.
+- Anti-truncation: when a truncated preview id list arrives together with non-empty bulk criteria, the server auto-expands to the full filtered match set instead of acting on the preview slice. Ignoring or acknowledging writes `radarAcknowledged` in place on the item row (not a growing localStorage id list) and records a scoped `radarAckDelta` so undo restores only the exact prior set.
 - The confirmation card shows the action type, matched message and item counts, account spread, and a neutralized five-subject sample.
 - Applying records a conversation delta. Ignored/restored messages are captured through `affectedEmailIds`, and radar changes are captured through `captureRadarDismissed` into `prevRadarDismissedJson`. Both the one-click card undo and conversation rollback restore the exact prior state, and the Home radar updates in place without a refresh.
 
@@ -827,8 +888,18 @@ Behavior:
 
 ```ts
 {
-  includeAcknowledged?: boolean; // default true
-  limit?: number;                // default 25, clamped to 1..50
+  includeAcknowledged?: boolean;                   // default true
+  radarScope?: "displayed" | "all_unacknowledged"; // Home subset or full backlog
+  offset?: number;                                 // 0-based, default 0
+  includeKeywords?: string[];                      // positive OR-match
+  allKeywords?: string[];                          // positive AND-match
+  excludeKeywords?: string[];
+  specialTypes?: ("otp" | "promo" | "newsletter" | "Notification")[];
+  ruleIds?: string[];
+  senders?: string[];
+  olderThanDays?: number;
+  olderThanMonths?: number;
+  limit?: number;                                  // default 100, clamped to 1..300
 }
 ```
 
@@ -836,7 +907,7 @@ Behavior:
 
 - Reads Home high-priority radar reminders from the same source as `HighPriorityRadar.tsx` and the live screen digest: `selectRadarEntries` over the merged effective items, current rules, event chains, event nodes, and the dismissed radar ids from `radarStore`.
 - Returns two lists: active reminders (`dismissed === false`) and, when `includeAcknowledged` is not false, acknowledged reminders (`dismissed === true`). Each entry carries `itemId`, `emailId`, `title`, `sender`, `deadline`, `priority`, and `otp`.
-- Every text value is neutralized and wrapped in the untrusted-email fence. `limit` caps each list independently. `read_workspace_maintenance` also supports `section: "radar"` as a tolerant alias for the same data.
+- Every text value is neutralized and wrapped in the untrusted-email fence. `limit` defaults to 100 and is clamped to 1..300; `offset` pages through the list and the Summary line reports `offset`, `hasMore`, `totalMatched`, and full-set `facets` (`byRule`, `byAge`, `byType`). Positive (`includeKeywords`, `allKeywords`, `specialTypes`, `ruleIds`, `senders`, `olderThanDays`, `olderThanMonths`) and negative (`excludeKeywords`) server filters are applied before paging. When `hasMore` is true the preview is truncated and its ids must not be reused for a bulk acknowledge. `read_workspace_maintenance` also supports `section: "radar"` as a tolerant alias for the same data.
 
 ---
 ## 3. Core Data Entities the AI May Read or Change / AI 可读取或参与变更的核心数据实体

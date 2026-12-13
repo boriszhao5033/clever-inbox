@@ -20,6 +20,7 @@ import {
   isExpiredOtpRadarItem,
   isResolvedByEventChain,
 } from "../src/ui/components/HighPriorityRadar";
+import { flushRadarPersistence, getDismissedRadarIds } from "../src/ui/state/radarStore";
 import { RuleEditorForm } from "../src/ui/components/RuleEditorForm";
 import { SafeMarkdown } from "../src/ui/components/SafeMarkdown";
 import { ProjectSetSidebar } from "../src/ui/components/ProjectSetSidebar";
@@ -514,18 +515,22 @@ describe("Phase 5.6 Milestone 4 collapsible auto-dismiss radar", () => {
     expect(isResolvedByEventChain(email, settledItem, [settledItem], [])).toBe(true);
   });
 
-  it("dismisses manually, persists across remounts, and can be cleared", async () => {
+  it("dismisses manually, persists in place across remounts, and can be cleared", async () => {
     const email = makeEmail({ id: "dismiss-mail" });
     const item = makeItem({ id: "dismiss-item", emailId: "dismiss-mail", importanceScore: 9, title: "Dismiss me", summary: "Act now" });
+    await runtimeStore.emails.put(email);
+    await runtimeStore.items.put(item);
     const first = await render(radar([email], [item]));
     const dismiss = first.container.querySelector<HTMLButtonElement>('[data-testid="radar-dismiss-btn-dismiss-item"]');
     expect(dismiss).not.toBeNull();
     act(() => { dismiss?.click(); });
     await flush(2);
+    await flushRadarPersistence();
     expect(first.container.querySelector('[data-testid="radar-section"]')?.getAttribute("data-collapsed")).toBe("true");
-    const stored = JSON.parse(localStorage.getItem("ci.radar.dismissed") ?? "[]") as string[];
-    expect(stored).toContain("dismiss-mail");
-    expect(stored).toContain("dismiss-item");
+    expect(localStorage.getItem("ci.radar.dismissed")).toBeNull();
+    expect([...getDismissedRadarIds()]).toEqual(expect.arrayContaining(["dismiss-mail", "dismiss-item"]));
+    expect((await runtimeStore.emails.get("dismiss-mail"))?.radarAcknowledged).toBe(true);
+    expect((await runtimeStore.items.get("dismiss-item"))?.radarAcknowledged).toBe(true);
     await unmount(first);
 
     const second = await render(radar([email], [item]));
@@ -533,6 +538,7 @@ describe("Phase 5.6 Milestone 4 collapsible auto-dismiss radar", () => {
     await unmount(second);
 
     clearDismissedRadarItems();
+    await flushRadarPersistence();
     const third = await render(radar([email], [item]));
     expect(third.container.querySelector('[data-testid="radar-section"]')?.getAttribute("data-collapsed")).toBe("false");
     await unmount(third);

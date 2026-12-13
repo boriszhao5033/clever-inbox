@@ -135,6 +135,9 @@ function cleanupCall(prompt: string, locale: LocaleCode): PlannedToolCall {
   }
   const keywordMatch = /(?:关键词|keyword|关于|about)\s*[:：]?\s*([^\s,，。；;]+)/i.exec(prompt);
   if (keywordMatch?.[1] !== undefined) args["keyword"] = keywordMatch[1];
+  if (stages.length === 0 && priorities.length === 0 && args["onlyIgnored"] !== true && args["olderThanDays"] === undefined && args["keyword"] === undefined) {
+    args["stages"] = ["tier2_done"];
+  }
   args["criteriaSummary"] = cleanupCriteria(locale, args);
   return { tool: "propose_local_cleanup", args };
 }

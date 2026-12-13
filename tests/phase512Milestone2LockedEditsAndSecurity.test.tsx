@@ -690,7 +690,7 @@ describe("Phase 5.12 Milestone 2 write tool hard limits", () => {
       emails.push(makeEmail(`cleanup-limit-${index}`));
     }
     await runtimeStore.emails.bulkPut(emails);
-    const result = await executeToolCall({ tool: "propose_local_cleanup", args: {} }, "en-US");
+    const result = await executeToolCall({ tool: "propose_local_cleanup", args: { stages: ["unprocessed", "tier1_only", "failed", "tier2_done"] } }, "en-US");
     expect(result.proposal).toBeUndefined();
     expect(result.content).toContain("exceeds the limit of 2000");
   });

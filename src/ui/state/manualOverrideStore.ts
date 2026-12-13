@@ -311,6 +311,7 @@ export function mergeEmailItemsWithOverride(
           fields,
           verifyMap,
           isIgnored: email.isIgnored,
+          ...(email.radarAcknowledged === true ? { radarAcknowledged: true } : {}),
           ext: { user_locked: true },
         },
       ];

@@ -176,7 +176,10 @@ export function selectRadarEntries(input: SelectRadarInput): RadarResolvedEntry[
     if (item.isIgnored) continue;
     const email = emailById.get(item.emailId);
     if (email === undefined || email.isIgnored) continue;
-    const dismissed = dismissedSet.has(email.id) || dismissedSet.has(item.id);
+    const dismissed = item.radarAcknowledged === true
+      || email.radarAcknowledged === true
+      || dismissedSet.has(email.id)
+      || dismissedSet.has(item.id);
     if (dismissed && !includeDismissed) continue;
     if (isExpiredOtpRadarItem(email, item, nowMs)) continue;
     const topic = topicOf(item);
@@ -211,4 +214,43 @@ export function selectRadarEntries(input: SelectRadarInput): RadarResolvedEntry[
 
 export function selectActiveRadarCards(input: SelectRadarInput): RadarResolvedEntry[] {
   return selectRadarEntries({ ...input, includeDismissed: false });
+}
+
+const SIX_MONTHS_MS = 180 * 86_400_000;
+
+export function parseRadarDeadlineTs(entry: Pick<RadarResolvedEntry, "due" | "item">): number | null {
+  const inlineTs = entry.item.ext["deadlineTs"];
+  if (typeof inlineTs === "number" && Number.isFinite(inlineTs)) return inlineTs;
+  const due = entry.due.trim();
+  if (due.length === 0) return null;
+  const dateMatch = due.match(/(\d{4})\s*[-/.\u5e74]\s*(\d{1,2})\s*[-/.\u6708]\s*(\d{1,2})/);
+  if (dateMatch !== null) {
+    const yearText = dateMatch[1];
+    const monthText = dateMatch[2];
+    const dayText = dateMatch[3];
+    if (yearText === undefined || monthText === undefined || dayText === undefined) return null;
+    const year = Number(yearText);
+    const month = Number(monthText);
+    const day = Number(dayText);
+    const timeMatch = due.match(/(\d{1,2}):(\d{2})/);
+    const hourText = timeMatch === null ? undefined : timeMatch[1];
+    const minuteText = timeMatch === null ? undefined : timeMatch[2];
+    const ts = hourText !== undefined && minuteText !== undefined
+      ? new Date(year, month - 1, day, Number(hourText), Number(minuteText), 0, 0).getTime()
+      : new Date(year, month - 1, day, 23, 59, 59, 999).getTime();
+    return Number.isFinite(ts) ? ts : null;
+  }
+  if (/\b20\d{2}\b/.test(due)) {
+    const parsed = Date.parse(due);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+export function isStale6mRadarEntry(entry: RadarResolvedEntry, nowMs: number = Date.now()): boolean {
+  const receivedAt = entry.item.receivedAt > 0 ? entry.item.receivedAt : entry.email.receivedAt;
+  if (receivedAt >= nowMs - SIX_MONTHS_MS) return false;
+  const deadlineTs = parseRadarDeadlineTs(entry);
+  if (deadlineTs !== null && deadlineTs > nowMs) return false;
+  return true;
 }

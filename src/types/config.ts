@@ -256,6 +256,12 @@ export interface ChatDeltaRecord {
   prevEventNodesJson?: string;
   prevAccountAiMinDates?: Record<string, string>;
   prevRadarDismissedJson?: string;
+  radarAckDelta?: {
+    acknowledgedItemIds: string[];
+    acknowledgedEmailIds: string[];
+    restoredItemIds: string[];
+    restoredEmailIds: string[];
+  };
   prevUiPrefsJson?: string;
   prevTombstonesJson?: string;
   prevSyncRewindsJson?: string;

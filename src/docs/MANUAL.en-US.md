@@ -1,7 +1,12 @@
 # Clever Inbox · Built-In User Manual
 
-> Version v1.0.4. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
+> Version v1.0.5. This manual ships with the app and works offline. The right-hand AI assistant can read it on demand and answer setup or usage questions in plain language.
 
+## What's New in v1.0.5
+
+- **Bulk-ignore verification codes or promotional mail across the whole library in plain language.** You can simply tell the assistant "mark all verification code emails as ignored" or "ignore every promotional email", and it handles matching mail across your entire local library in one pass instead of only what is on screen. When no page filter is active, the assistant stops and warns you first, so it never ignores your whole mailbox in one sweep.
+- **High-priority reminder acknowledgements are stored locally in a leaner way.** The Home high-priority radar now reads and writes acknowledgement state more lightly without piling up redundant data; on upgrade, older records migrate to the new approach and stale entries are cleaned up. The panel also adds an "Acknowledge >6m (N)" button that marks stale reminders older than 6 months with no future deadline as acknowledged in one click, with an 8-second undo toast.
+- **Configuration checkpoints can be freely exported and imported on this computer.** In Settings -> Cleaning & Briefing Instructions -> Global Config Checkpoints, you can export an individual saved checkpoint or the current active configuration to a local file, with all model keys stripped out automatically. You can also import a checkpoint file you exported earlier, then preview the differences or restore it.
 ## What's New in v1.0.4
 
 - **Changes show up right away.** After you change something on any page, the Home lists, Project Tracking, and every count read the latest local data and update immediately, with no manual page refresh.

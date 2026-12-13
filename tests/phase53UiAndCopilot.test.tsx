@@ -399,7 +399,7 @@ describe("Phase 5.3 copilot local cleanup proposal safety loop", () => {
     const first = makeEmail({ id: "stale-1", status: "tier2_done", subject: "Original one", receivedAt: BASE_TS });
     const second = makeEmail({ id: "stale-2", status: "tier2_done", subject: "Original two", receivedAt: BASE_TS + 1 });
     await store.emails.bulkPut([first, second]);
-    const result = await executeToolCall({ tool: "propose_local_cleanup", args: {} }, "zh-CN");
+    const result = await executeToolCall({ tool: "propose_local_cleanup", args: { stages: ["unprocessed", "tier1_only", "failed", "tier2_done"] } }, "zh-CN");
     const proposal = result.proposal;
     expect(proposal).toBeDefined();
     if (proposal === undefined) return;
@@ -428,7 +428,7 @@ describe("Phase 5.3 copilot local cleanup proposal safety loop", () => {
       emails.push(makeEmail({ id: `bulk-${index}`, status: "tier2_done", receivedAt: BASE_TS + index }));
     }
     await store.emails.bulkPut(emails);
-    const result = await executeToolCall({ tool: "propose_local_cleanup", args: {} }, "zh-CN");
+    const result = await executeToolCall({ tool: "propose_local_cleanup", args: { stages: ["unprocessed", "tier1_only", "failed", "tier2_done"] } }, "zh-CN");
     const proposal = result.proposal;
     expect(proposal).toBeDefined();
     if (proposal === undefined) return;

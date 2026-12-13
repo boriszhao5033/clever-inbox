@@ -8,6 +8,7 @@ import { hydrateDataRepairCheckpoint, isDataRepairRunning } from "./services/dat
 import { flushChatPersistence, hydrateChatStoreFromDb } from "./state/chatStore";
 import { flushProjectPersistence, hydrateProjectsFromDb } from "./state/projectStore";
 import { flushOverridePersistence, hydrateManualOverridesFromDb } from "./state/manualOverrideStore";
+import { hydrateRadarAcknowledgedFromDb } from "./state/radarStore";
 import { healWorkspaceOrphanReferences } from "./services/orphanSelfHealService";
 
 function flushAllPersistence(): void {
@@ -60,10 +61,11 @@ export async function mountApp(container: HTMLElement): Promise<Root> {
     }
     let projectsHydrated: { ok: boolean } = { ok: false };
     try {
-      const [_chatHydrated, hydratedProjects, _overridesHydrated] = await Promise.all([
+      const [_chatHydrated, hydratedProjects, _overridesHydrated, _radarHydrated] = await Promise.all([
         hydrateChatStoreFromDb(store),
         hydrateProjectsFromDb(store),
         hydrateManualOverridesFromDb(store),
+        hydrateRadarAcknowledgedFromDb(store),
       ]);
       projectsHydrated = hydratedProjects;
     } catch {

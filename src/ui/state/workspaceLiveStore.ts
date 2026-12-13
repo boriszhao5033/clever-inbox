@@ -209,6 +209,7 @@ export function projectEmailForList(email: StoredEmail): StoredEmail {
     largeImages: [],
     linkMap: {},
     visionTranscription: undefined,
+    ...(email.radarAcknowledged !== undefined ? { radarAcknowledged: email.radarAcknowledged } : {}),
   };
 }
 
@@ -686,7 +687,12 @@ export async function forceRefreshWorkspace(options?: ForceRefreshWorkspaceOptio
     projectModule.syncProjectsFromDb(runtimeStore),
     overrideModule.syncManualOverridesFromDb(runtimeStore),
   ]);
-  radarModule.reloadRadarDismissedFromStorage();
+  await radarModule.flushRadarPersistence();
+  if (typeof localStorage !== "undefined" && localStorage.getItem(radarModule.RADAR_DISMISSED_KEY) !== null) {
+    await radarModule.hydrateRadarAcknowledgedFromDb(runtimeStore);
+  } else {
+    await radarModule.syncRadarAcknowledgedFromDb(runtimeStore);
+  }
   memoryModule.reloadMemoriesFromStorage();
   if (source === "remote" || source === "manual") {
     uiModule.reloadUiPrefsFromStorage();

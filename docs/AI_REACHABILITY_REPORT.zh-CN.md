@@ -1,6 +1,6 @@
-# 智件箱 v1.0.4｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.0.5｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v1.0.4（Phase 5.18）。
+> 适用版本：v1.0.5（Phase 5.19）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（20 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -264,6 +264,7 @@
 | `tests/phase516LiveDeepSeekGate.test.ts`（v1.0.2 新增） | 真实模型实弹闸门：领域核对自愈、批量删链与冻结、增量改表、雷达范围、当前筛选与完整撤销恢复；测试内不写临时文件。 |
 | `tests/phase517FullWiringAndP0Fixes.test.tsx`（v1.0.3 新增） | 账户读取兜底与同步范围加载/故障状态、物理手势贴底、20 工具契约对齐、截断安全删链（真实 `deepseek-flash` 120 条精准删除 105 条）、一次请求模型不存在诊断、应用/撤销失败重试卡、项目水合熔断、锁定修改存档、默认禁用思考与外键校验候选。 |
 | `tests/phase518FullRefreshAndDynamicRadar.test.tsx`（v1.0.4 新增） | 高优雷达消警写后即时同步与撤销、超过 60 项范围切换完整编号、专项追踪跑批后实时查询恢复与 150 删 120 及残留勾选清零、雷达 2→4 行拖拽扩展与「当前显示」12 张精准锁定、1~4 列响应式断点、顶栏手动刷新与跨页 `ci_workspace_mutation_bus` 单次同步不循环。 |
+| `tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx`（v1.0.5 新增） | 跨全库批量忽略验证码/推广邮件与正负向服务端筛选（includeKeywords / llKeywords / specialTypes / olderThanMonths / excludeRuleIds）、空筛选熔断 NO_ACTIVE_UI_FILTER、反截断自动扩展、estoreAllIgnored / estoreAllAcknowledged、search_local_emails 与 ead_radar 的 offset / acets / 紧凑行、雷达零堆积已读与 6 个月前批量知晓及 8 秒撤销、配置存档文件导入导出与密钥剔除。 |
 
 ### 5.3 关键修改文件
 
@@ -353,10 +354,24 @@
 
 ---
 
-# 附录：v1.0.4（Phase 5.18）版本与打包
+---
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.4`。
-- 打包产物：`clever-inbox-v1.0.4.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+### 5.10 v1.0.5（Phase 5.19）增量清点
+
+| 文件 / 能力 | 职责 | 覆盖测试 |
+| --- | --- | --- |
+| `src/ui/services/serverBulkQueryEngine.ts`（v1.0.5 新增） | 本地服务端批量匹配引擎：按正向条件（关键词、特殊类型、分类规则、发件人、天数/月数、日期区间）与反向条件（排除关键词、排除规则）解析全库命中集合，并输出 `byRule` / `byAge` / `byType` 三类统计供确认卡预览。 | `tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx` |
+| 空筛选熔断（`currentFilterResolver.ts` 的 `hasNarrowingUiFilter`） | 统一判定清空或全量范围（`{}`、`account: "all"`、`selectedTag: "全部邮件"`、`priorities: "all"`）不构成有效筛选；治理、本地清理、数据修复与锁定修改在无有效筛选时以 `NO_ACTIVE_UI_FILTER` 拒绝并零写入，保护整个邮箱不被一键改动。 | `tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx` |
+| 反截断与全库批量（`copilotToolRunner.ts` / `copilotApply.ts` / `copilotToolSpecs.ts`） | 截断预览编号与批量条件同时出现时自动扩展为完整命中集；`restoreAllIgnored` / `restoreAllAcknowledged` 一次恢复全部忽略邮件或已读提醒；`search_local_emails`（默认 50、上限 200、超过 30 行紧凑显示、`offset`、`facets`）与 `read_radar`（默认 100、上限 300、`offset`、正负向筛选、`facets`）契约同步。 | `tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx` |
+| 雷达零堆积已读与范围化撤销（`radarStore.ts` / `HighPriorityRadar.tsx`） | 已读状态落到条目行 `radarAcknowledged`，由 `hydrateRadarAcknowledgedFromDb` 从本地库水合并迁移旧记录、删除失效条目；「一键知晓 6 个月前 (N)」批量处理无未来截止日的陈旧提醒并弹出 8 秒撤销条；`radarAckDelta` 记录精确先前集合，原位撤销无需整页刷新。 | `tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx` |
+| 配置存档文件导入导出（`checkpointService.ts` / `ConfigCheckpointsSection.tsx`） | `exportCheckpointToJson` 导出单份存档或当前生效配置，自动剔除所有模型密钥；`importCheckpointFromJson` 校验文件大小、格式、版本、三阶段提示词与规则后导入，可预览差异或恢复。 | `tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx` |
+| 打包产物 | 根目录生成 `clever-inbox-v1.0.5.xpi`，生产包零开发靶场残留、零 `U+FFFD`。 | `tests/phase5Packaging.test.ts` |
+
+---
+# 附录：v1.0.5（Phase 5.19）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.5`。
+- 打包产物：`clever-inbox-v1.0.5.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 
@@ -367,7 +382,7 @@
 - `npm run build`
 - `npm run package:xpi`
 - `npx vitest run tests/uiPhase4a.test.tsx tests/phase5Packaging.test.ts`
-- `npx vitest run tests/phase518FullRefreshAndDynamicRadar.test.tsx tests/uiPhase4a.test.tsx`
+- `npx vitest run tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx tests/phase5Packaging.test.ts`
 
 ---
 

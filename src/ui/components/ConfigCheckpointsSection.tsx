@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   PROMPT_STAGE_IDS,
   uiT,
@@ -8,14 +8,20 @@ import {
   type UiKey,
 } from "../../index";
 import {
+  CheckpointImportError,
   createGlobalCheckpoint,
   deleteGlobalCheckpoint,
+  exportCheckpointToJson,
+  exportCurrentConfigToJson,
+  importCheckpointFromJson,
   listGlobalCheckpoints,
   previewCheckpointDiff,
   restoreGlobalCheckpoint,
   setGlobalCheckpointPinned,
   type CheckpointDiffPreview,
+  type CheckpointImportErrorCode,
 } from "../services/checkpointService";
+import { downloadTextFile } from "../services/workspaceBackup";
 import { forceRefreshWorkspace, useWorkspaceRefreshEpoch } from "../state/workspaceLiveStore";
 
 export interface ConfigCheckpointsSectionProps {
@@ -26,6 +32,16 @@ const STAGE_NAME_KEYS: Record<PromptStageId, UiKey> = {
   stage1_screening: "checkpoint.stage1Name",
   stage2_extraction: "checkpoint.stage2Name",
   stage3_briefing: "checkpoint.stage3Name",
+};
+
+const IMPORT_ERROR_KEYS: Record<CheckpointImportErrorCode, UiKey> = {
+  EMPTY_FILE: "checkpoint.importErrorEmpty",
+  FILE_TOO_LARGE: "checkpoint.importErrorTooLarge",
+  INVALID_FORMAT: "checkpoint.importErrorFormat",
+  UNSUPPORTED_VERSION: "checkpoint.importErrorVersion",
+  INVALID_PROMPTS: "checkpoint.importErrorPrompts",
+  INVALID_RULES_CONFIG: "checkpoint.importErrorRules",
+  CONTAINS_FORBIDDEN_FIELDS: "checkpoint.importErrorFormat",
 };
 
 function formatTime(timestamp: number, locale: LocaleCode): string {
@@ -42,6 +58,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const refreshEpoch = useWorkspaceRefreshEpoch();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   async function reload(): Promise<void> {
     try {
@@ -136,6 +153,60 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
     else void handleDelete(checkpoint.id);
   }
 
+  async function handleExportCurrent(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await exportCurrentConfigToJson(note);
+      downloadTextFile(result.filename, result.json, "application/json;charset=utf-8");
+      setNotice(uiT(locale, "checkpoint.exportedNotice"));
+    } catch {
+      setError(uiT(locale, "checkpoint.actionError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExportCheckpoint(id: string): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await exportCheckpointToJson(id);
+      downloadTextFile(result.filename, result.json, "application/json;charset=utf-8");
+      setNotice(uiT(locale, "checkpoint.exportedNotice"));
+    } catch {
+      setError(uiT(locale, "checkpoint.actionError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportFile(event: ChangeEvent<HTMLInputElement>): Promise<void> {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file === undefined) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const text = await file.text();
+      const record = await importCheckpointFromJson(text, undefined, {
+        notePrefix: uiT(locale, "checkpoint.importedPrefix"),
+      });
+      await reload();
+      await forceRefreshWorkspace();
+      setNotice(uiT(locale, "checkpoint.importedNotice", { note: record.note }));
+    } catch (err) {
+      if (err instanceof CheckpointImportError) {
+        setError(uiT(locale, IMPORT_ERROR_KEYS[err.code]));
+      } else {
+        setError(uiT(locale, "checkpoint.actionError"));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function renderDiff(data: CheckpointDiffPreview): JSX.Element {
     if (!data.hasAnyChange) {
       return <p className="mt-2 text-[11px] ci-text-secondary">{uiT(locale, "checkpoint.identical")}</p>;
@@ -187,9 +258,37 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
 
   return (
     <section className="ci-card p-3">
-      <header className="flex flex-col gap-1">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xs font-semibold">{uiT(locale, "checkpoint.title")}</h2>
-        <p className="text-[11px] leading-5 ci-text-muted">{uiT(locale, "checkpoint.subtitle")}</p>
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            data-testid="export-current-config-btn"
+            disabled={busy}
+            onClick={() => { void handleExportCurrent(); }}
+            className="ci-btn ci-btn-sm"
+          >
+            {uiT(locale, "checkpoint.exportCurrent")}
+          </button>
+          <button
+            type="button"
+            data-testid="import-checkpoint-file-btn"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+            className="ci-btn ci-btn-sm"
+          >
+            {uiT(locale, "checkpoint.importFile")}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            data-testid="import-checkpoint-file-input"
+            className="hidden"
+            onChange={(event) => { void handleImportFile(event); }}
+          />
+        </div>
+        <p className="w-full text-[11px] leading-5 ci-text-muted">{uiT(locale, "checkpoint.subtitle")}</p>
       </header>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -205,8 +304,8 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
         </button>
       </div>
 
-      {notice === null ? null : <p className="mt-2 text-[11px] text-[var(--ci-success-text)]">{notice}</p>}
-      {error === null ? null : <p className="mt-2 text-[11px] text-[var(--ci-danger-text)]">{error}</p>}
+      {notice === null ? null : <p data-testid="checkpoint-notice-msg" className="mt-2 text-[11px] text-[var(--ci-success-text)]">{notice}</p>}
+      {error === null ? null : <p data-testid="checkpoint-error-msg" className="mt-2 text-[11px] text-[var(--ci-danger-text)]">{error}</p>}
 
       {checkpoints !== null && checkpoints.length === 0 ? (
         <p className="mt-3 rounded border border-[var(--ci-border-default)] px-3 py-2 text-[11px] ci-text-muted">{uiT(locale, "checkpoint.empty")}</p>
@@ -240,6 +339,7 @@ export function ConfigCheckpointsSection({ locale }: ConfigCheckpointsSectionPro
               <button type="button" data-testid="checkpoint-diff-btn" onClick={() => { void handlePreview(checkpoint.id); }} className="ci-btn ci-btn-sm">{uiT(locale, "checkpoint.previewDiff")}</button>
               <button type="button" data-testid="checkpoint-restore-btn" disabled={busy} onClick={() => setConfirmId((current) => current === checkpoint.id ? null : checkpoint.id)} className="ci-btn ci-btn-sm">{uiT(locale, "checkpoint.restore")}</button>
               <button type="button" data-testid="checkpoint-delete-btn" disabled={busy} onClick={() => handleDeleteClick(checkpoint)} className="ci-btn ci-btn-danger ci-btn-sm">{uiT(locale, "checkpoint.delete")}</button>
+              <button type="button" data-testid="export-checkpoint-file-btn" disabled={busy} onClick={() => { void handleExportCheckpoint(checkpoint.id); }} className="ci-btn ci-btn-sm">{uiT(locale, "checkpoint.exportFile")}</button>
             </div>
             {deleteConfirmId === checkpoint.id ? (
               <div data-testid="checkpoint-delete-confirm-panel" className="mt-2 rounded border border-[var(--ci-danger-border)] bg-[var(--ci-danger-bg)] px-2 py-1.5">

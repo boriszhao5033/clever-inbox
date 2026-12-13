@@ -4,11 +4,15 @@ import { uiT, type EventChainRecord, type EventNodeRecord, type ExtractedItem, t
 import {
   acknowledgeRadarEntries,
   clearCurrentlyDisplayedRadarIds,
+  flushRadarPersistence,
   HOME_RADAR_DEFAULT_CAPACITY,
   setCurrentlyDisplayedRadarIds,
+  setRadarAcknowledgedInPlace,
   useDismissedRadarIds,
 } from "../state/radarStore";
-import { selectActiveRadarCards, type RadarResolvedEntry } from "../services/radarSelector";
+import { isStale6mRadarEntry, selectActiveRadarCards, type RadarResolvedEntry } from "../services/radarSelector";
+import { ActionUndoToast } from "./ActionFeedbackOverlay";
+import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
 
 export { clearDismissedRadarItems } from "../state/radarStore";
 export { isExpiredOtpRadarItem, isResolvedByEventChain } from "../services/radarSelector";
@@ -182,6 +186,7 @@ export function HighPriorityRadar({
   const dismissed = useDismissedRadarIds();
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const [staleUndoSnapshot, setStaleUndoSnapshot] = useState<{ count: number; itemIds: string[]; emailIds: string[] } | null>(null);
 
   function commitHeight(next: number): void {
     setMeasuredBodyInnerHeight(0);
@@ -260,6 +265,51 @@ export function HighPriorityRadar({
     eventNodes,
     nowMs: effectiveNow,
   }), [emails, effectiveItems, rules, effectiveNow, dismissed, eventChains, eventNodes]);
+  const evalNow = nowMs ?? Date.now();
+  const stale6mEntries = useMemo(() => allActive.filter((entry) => isStale6mRadarEntry(entry, evalNow)), [allActive, evalNow]);
+  const stale6mCount = stale6mEntries.length;
+
+  function collectStaleEmailIds(): string[] {
+    const staleItemIds = new Set(stale6mEntries.map((entry) => entry.itemId));
+    const byEmail = new Map<string, { total: number; stale: number }>();
+    for (const entry of allActive) {
+      const bucket = byEmail.get(entry.emailId) ?? { total: 0, stale: 0 };
+      bucket.total += 1;
+      if (staleItemIds.has(entry.itemId)) bucket.stale += 1;
+      byEmail.set(entry.emailId, bucket);
+    }
+    const output: string[] = [];
+    for (const [emailId, bucket] of byEmail) {
+      if (bucket.total > 0 && bucket.stale === bucket.total) output.push(emailId);
+    }
+    return output;
+  }
+
+  function acknowledgeStale6m(): void {
+    if (stale6mCount === 0) return;
+    const itemIds = stale6mEntries.map((entry) => entry.itemId);
+    const emailIds = collectStaleEmailIds();
+    void (async () => {
+      const changed = await setRadarAcknowledgedInPlace({ itemIds, emailIds, acknowledged: true });
+      setStaleUndoSnapshot({
+        count: stale6mEntries.length,
+        itemIds: changed.changedItemIds.length > 0 ? changed.changedItemIds : itemIds,
+        emailIds: changed.changedEmailIds,
+      });
+      await forceRefreshWorkspace();
+    })();
+  }
+
+  function undoStaleAck(): void {
+    const snapshot = staleUndoSnapshot;
+    if (snapshot === null) return;
+    void (async () => {
+      await setRadarAcknowledgedInPlace({ itemIds: snapshot.itemIds, emailIds: snapshot.emailIds, acknowledged: false });
+      await forceRefreshWorkspace();
+      setStaleUndoSnapshot(null);
+    })();
+  }
+
   const cols = resolveRadarColumns(containerWidth);
   const panelInnerHeight = measuredBodyInnerHeight > 0
     ? measuredBodyInnerHeight
@@ -345,7 +395,9 @@ export function HighPriorityRadar({
     const hasSibling = allActive.some(
       (other) => other.emailId === entry.emailId && other.itemId !== entry.itemId,
     );
-    acknowledgeRadarEntries(hasSibling ? [entry.itemId] : [entry.emailId, entry.itemId]);
+    const ids = hasSibling ? [entry.itemId] : [entry.emailId, entry.itemId];
+    acknowledgeRadarEntries(ids);
+    void flushRadarPersistence();
   }
 
   return (
@@ -364,6 +416,17 @@ export function HighPriorityRadar({
           ) : null}
         </span>
         <div className="flex shrink-0 items-center gap-1">
+          {stale6mCount > 0 ? (
+            <button
+              type="button"
+              data-testid="radar-ack-older-6m-btn"
+              title={uiT(locale, "radar.ackOlder6mHint")}
+              onClick={acknowledgeStale6m}
+              className={BUTTON_CLASS}
+            >
+              {uiT(locale, "radar.ackOlder6m", { count: stale6mCount })}
+            </button>
+          ) : null}
           {!isCollapsed && height > DEFAULT_HEIGHT ? (
             <button
               type="button"
@@ -426,6 +489,18 @@ export function HighPriorityRadar({
           </div>
         </>
       )}
+      {staleUndoSnapshot !== null ? (
+        <ActionUndoToast
+          locale={locale}
+          testId="radar-ack-older-6m-undo-toast"
+          undoBtnTestId="radar-ack-older-6m-undo-btn"
+          dismissBtnTestId="radar-ack-older-6m-dismiss-btn"
+          durationMs={8000}
+          message={uiT(locale, "radar.ackOlder6mToast", { count: staleUndoSnapshot.count })}
+          onUndo={undoStaleAck}
+          onDismiss={() => setStaleUndoSnapshot(null)}
+        />
+      ) : null}
     </section>
   );
 }

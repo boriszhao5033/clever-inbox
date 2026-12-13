@@ -5,7 +5,9 @@ import {
   type CleverInboxStore,
   type GlobalCheckpointRecord,
   type GlobalConfig,
+  type PromptPolicyRecord,
   type PromptStageId,
+  type PromptUpdateSource,
   type RulesConfig,
 } from "../../index";
 import { getMemorySnapshot, memoryActions } from "../state/memoryStore";
@@ -302,4 +304,362 @@ export async function setGlobalCheckpointPinned(
   targetStore?: CleverInboxStore,
 ): Promise<GlobalCheckpointRecord | undefined> {
   return resolveStore(targetStore).setCheckpointPinned(checkpointId, pinned);
+}
+export const CHECKPOINT_FILE_KIND = "clever_inbox_config_checkpoint";
+export const CHECKPOINT_FILE_SCHEMA_VERSION = 1;
+
+const MAX_IMPORT_FILE_CHARS = 10 * 1024 * 1024;
+const MAX_PROMPT_DIRECTIVE_CHARS = 100_000;
+const MAX_BOOTSTRAP_PROMPT_CHARS = 50_000;
+const MAX_ACCOUNT_DATE_KEY_CHARS = 200;
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const FORBIDDEN_PROPERTY_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SECRET_LIKE_PROPERTY_KEYS = new Set([
+  "apiKey",
+  "api_key",
+  "apiKeys",
+  "api_keys",
+  "namedKeys",
+  "named_keys",
+  "namedSecrets",
+  "named_secrets",
+  "slotBindings",
+  "slot_bindings",
+  "secrets",
+  "secret",
+  "accessToken",
+  "access_token",
+  "authorization",
+  "bearer",
+  "acceleratorPool",
+  "accelerator_pool",
+  "endpointKey",
+  "endpoint_key",
+]);
+
+export interface ExportedCheckpointFilePayload {
+  kind: typeof CHECKPOINT_FILE_KIND;
+  schemaVersion: typeof CHECKPOINT_FILE_SCHEMA_VERSION;
+  exportedAt: number;
+  createdAt: number;
+  note: string;
+  pinned?: boolean;
+  prompts: Record<PromptStageId, PromptPolicyRecord>;
+  bootstrapPrompt: string;
+  rulesConfig: RulesConfig;
+  accountAiMinDates: Record<string, string>;
+  projects: unknown[];
+  manualOverrides: Record<string, unknown>;
+  memories: unknown[];
+  eventChains: unknown[];
+  eventNodes: unknown[];
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sanitizeCheckpointValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((entry) => sanitizeCheckpointValue(entry));
+  if (isPlainObject(value)) {
+    const output: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (FORBIDDEN_PROPERTY_KEYS.has(key) || SECRET_LIKE_PROPERTY_KEYS.has(key)) continue;
+      output[key] = sanitizeCheckpointValue(entry);
+    }
+    return output;
+  }
+  return value;
+}
+
+export function scrubAndVerifyNoSecrets(value: unknown, knownSecretValues: readonly string[]): unknown {
+  const sanitized = sanitizeCheckpointValue(value);
+  const serialized = JSON.stringify(sanitized) ?? "";
+  for (const secret of knownSecretValues) {
+    if (typeof secret !== "string" || secret.length < 6) continue;
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    if (serialized.includes(secret) || (escaped.length >= 6 && serialized.includes(escaped))) {
+      throw new Error("Checkpoint export refused: a secret value was detected in the payload");
+    }
+  }
+  return sanitized;
+}
+
+async function readKnownSecretValues(store: CleverInboxStore): Promise<string[]> {
+  const [namedRows, legacyRows] = await Promise.all([store.named_secrets.toArray(), store.secrets.toArray()]);
+  const values: string[] = [];
+  for (const row of namedRows) if (typeof row.apiKey === "string") values.push(row.apiKey);
+  for (const row of legacyRows) if (typeof row.apiKey === "string") values.push(row.apiKey);
+  return values.filter((value) => value.length >= 6);
+}
+
+function buildSafeFilenameSegment(note: string): string {
+  let base = note.trim();
+  for (const prefix of ["[导入]", "[Imported]"]) {
+    if (base.startsWith(prefix)) base = base.slice(prefix.length).trim();
+  }
+  const safe = base
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
+    .replace(/[^A-Za-z0-9\u3400-\u9fff_-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 36);
+  return safe.length > 0 ? safe : "config";
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+export function buildCheckpointExportFilename(note: string, timestampMs?: number): string {
+  const date = new Date(timestampMs ?? Date.now());
+  const stamp = `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}-${pad2(date.getHours())}${pad2(date.getMinutes())}`;
+  return `clever-inbox-checkpoint-${buildSafeFilenameSegment(note)}-${stamp}.json`;
+}
+
+interface CheckpointExportResult {
+  json: string;
+  filename: string;
+  payload: ExportedCheckpointFilePayload;
+}
+
+async function finalizeExport(payload: ExportedCheckpointFilePayload, store: CleverInboxStore): Promise<CheckpointExportResult> {
+  const knownSecrets = await readKnownSecretValues(store);
+  const scrubbed = scrubAndVerifyNoSecrets(payload, knownSecrets);
+  const json = JSON.stringify(scrubbed, null, 2);
+  return { json, filename: buildCheckpointExportFilename(payload.note, payload.exportedAt), payload };
+}
+
+export async function exportCheckpointToJson(checkpointId: string, targetStore?: CleverInboxStore): Promise<CheckpointExportResult> {
+  const store = resolveStore(targetStore);
+  const ckpt = await store.getCheckpoint(checkpointId);
+  if (ckpt === undefined) throw new Error(`Checkpoint ${checkpointId} not found`);
+  const payload: ExportedCheckpointFilePayload = {
+    kind: CHECKPOINT_FILE_KIND,
+    schemaVersion: CHECKPOINT_FILE_SCHEMA_VERSION,
+    exportedAt: Date.now(),
+    createdAt: ckpt.createdAt,
+    note: ckpt.note,
+    ...(ckpt.pinned === true ? { pinned: true } : {}),
+    prompts: ckpt.prompts,
+    bootstrapPrompt: ckpt.bootstrapPrompt,
+    rulesConfig: ckpt.rulesConfig,
+    accountAiMinDates: { ...ckpt.accountAiMinDates },
+    projects: parseJsonArray(ckpt.projectsJson),
+    manualOverrides: parseOverrideMap(typeof ckpt.manualOverridesJson === "string" ? ckpt.manualOverridesJson : "{}"),
+    memories: parseJsonArray(ckpt.memoriesJson),
+    eventChains: parseJsonArray(ckpt.eventChainsJson),
+    eventNodes: parseJsonArray(ckpt.eventNodesJson),
+  };
+  return finalizeExport(payload, store);
+}
+
+export async function exportCurrentConfigToJson(note?: string, targetStore?: CleverInboxStore): Promise<CheckpointExportResult> {
+  const store = resolveStore(targetStore);
+  const prompts = await store.listPromptPolicies();
+  const [rulesConfig, eventChains, eventNodes] = await Promise.all([
+    store.getConfig(),
+    store.event_chains.toArray(),
+    store.event_nodes.toArray(),
+  ]);
+  const trimmed = (note ?? "").trim();
+  const now = Date.now();
+  const payload: ExportedCheckpointFilePayload = {
+    kind: CHECKPOINT_FILE_KIND,
+    schemaVersion: CHECKPOINT_FILE_SCHEMA_VERSION,
+    exportedAt: now,
+    createdAt: now,
+    note: trimmed.length > 0 ? trimmed : new Date(now).toISOString(),
+    prompts,
+    bootstrapPrompt: getUiSnapshot().bootstrapPrompt,
+    rulesConfig,
+    accountAiMinDates: getAccountAiMinDates(),
+    projects: [...getProjectsSnapshot()],
+    manualOverrides: { ...getOverridesSnapshot() },
+    memories: [...getMemorySnapshot()],
+    eventChains,
+    eventNodes,
+  };
+  return finalizeExport(payload, store);
+}
+
+export type CheckpointImportErrorCode =
+  | "EMPTY_FILE"
+  | "FILE_TOO_LARGE"
+  | "INVALID_FORMAT"
+  | "UNSUPPORTED_VERSION"
+  | "INVALID_PROMPTS"
+  | "INVALID_RULES_CONFIG"
+  | "CONTAINS_FORBIDDEN_FIELDS";
+
+export class CheckpointImportError extends Error {
+  readonly code: CheckpointImportErrorCode;
+
+  constructor(code: CheckpointImportErrorCode, message?: string) {
+    super(message ?? code);
+    this.name = "CheckpointImportError";
+    this.code = code;
+  }
+}
+
+function readArrayOrJson(raw: Record<string, unknown>, arrayKey: string, jsonKey: string): unknown[] {
+  const direct = raw[arrayKey];
+  if (Array.isArray(direct)) return direct;
+  const jsonText = raw[jsonKey];
+  if (typeof jsonText === "string" && jsonText.trim().length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function readOverridesOrJson(raw: Record<string, unknown>): Record<string, unknown> {
+  const direct = raw["manualOverrides"];
+  if (isPlainObject(direct)) return direct;
+  const jsonText = raw["manualOverridesJson"];
+  if (typeof jsonText === "string" && jsonText.trim().length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isPlainObject(parsed)) return parsed;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function normalizePromptRecords(rawPrompts: Record<string, unknown>): Record<PromptStageId, PromptPolicyRecord> {
+  const prompts = {} as Record<PromptStageId, PromptPolicyRecord>;
+  for (const stage of PROMPT_STAGE_IDS) {
+    const entry = rawPrompts[stage];
+    if (!isPlainObject(entry)) throw new CheckpointImportError("INVALID_PROMPTS");
+    const directive = entry["directive"];
+    if (typeof directive !== "string" || directive.trim().length === 0 || directive.length > MAX_PROMPT_DIRECTIVE_CHARS) {
+      throw new CheckpointImportError("INVALID_PROMPTS");
+    }
+    const versionRaw = entry["version"];
+    const version =
+      typeof versionRaw === "number" && Number.isFinite(versionRaw) && versionRaw >= 1 ? Math.trunc(versionRaw) : 1;
+    const updatedAtRaw = entry["updatedAt"];
+    const updatedAt = typeof updatedAtRaw === "number" && Number.isFinite(updatedAtRaw) ? updatedAtRaw : Date.now();
+    const sourceRaw = entry["source"];
+    const source: PromptUpdateSource =
+      sourceRaw === "default" || sourceRaw === "manual" || sourceRaw === "copilot" || sourceRaw === "rollback"
+        ? sourceRaw
+        : "manual";
+    prompts[stage] = { stage, directive, version, updatedAt, source };
+  }
+  return prompts;
+}
+
+function normalizeAccountDates(rawDates: unknown): Record<string, string> {
+  const dates: Record<string, string> = {};
+  if (!isPlainObject(rawDates)) return dates;
+  for (const [key, value] of Object.entries(rawDates)) {
+    if (key.length === 0 || key.length > MAX_ACCOUNT_DATE_KEY_CHARS) continue;
+    if (typeof value === "string" && ISO_DATE_PATTERN.test(value)) dates[key] = value;
+  }
+  return dates;
+}
+
+function normalizeProjects(raw: Record<string, unknown>): unknown[] {
+  return readArrayOrJson(raw, "projects", "projectsJson").filter((entry) => isPlainObject(entry));
+}
+
+function normalizeMemories(raw: Record<string, unknown>): unknown[] {
+  return readArrayOrJson(raw, "memories", "memoriesJson").filter((entry) => isPlainObject(entry));
+}
+
+function normalizeManualOverrides(raw: Record<string, unknown>): Record<string, unknown> {
+  const source = readOverridesOrJson(raw);
+  const overrides: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (!isPlainObject(value)) continue;
+    if (value["user_locked"] !== true) continue;
+    overrides[key] = value;
+  }
+  return overrides;
+}
+
+export async function importCheckpointFromJson(
+  rawText: string,
+  targetStore?: CleverInboxStore,
+  opts?: { notePrefix?: string },
+): Promise<GlobalCheckpointRecord> {
+  const store = resolveStore(targetStore);
+  const text = rawText.startsWith("\uFEFF") ? rawText.slice(1) : rawText;
+  if (text.trim().length === 0) throw new CheckpointImportError("EMPTY_FILE");
+  if (text.length > MAX_IMPORT_FILE_CHARS) throw new CheckpointImportError("FILE_TOO_LARGE");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new CheckpointImportError("INVALID_FORMAT");
+  }
+  if (!isPlainObject(parsed)) throw new CheckpointImportError("INVALID_FORMAT");
+  const sanitized = sanitizeCheckpointValue(parsed);
+  if (!isPlainObject(sanitized)) throw new CheckpointImportError("INVALID_FORMAT");
+
+  for (const versionKey of ["schemaVersion", "checkpoint_schema_version"]) {
+    if (Object.prototype.hasOwnProperty.call(sanitized, versionKey) && sanitized[versionKey] !== CHECKPOINT_FILE_SCHEMA_VERSION) {
+      throw new CheckpointImportError("UNSUPPORTED_VERSION");
+    }
+  }
+  const kindRaw = sanitized["kind"];
+  if (kindRaw !== undefined && kindRaw !== CHECKPOINT_FILE_KIND) {
+    throw new CheckpointImportError("UNSUPPORTED_VERSION");
+  }
+
+  const rawPrompts = sanitized["prompts"];
+  if (!isPlainObject(rawPrompts)) throw new CheckpointImportError("INVALID_PROMPTS");
+  const prompts = normalizePromptRecords(rawPrompts);
+
+  const rulesConfigRaw = sanitized["rulesConfig"];
+  if (rulesConfigRaw === undefined) throw new CheckpointImportError("INVALID_RULES_CONFIG");
+  const parsedConfig = RulesConfigSchema.safeParse(rulesConfigRaw);
+  if (!parsedConfig.success) throw new CheckpointImportError("INVALID_RULES_CONFIG");
+
+  const bootstrapRaw = sanitized["bootstrapPrompt"];
+  let bootstrapPrompt = "";
+  if (bootstrapRaw !== undefined) {
+    if (typeof bootstrapRaw !== "string" || bootstrapRaw.length > MAX_BOOTSTRAP_PROMPT_CHARS) {
+      throw new CheckpointImportError("INVALID_FORMAT");
+    }
+    bootstrapPrompt = bootstrapRaw;
+  }
+
+  const accountAiMinDates = normalizeAccountDates(sanitized["accountAiMinDates"]);
+  const projects = normalizeProjects(sanitized);
+  const manualOverrides = normalizeManualOverrides(sanitized);
+  const memories = normalizeMemories(sanitized);
+  const eventChains = readArrayOrJson(sanitized, "eventChains", "eventChainsJson");
+  const eventNodes = readArrayOrJson(sanitized, "eventNodes", "eventNodesJson");
+  const normalizedEvents = normalizeEventChainRecords(eventChains, eventNodes);
+
+  const notePrefix = opts?.notePrefix ?? "[导入]";
+  const rawNote = typeof sanitized["note"] === "string" ? sanitized["note"].trim() : "";
+  let note = rawNote.length > 0 ? rawNote : new Date().toISOString();
+  if (!note.startsWith("[导入]") && !note.startsWith("[Imported]")) {
+    note = `${notePrefix} ${note}`.trim();
+  }
+
+  const record: GlobalCheckpointRecord = {
+    id: `ckpt_${Date.now()}_${randomHex(4)}`,
+    createdAt: Date.now(),
+    note,
+    prompts,
+    bootstrapPrompt,
+    rulesConfig: parsedConfig.data,
+    memoriesJson: JSON.stringify(memories),
+    projectsJson: JSON.stringify(projects),
+    manualOverridesJson: JSON.stringify(manualOverrides),
+    accountAiMinDates,
+    eventChainsJson: JSON.stringify(normalizedEvents.chains),
+    eventNodesJson: JSON.stringify(normalizedEvents.nodes),
+  };
+  return store.putCheckpoint(record);
 }

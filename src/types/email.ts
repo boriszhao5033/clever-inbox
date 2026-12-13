@@ -54,6 +54,7 @@ export interface StoredEmail extends EmailMeta {
   autoSubmitted?: boolean;
   threadRootKey?: string;
   dehydratedHash?: string;
+  radarAcknowledged?: boolean;
 }
 
 export type EmailTranslationViewMode = "cleaned" | "raw_html" | "raw_plain";
@@ -92,6 +93,7 @@ export interface ExtractedItem {
   noticeKey?: I18nKey;
   isParseFallback?: boolean;
   isIgnored: boolean;
+  radarAcknowledged?: boolean;
   ext: Record<string, unknown>;
 }
 

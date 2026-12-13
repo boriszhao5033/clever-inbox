@@ -26,7 +26,7 @@ import {
 import { getMemorySnapshot, memoryActions, normalizeMemoryNotes } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, trackedProjectFromRow } from "../state/projectStore";
 import { getUiSnapshot, uiActions, type IgnoredDisplayMode, type UiTheme } from "../state/uiStore";
-import { getDismissedRadarIds, replaceDismissedRadarIds } from "../state/radarStore";
+import { getDismissedRadarIds, replaceDismissedRadarIds, setRadarAcknowledgedInPlace } from "../state/radarStore";
 import { invalidateEmailIndex } from "./emailLookupIndex";
 import { markBootstrapGuidanceCustomized } from "./promptPolicyStore";
 import { store as runtimeStore, stopAndDrainActiveJob } from "./runtime";
@@ -52,6 +52,12 @@ export interface RecordChatTurnDeltaInput {
   captureReports?: boolean;
   captureAccountDates?: boolean;
   captureRadarDismissed?: boolean;
+  radarAckDelta?: {
+    acknowledgedItemIds: readonly string[];
+    acknowledgedEmailIds: readonly string[];
+    restoredItemIds: readonly string[];
+    restoredEmailIds: readonly string[];
+  };
   captureUiPrefs?: boolean;
   captureTombstones?: boolean;
   captureSyncRewinds?: boolean;
@@ -416,7 +422,16 @@ export async function recordChatTurnDelta(input: RecordChatTurnDeltaInput): Prom
     record.prevAccountAiMinDates = getAccountAiMinDates();
     captured = true;
   }
-  if (input.captureRadarDismissed === true) {
+  if (input.radarAckDelta !== undefined) {
+    record.radarAckDelta = {
+      acknowledgedItemIds: [...input.radarAckDelta.acknowledgedItemIds],
+      acknowledgedEmailIds: [...input.radarAckDelta.acknowledgedEmailIds],
+      restoredItemIds: [...input.radarAckDelta.restoredItemIds],
+      restoredEmailIds: [...input.radarAckDelta.restoredEmailIds],
+    };
+    captured = true;
+  }
+  if (input.captureRadarDismissed === true && input.radarAckDelta === undefined) {
     record.prevRadarDismissedJson = JSON.stringify(getDismissedRadarIds());
     captured = true;
   }
@@ -649,7 +664,20 @@ async function applyDelta(store: CleverInboxStore, delta: ChatDeltaRecord): Prom
   if (delta.prevAccountAiMinDates !== undefined) {
     replaceAccountAiMinDates(delta.prevAccountAiMinDates);
   }
-  if (delta.prevRadarDismissedJson !== undefined) {
+  if (delta.radarAckDelta !== undefined) {
+    await setRadarAcknowledgedInPlace({
+      itemIds: delta.radarAckDelta.acknowledgedItemIds,
+      emailIds: delta.radarAckDelta.acknowledgedEmailIds,
+      acknowledged: false,
+      targetStore: store,
+    });
+    await setRadarAcknowledgedInPlace({
+      itemIds: delta.radarAckDelta.restoredItemIds,
+      emailIds: delta.radarAckDelta.restoredEmailIds,
+      acknowledged: true,
+      targetStore: store,
+    });
+  } else if (delta.prevRadarDismissedJson !== undefined) {
     replaceDismissedRadarIds(parseStringArray(delta.prevRadarDismissedJson));
   }
   if (delta.prevUiPrefsJson !== undefined) {

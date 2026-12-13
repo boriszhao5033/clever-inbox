@@ -20,7 +20,17 @@ import { getEmailOverride, getOverridesSnapshot, mergeEmailItemsWithOverride } f
 import { getCurrentlyDisplayedRadarCapacity, getCurrentlyDisplayedRadarIds, getDismissedRadarIds } from "../state/radarStore";
 import { HOME_RADAR_DISPLAY_LIMIT, selectRadarEntries } from "../services/radarSelector";
 import type { RadarResolvedEntry } from "../services/radarSelector";
-import { resolveCurrentFilteredEmails } from "../services/currentFilterResolver";
+import { hasNarrowingUiFilter, resolveCurrentFilteredEmails } from "../services/currentFilterResolver";
+import {
+  computeEmailFacets,
+  computeRadarFacets,
+  filterEmailsWithServerCriteria,
+  filterRadarEntriesWithServerCriteria,
+  hasAnyBulkCriteria,
+  hasPositiveBulkCriteria,
+  parseServerBulkCriteria,
+  type ServerBulkFilterCriteria,
+} from "../services/serverBulkQueryEngine";
 import type { DataRepairProposalMode, PromptStageUpdatePreview, ReadToolTrace, ToolName, ToolProposal } from "../state/chatStore";
 import {
   resolveAccountReference,
@@ -57,7 +67,7 @@ const CLEANUP_PRIORITIES = ["high", "medium", "low"] as const;
 const CLEANUP_MODES = ["hard_clear", "tombstone_clear"] as const;
 const DAY_MS = 86_400_000;
 const CHAIN_PREVIEW_WARNING = "WARNING: Preview truncated. For bulk update/delete, NEVER pass preview chainIds; pass filter parameters (onlyInactive14d, onlyFreeChains, excludeKeywords, query, etc.) directly!";
-const RADAR_PREVIEW_WARNING = "WARNING: Preview truncated. To acknowledge in bulk, do not pass this preview id list back; pass acknowledgeAllVisible with radarScope and excludeIds/excludeKeywords instead!";
+const RADAR_PREVIEW_WARNING = "WARNING: Preview truncated. To acknowledge in bulk, do not pass this preview id list back; pass positive filters (includeKeywords, specialTypes, ruleIds, senders, olderThanDays, olderThanMonths) or acknowledgeAllVisible with excludeKeywords and radarScope instead!";
 const MAINTENANCE_PREVIEW_WARNING = "WARNING: Preview truncated. To delete records in bulk, do not pass this preview id list back; pass filter parameters (section, accountId, keyword, olderThanDays, keepLatestCount, deleteAll) instead!";
 
 function validationResult(tool: ToolName, failure: ToolValidationFailure, _locale: LocaleCode): ToolRunResult {
@@ -67,6 +77,50 @@ function validationResult(tool: ToolName, failure: ToolValidationFailure, _local
     validationFailed: true,
     userFriendlyMessage: failure.userFriendlyMessage,
   };
+}
+
+function rejectIfNoActiveUiFilter(tool: ToolName, locale: LocaleCode): ToolRunResult | null {
+  const activeFilters = getUiSnapshot().viewportContext.active_filters;
+  if (hasNarrowingUiFilter(activeFilters)) return null;
+  return validationResult(tool, {
+    ok: false,
+    errorCode: "NO_ACTIVE_UI_FILTER",
+    field: "useCurrentFilter",
+    message: "当前页面未激活任何筛选条件（处于全库视图）。严禁使用 useCurrentFilter 操作未筛选的全库！请改用 includeKeywords、specialTypes、ruleIds、senders 或时间范围参数做精准服务端筛选。",
+    userFriendlyMessage: "当前页面未开启任何筛选条件，已拦截对未筛选全库的操作；请改用关键词、邮件类型、分类规则或时间范围精准筛选。 / No page filter is active; blocked bulk operation on the unfiltered library. Use keywords, special types, rules, senders, or date filters instead.",
+  }, locale);
+}
+
+function buildEffectiveItemsByEmail(
+  emails: readonly StoredEmail[],
+  items: readonly ExtractedItem[],
+): Map<string, ExtractedItem[]> {
+  const overrides = getOverridesSnapshot();
+  const rawByEmail = new Map<string, ExtractedItem[]>();
+  for (const item of items) {
+    const bucket = rawByEmail.get(item.emailId);
+    if (bucket === undefined) rawByEmail.set(item.emailId, [item]);
+    else bucket.push(item);
+  }
+  const result = new Map<string, ExtractedItem[]>();
+  for (const email of emails) result.set(email.id, mergeEmailItemsWithOverride(email, rawByEmail.get(email.id) ?? [], overrides[email.id]));
+  return result;
+}
+
+function hasServerBulkInput(raw: Record<string, unknown>): boolean {
+  const keys = [
+    "includeKeywords", "allKeywords", "specialTypes", "ruleIds", "senders", "sender",
+    "olderThanDays", "olderThanMonths", "dateBefore", "beforeDate", "toDate", "dateTo",
+    "dateAfter", "fromDate", "dateFrom", "excludeKeywords", "excludeIds", "excludeRuleIds",
+  ];
+  for (const key of keys) {
+    const value = raw[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value === "string" && value.trim().length > 0) return true;
+    if (Array.isArray(value) && value.length > 0) return true;
+    if (typeof value === "number" && Number.isFinite(value)) return true;
+  }
+  return false;
 }
 
 function projectIdSet(projects: readonly { id: string }[]): Set<string> {
@@ -340,15 +394,58 @@ async function enrichCleanupArgsWithFilter(raw: unknown): Promise<{ raw: unknown
 }
 
 async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promise<ToolRunResult> {
+  if (isRecord(rawArgs)) {
+    const useFilter = rawArgs["useCurrentFilter"] === true
+      || rawArgs["scope"] === "current_filtered"
+      || rawArgs["range"] === "filtered";
+    if (useFilter) {
+      const rejected = rejectIfNoActiveUiFilter("propose_local_cleanup", locale);
+      if (rejected !== null) return rejected;
+    }
+  }
   const enriched = await enrichCleanupArgsWithFilter(rawArgs);
   if (enriched.error !== null) return { content: enriched.error };
   const args = sanitizeCleanupToolArgs(enriched.raw);
   if (args === null) {
     return { content: "The cleanup request contained invalid arguments and was ignored." };
   }
-  if (args.emailIds !== undefined && args.emailIds.length > 0) {
-    const found = await store.emails.bulkGet(args.emailIds);
-    const missing = args.emailIds.filter((id, index) => found[index] === undefined);
+  const [emails, items, config] = await Promise.all([
+    queries.listEmails({ filters: { excludeIgnored: false } }),
+    queries.listItems({ filters: { excludeIgnored: false } }),
+    queries.getConfig(),
+  ]);
+  let bulkCriteria: ServerBulkFilterCriteria | null = null;
+  if (isRecord(enriched.raw)) {
+    const parsed = parseServerBulkCriteria(enriched.raw, config.rules);
+    if (parsed.ok !== true) return validationResult("propose_local_cleanup", parsed, locale);
+    if (hasAnyBulkCriteria(parsed.criteria)) bulkCriteria = parsed.criteria;
+  }
+  const hasExplicitIds = args.emailIds !== undefined && args.emailIds.length > 0;
+  const hasExistingFilter = (args.stages !== undefined && args.stages.length > 0)
+    || (args.tags !== undefined && args.tags.length > 0)
+    || (args.priorities !== undefined && args.priorities.length > 0)
+    || args.accountId !== undefined
+    || args.fromDate !== undefined
+    || args.beforeDate !== undefined
+    || args.fromTs !== undefined
+    || args.beforeTs !== undefined
+    || args.olderThanDays !== undefined
+    || args.onlyIgnored === true
+    || (args.keyword !== undefined && args.keyword.trim().length > 0);
+  const hasPositiveBulk = bulkCriteria !== null && hasPositiveBulkCriteria(bulkCriteria);
+  if (!hasExplicitIds && !hasExistingFilter && !hasPositiveBulk) {
+    return validationResult("propose_local_cleanup", {
+      ok: false,
+      errorCode: "NO_CLEANUP_FILTER",
+      field: "emailIds",
+      message: "Cleanup rejected: no filter was provided. Pass useCurrentFilter, explicit emailIds, cleanup filter fields, or server-side filters (specialTypes, includeKeywords, ruleIds, senders, olderThanDays) so an empty call can never wipe the whole local library.",
+      userFriendlyMessage: "未提供任何清理条件，已拦截可能清空全部本地邮件的操作；请先设置筛选条件或关键词。 / No cleanup filter was provided; blocked a possible full-library wipe. Add filters or keywords first.",
+    }, locale);
+  }
+  if (hasExplicitIds) {
+    const ids = args.emailIds ?? [];
+    const found = await store.emails.bulkGet(ids);
+    const missing = ids.filter((id, index) => found[index] === undefined);
     if (missing.length > 0) {
       const recent = await store.emails.limit(20).toArray();
       return validationResult("propose_local_cleanup", {
@@ -362,11 +459,19 @@ async function buildCleanupProposal(rawArgs: unknown, locale: LocaleCode): Promi
     }
   }
   const filter = cleanupArgsToFilter(args);
-  const [emails, items, config] = await Promise.all([
-    queries.listEmails({ filters: { excludeIgnored: false } }),
-    queries.listItems({ filters: { excludeIgnored: false } }),
-    queries.getConfig(),
-  ]);
+  if (bulkCriteria !== null && hasPositiveBulk) {
+    const itemsByEmail = buildEffectiveItemsByEmail(emails, items);
+    const matched = filterEmailsWithServerCriteria(emails, itemsByEmail, config.rules, bulkCriteria);
+    if (matched.length === 0) return { content: "No local messages matched the cleanup filters." };
+    filter.emailIds = matched.map((email) => email.id);
+  } else if (bulkCriteria !== null && hasExplicitIds) {
+    const explicitSet = new Set(args.emailIds ?? []);
+    const pool = emails.filter((email) => explicitSet.has(email.id));
+    const itemsByEmail = buildEffectiveItemsByEmail(emails, items);
+    const matched = filterEmailsWithServerCriteria(pool, itemsByEmail, config.rules, bulkCriteria);
+    if (matched.length === 0) return { content: "No local messages matched the cleanup filters." };
+    filter.emailIds = matched.map((email) => email.id);
+  }
   let accountDisplayName: string | undefined;
   const requestedAccount = args.accountId === undefined ? "" : args.accountId.trim();
   if (requestedAccount.length > 0 && !["all", "*", "全部"].includes(requestedAccount.toLowerCase())) {
@@ -836,6 +941,10 @@ async function buildDataRepairProposal(args: Record<string, unknown>, locale: Lo
   const rawRange = args["range"];
   const useCurrentFilter = rawRange === "filtered" || rawRange === "current_filtered" || rawRange === "current" || args["useCurrentFilter"] === true || args["use_current_filter"] === true || args["scope"] === "current_filtered" || args["scope"] === "filtered";
   const range = useCurrentFilter ? "filtered" : rawRange === "7d" || rawRange === "30d" || rawRange === "90d" || rawRange === "all" || rawRange === "selected" ? rawRange : "30d";
+  if (useCurrentFilter) {
+    const rejected = rejectIfNoActiveUiFilter("propose_data_repair", locale);
+    if (rejected !== null) return rejected;
+  }
   const accountRaw = args["accountId"];
   const checkpointRaw = args["createCheckpointNote"] ?? args["checkpointNote"] ?? args["note"] ?? args["checkpointName"] ?? args["backupName"] ?? args["title"] ?? args["label"];
   const createCheckpointNote = typeof checkpointRaw === "string" && checkpointRaw.trim().length > 0 ? checkpointRaw.trim() : undefined;
@@ -966,6 +1075,36 @@ async function buildDataRepairProposal(args: Record<string, unknown>, locale: Lo
       explicitEmailIds = [selectedId];
     }
   }
+  if (hasServerBulkInput(args)) {
+    const bulkConfig = await store.getConfig();
+    const parsed = parseServerBulkCriteria(args, bulkConfig.rules);
+    if (parsed.ok !== true) return validationResult("propose_data_repair", parsed, locale);
+    if (hasAnyBulkCriteria(parsed.criteria)) {
+      const [allEmails, allItems] = await Promise.all([store.emails.toArray(), store.items.toArray()]);
+      const itemsByEmail = buildEffectiveItemsByEmail(allEmails, allItems);
+      if (hasPositiveBulkCriteria(parsed.criteria)) {
+        const matched = filterEmailsWithServerCriteria(allEmails, itemsByEmail, bulkConfig.rules, parsed.criteria);
+        if (matched.length === 0) return { content: "Data repair rejected: no messages matched the server filter criteria." };
+        explicitEmailIds = matched.map((email) => email.id);
+        filteredSampleSubjects = matched.slice(0, 5).map((email) => ({ id: email.id, subject: neutralizeFenceMarkers(email.subject) }));
+      } else if (explicitEmailIds !== undefined && explicitEmailIds.length > 0) {
+        const poolSet = new Set(explicitEmailIds);
+        const pool = allEmails.filter((email) => poolSet.has(email.id));
+        const matched = filterEmailsWithServerCriteria(pool, itemsByEmail, bulkConfig.rules, parsed.criteria);
+        if (matched.length === 0) return { content: "Data repair rejected: no messages matched the server filter criteria." };
+        explicitEmailIds = matched.map((email) => email.id);
+        filteredSampleSubjects = matched.slice(0, 5).map((email) => ({ id: email.id, subject: neutralizeFenceMarkers(email.subject) }));
+      } else {
+        return validationResult("propose_data_repair", {
+          ok: false,
+          errorCode: "NO_ACTIVE_UI_FILTER",
+          field: "useCurrentFilter",
+          message: "Data repair with only exclusion filters and no positive criteria would target the unfiltered library. Pass includeKeywords, specialTypes, ruleIds, senders, or a time range, or use useCurrentFilter with an active page filter.",
+          userFriendlyMessage: "仅使用排除条件会作用于全库，已拦截；请补充关键词、类型、分类或时间范围，或先开启页面筛选。 / Exclusion-only data repair would hit the full library; add positive filters first.",
+        }, locale);
+      }
+    }
+  }
   const plan = await planDataRepairCandidates({
     range: range === "selected" || range === "filtered" ? "all" : range,
     ...(accountId !== null ? { accountId } : {}),
@@ -1014,6 +1153,13 @@ async function buildEventChainsReadReport(args: Record<string, unknown>, locale:
   const onlyInactive = args["onlyInactive14d"] === true;
   const includeNodes = args["includeNodes"] !== false;
   const includeArchived = args["includeArchived"] === true;
+  const includeKeywords = preflightStringList(args["includeKeywords"]).map((keyword) => keyword.toLowerCase());
+  const rawOlderDays = args["olderThanDays"];
+  const rawOlderMonths = args["olderThanMonths"];
+  const olderDays = typeof rawOlderDays === "number" && Number.isFinite(rawOlderDays) && rawOlderDays > 0 ? rawOlderDays : undefined;
+  const olderMonths = typeof rawOlderMonths === "number" && Number.isFinite(rawOlderMonths) && rawOlderMonths > 0 ? rawOlderMonths : undefined;
+  const rawOffset = args["offset"];
+  const offset = Math.max(0, Math.floor(typeof rawOffset === "number" && Number.isFinite(rawOffset) ? rawOffset : 0));
   const rawLimit = args["limit"];
   const limit = Math.max(1, Math.min(200, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 20));
   const projects = getProjectsSnapshot();
@@ -1043,14 +1189,29 @@ async function buildEventChainsReadReport(args: Record<string, unknown>, locale:
     const nodes = nodesByChain.get(chain.id) ?? [];
     return nodes.some((node) => node.title.toLowerCase().includes(query) || (node.note ?? "").toLowerCase().includes(query));
   };
+  const olderCutoff = olderDays !== undefined
+    ? Date.now() - olderDays * DAY_MS
+    : olderMonths !== undefined
+      ? Date.now() - olderMonths * 30 * DAY_MS
+      : null;
+  const projectNameById = new Map(projects.map((project) => [project.id, project.name] as const));
+  const matchesIncludeKeywords = (chain: EventChainRecord): boolean => {
+    if (includeKeywords.length === 0) return true;
+    const projectName = chain.projectId === null ? "" : projectNameById.get(chain.projectId) ?? "";
+    const nodeText = (nodesByChain.get(chain.id) ?? []).map((node) => `${node.title} ${node.note ?? ""}`).join(" ");
+    const haystack = (chain.title + " " + chain.topicKey + " " + chain.statusLabel + " " + projectName + " " + nodeText).toLowerCase();
+    return includeKeywords.some((keyword) => haystack.includes(keyword));
+  };
   const filtered = chainRows.filter((chain) => {
     if (stages.length > 0 && !stages.includes(chain.canonicalStage)) return false;
     if (onlyInactive && !isChainInactive14Days(chain)) return false;
+    if (olderCutoff !== null && chain.lastActivityAt >= olderCutoff) return false;
+    if (!matchesIncludeKeywords(chain)) return false;
     return matchesQuery(chain);
   });
-  const ordered = sortPartitionedChains(filtered, "manual").slice(0, limit);
+  const ordered = sortPartitionedChains(filtered, "manual").slice(offset, offset + limit);
   const allChains = chainRows;
-  const previewTruncated = filtered.length > ordered.length;
+  const previewTruncated = offset + ordered.length < filtered.length;
   const summary = {
     totalMatched: filtered.length,
     previewCount: ordered.length,
@@ -1063,7 +1224,11 @@ async function buildEventChainsReadReport(args: Record<string, unknown>, locale:
       query: query.length > 0 ? query : null,
       onlyInactive14d: onlyInactive,
       includeArchived,
+      includeKeywords,
+      olderThanDays: olderDays ?? null,
+      olderThanMonths: olderMonths ?? null,
       limit,
+      offset,
     },
   };
   const headerLines: string[] = [
@@ -1230,13 +1395,16 @@ async function resolveDeleteChainsOperation(
   const stages = parseEventStages(operation["stages"]);
   const excludeChainIds = new Set(preflightStringList(operation["excludeChainIds"]));
   const excludeKeywords = preflightStringList(operation["excludeKeywords"]).map((keyword) => keyword.toLowerCase());
+  const includeKeywords = preflightStringList(operation["includeKeywords"]).map((keyword) => keyword.toLowerCase());
   const includeArchived = operation["includeArchived"] === true;
   const onlyInactive = operation["onlyInactive14d"] === true || operation["staleOnly"] === true;
-  const rawInactiveDays = operation["inactiveDays"] ?? operation["olderThanDays"];
+  const rawOlderMonths = operation["olderThanMonths"];
+  const monthsInactiveDays = typeof rawOlderMonths === "number" && Number.isFinite(rawOlderMonths) && rawOlderMonths >= 0 ? rawOlderMonths * 30 : undefined;
+  const rawInactiveDays = operation["inactiveDays"] ?? operation["olderThanDays"] ?? monthsInactiveDays;
   const inactiveDays = typeof rawInactiveDays === "number" && Number.isFinite(rawInactiveDays) && rawInactiveDays >= 0 ? rawInactiveDays : 14;
   const inactiveCutoff = Date.now() - inactiveDays * DAY_MS;
   const hasBulkFilter = query.length > 0 || onlyFree || freeOnlyByProject || projectId !== null || stages.length > 0 || onlyInactive
-    || rawInactiveDays !== undefined || excludeChainIds.size > 0 || excludeKeywords.length > 0;
+    || rawInactiveDays !== undefined || rawOlderMonths !== undefined || excludeChainIds.size > 0 || excludeKeywords.length > 0 || includeKeywords.length > 0;
   if (explicit.size === 0 && !hasBulkFilter) return {};
   const [allChains, nodes] = await Promise.all([store.listEventChains({ includeArchived: true }), store.listEventNodes()]);
   const nodeCountByChain = new Map<string, number>();
@@ -1269,10 +1437,11 @@ async function resolveDeleteChainsOperation(
     if (query.length > 0 && !matchesEventChainQuery(chain, query)) continue;
     if (onlyInactive && chain.lastActivityAt > inactiveCutoff) continue;
     if (excludeChainIds.has(chain.id)) continue;
-    if (excludeKeywords.length > 0) {
+    if (includeKeywords.length > 0 || excludeKeywords.length > 0) {
       const projectName = chain.projectId === null ? "" : projectNameById.get(chain.projectId) ?? "";
       const nodeText = (nodesByChain.get(chain.id) ?? []).map((node) => `${node.title} ${node.note ?? ""}`).join(" ");
       const haystack = (chain.title + " " + chain.topicKey + " " + chain.statusLabel + " " + projectName + " " + nodeText).toLowerCase();
+      if (includeKeywords.length > 0 && !includeKeywords.some((keyword) => haystack.includes(keyword))) continue;
       if (excludeKeywords.some((keyword) => haystack.includes(keyword))) continue;
     }
     filterMatched.push(chain);
@@ -1878,6 +2047,26 @@ async function expandLockedEditArgs(rawArgs: Record<string, unknown>): Promise<{
   const wantsSelected = rawArgs["useSelectedEmail"] === true;
   const placeholderItem = rawItems.find((entry) => asString(entry["targetType"], "email") === "email" && lockedEmailPlaceholder(entry["emailId"])) ?? null;
   const hasPlaceholder = placeholderItem !== null;
+  if (!useFilter && hasServerBulkInput(rawArgs)) {
+    const bulkMode = placeholderItem !== null && (placeholderItem["mode"] === "lock" || placeholderItem["mode"] === "unlock")
+      ? placeholderItem["mode"] as LockedEditMode
+      : topMode;
+    const [allEmails, allItems, allConfig] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+    const parsed = parseServerBulkCriteria(rawArgs, allConfig.rules);
+    if (parsed.ok !== true) return { raw: rawArgs, error: parsed.message };
+    if (hasPositiveBulkCriteria(parsed.criteria)) {
+      if (bulkMode === null) return { raw: rawArgs, error: "Locked modification rejected: batch locking requires mode lock or unlock." };
+      const itemsByEmail = buildEffectiveItemsByEmail(allEmails, allItems);
+      const matched = filterEmailsWithServerCriteria(allEmails, itemsByEmail, allConfig.rules, parsed.criteria);
+      if (matched.length === 0) return { raw: rawArgs, error: "Locked modification rejected: no messages matched the server filter." };
+      if (matched.length > LOCKED_EDIT_MAX_ITEMS) {
+        return { raw: rawArgs, error: `Locked modification rejected: the server filter matches ${matched.length} messages, over the limit of ${LOCKED_EDIT_MAX_ITEMS}.` };
+      }
+      const template = lockedTemplateItem(placeholderItem, rawArgs, bulkMode);
+      const expanded = matched.map((email) => ({ ...template, emailId: email.id }));
+      return { raw: { ...rawArgs, items: expanded }, error: null };
+    }
+  }
   if (!useFilter && !hasPlaceholder && rawItems.length > 0) return { raw: rawArgs, error: null };
   const templateMode = placeholderItem !== null && (placeholderItem["mode"] === "lock" || placeholderItem["mode"] === "unlock")
     ? placeholderItem["mode"] as LockedEditMode
@@ -1906,6 +2095,13 @@ async function expandLockedEditArgs(rawArgs: Record<string, unknown>): Promise<{
 }
 
 async function buildLockedEditsProposal(rawArgs: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
+  const lockUseFilter = rawArgs["useCurrentFilter"] === true
+    || rawArgs["scope"] === "current_filtered"
+    || rawArgs["range"] === "filtered";
+  if (lockUseFilter) {
+    const rejected = rejectIfNoActiveUiFilter("propose_locked_edits", locale);
+    if (rejected !== null) return rejected;
+  }
   const expanded = await expandLockedEditArgs(rawArgs);
   if (expanded.error !== null) return { content: expanded.error };
   const sanitized = sanitizeProposeLockedEditsArgs(expanded.raw);
@@ -2169,33 +2365,84 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
       const useCurrentFilter = rawOperation["useCurrentFilter"] === true
         || rawOperation["scope"] === "current_filtered"
         || rawOperation["range"] === "filtered";
+      const restoreAllIgnored = ignored === false && rawOperation["restoreAllIgnored"] === true;
       if (useCurrentFilter) {
-        const [allEmails, allItems, config] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+        const rejected = rejectIfNoActiveUiFilter("propose_email_governance", locale);
+        if (rejected !== null) return rejected;
+      }
+      const wantsServerBulk = useCurrentFilter || restoreAllIgnored || hasServerBulkInput(rawOperation);
+      let allEmails: StoredEmail[] = [];
+      let allItems: ExtractedItem[] = [];
+      let bulkRules: readonly Rule[] = [];
+      if (wantsServerBulk) {
+        const [loadedEmails, loadedItems, config] = await Promise.all([store.emails.toArray(), store.items.toArray(), store.getConfig()]);
+        allEmails = loadedEmails;
+        allItems = loadedItems;
+        bulkRules = config.rules;
+      }
+      let criteria: ServerBulkFilterCriteria | null = null;
+      if (wantsServerBulk) {
+        const parsed = parseServerBulkCriteria(rawOperation, bulkRules);
+        if (parsed.ok !== true) return validationResult("propose_email_governance", parsed, locale);
+        if (hasAnyBulkCriteria(parsed.criteria)) criteria = parsed.criteria;
+      }
+      const hasPositive = criteria !== null && hasPositiveBulkCriteria(criteria);
+      if (!useCurrentFilter && !restoreAllIgnored && criteria !== null && !hasPositive) {
+        return validationResult("propose_email_governance", {
+          ok: false,
+          errorCode: "NO_ACTIVE_UI_FILTER",
+          field: "useCurrentFilter",
+          message: "set_ignored with only exclusion filters and no positive criteria would target the unfiltered library. Pass includeKeywords, specialTypes, ruleIds, senders, or a time range, or enable useCurrentFilter with an active page filter.",
+          userFriendlyMessage: "仅使用排除条件会作用于全库，已拦截；请补充关键词、类型、分类或时间范围，或先开启页面筛选。 / Exclusion-only governance would hit the full library; add positive filters first.",
+        }, locale);
+      }
+      if (useCurrentFilter) {
         const resolution = resolveCurrentFilteredEmails({
           emails: allEmails,
           items: allItems,
-          rules: config.rules,
+          rules: bulkRules,
           includeIgnoredOverride: ignored === false,
         });
-        filteredHitCount = resolution.matchedEmails.length;
         if (resolution.matchedEmails.length > EMAIL_GOVERNANCE_MAX) {
           return { content: `Mail governance rejected: the current filter matches ${resolution.matchedEmails.length} messages, over the limit of ${EMAIL_GOVERNANCE_MAX}. Narrow the filter or run batches.` };
         }
-        emailIds = dedupeTrimmed(resolution.matchedEmails.map((email) => email.id), EMAIL_GOVERNANCE_MAX);
+        let matched = resolution.matchedEmails;
+        if (criteria !== null) {
+          const itemsByEmail = buildEffectiveItemsByEmail(allEmails, allItems);
+          matched = filterEmailsWithServerCriteria(matched, itemsByEmail, bulkRules, criteria);
+        }
+        filteredHitCount = matched.length;
+        emailIds = dedupeTrimmed(matched.map((email) => email.id), EMAIL_GOVERNANCE_MAX);
+      } else if (criteria !== null || restoreAllIgnored) {
+        const pool = ignored ? allEmails.filter((email) => !email.isIgnored) : allEmails.filter((email) => email.isIgnored);
+        const itemsByEmail = buildEffectiveItemsByEmail(allEmails, allItems);
+        const matched = criteria !== null
+          ? filterEmailsWithServerCriteria(pool, itemsByEmail, bulkRules, criteria)
+          : pool;
+        if (matched.length > EMAIL_GOVERNANCE_MAX) {
+          return { content: `Mail governance rejected: the server filter matches ${matched.length} messages, over the limit of ${EMAIL_GOVERNANCE_MAX}. Narrow the filter or run batches.` };
+        }
+        filteredHitCount = matched.length;
+        emailIds = dedupeTrimmed(matched.map((email) => email.id), EMAIL_GOVERNANCE_MAX);
       }
-      if (emailIds.length === 0) return { content: "Mail governance rejected: set_ignored requires at least one message id or a current filter with matches." };
-      const ignoreRows = await store.emails.bulkGet(emailIds);
-      const missingIgnoreIds = emailIds.filter((id, index) => ignoreRows[index] === undefined);
-      if (missingIgnoreIds.length > 0) {
-        const recentEmails = await store.emails.limit(20).toArray();
-        return validationResult("propose_email_governance", {
-          ok: false,
-          errorCode: "EMAIL_NOT_FOUND",
-          field: "emailIds",
-          message: "These message ids were not found locally: " + missingIgnoreIds.join(", "),
-          userFriendlyMessage: "部分邮件在本地不存在，请重新选择邮件。 / Some messages are not available locally; please reselect them.",
-          validCandidates: recentEmails.map((email) => ({ id: email.id, name: email.subject || email.id, extra: email.sender })),
-        }, locale);
+      if (emailIds.length === 0) {
+        if (wantsServerBulk) return { content: "Mail governance: no messages matched the server filter criteria." };
+        return { content: "Mail governance rejected: set_ignored requires at least one message id or a current filter with matches." };
+      }
+      if (!wantsServerBulk) {
+        const ignoreRows = await store.emails.bulkGet(emailIds);
+        const missingIgnoreIds = emailIds.filter((id, index) => ignoreRows[index] === undefined);
+        if (missingIgnoreIds.length > 0) {
+          const recentEmails = await store.emails.limit(20).toArray();
+          return validationResult("propose_email_governance", {
+            ok: false,
+            errorCode: "EMAIL_NOT_FOUND",
+            field: "emailIds",
+            message: "These message ids were not found locally: " + missingIgnoreIds.join(", "),
+            userFriendlyMessage: "部分邮件在本地不存在，请重新选择邮件。 / Some messages are not available locally; please reselect them.",
+            validCandidates: recentEmails.map((email) => ({ id: email.id, name: email.subject || email.id, extra: email.sender })),
+          }, locale);
+        }
       }
       operations.push({ action, emailIds, itemIds, ignored, acknowledged: true });
       for (const id of emailIds) allEmailIds.add(id);
@@ -2205,24 +2452,38 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
       continue;
     }
     const acknowledged = rawOperation["acknowledged"] !== false;
+    if (rawOperation["useCurrentFilter"] === true) {
+      const rejected = rejectIfNoActiveUiFilter("propose_email_governance", locale);
+      if (rejected !== null) return rejected;
+    }
     const rawExcludeIds = dedupeTrimmed(stringValues(rawOperation["excludeIds"]), EMAIL_GOVERNANCE_MAX);
     const rawExcludeKeywords = dedupeTrimmed(stringValues(rawOperation["excludeKeywords"]).map((keyword) => keyword.toLowerCase()), 100);
+    const restoreAllAcknowledged = acknowledged === false && rawOperation["restoreAllAcknowledged"] === true;
+    if (radarCtx === null) radarCtx = await loadRadarEvalContext();
+    const radarContext = radarCtx;
+    const parsedRadar = parseServerBulkCriteria(rawOperation, radarContext.rules);
+    if (parsedRadar.ok !== true) return validationResult("propose_email_governance", parsedRadar, locale);
+    const radarCriteria: ServerBulkFilterCriteria | null = hasAnyBulkCriteria(parsedRadar.criteria) ? parsedRadar.criteria : null;
+    const hasPositiveRadar = radarCriteria !== null && hasPositiveBulkCriteria(radarCriteria);
     const allVisibleFlag = rawOperation["acknowledgeAllVisible"] === true
       || rawOperation["allVisible"] === true
       || rawOperation["selectAll"] === true;
     const autoAll = acknowledged && emailIds.length === 0 && itemIds.length === 0
-      && (rawExcludeIds.length > 0 || rawExcludeKeywords.length > 0);
-    const useAllVisible = acknowledged && (allVisibleFlag || autoAll);
+      && (rawExcludeIds.length > 0 || rawExcludeKeywords.length > 0 || (radarCriteria?.excludeRuleIds.length ?? 0) > 0);
+    const useServerBulk = restoreAllAcknowledged || hasPositiveRadar || (acknowledged && (allVisibleFlag || autoAll || radarCriteria !== null));
     const rawRadarScope = rawOperation["radarScope"];
     const requestedScope: "displayed" | "all_unacknowledged" | null = rawRadarScope === "displayed" ? "displayed" : rawRadarScope === "all_unacknowledged" ? "all_unacknowledged" : null;
     let operation: GovernanceOperation;
-    if (useAllVisible) {
-      if (radarCtx === null) radarCtx = await loadRadarEvalContext();
+    if (useServerBulk) {
       const allEntries = radarEntriesForContext(radarCtx, true);
       const allUnacknowledged = allEntries.filter((entry) => !entry.dismissed);
+      const allAcknowledgedEntries = allEntries.filter((entry) => entry.dismissed);
       const displayedEntries = resolveDisplayedRadarEntries(allUnacknowledged);
       const ruleNameById = new Map<string, string>();
       for (const rule of radarCtx.rules) ruleNameById.set(rule.id, rule.name.toLowerCase());
+      const excludeIdSet = new Set<string>([...rawExcludeIds, ...(radarCriteria?.excludeIds ?? [])]);
+      const excludeKeywordList = [...new Set<string>([...rawExcludeKeywords, ...(radarCriteria?.excludeKeywords ?? []).map((keyword) => keyword.toLowerCase())])];
+      const excludeRuleIdSet = new Set<string>(radarCriteria?.excludeRuleIds ?? []);
       const splitByExclusions = (pool: readonly RadarResolvedEntry[]): { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] } => {
         const keptIds = new Set<string>();
         for (const entry of pool) {
@@ -2235,20 +2496,31 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
             ...Object.values(entry.item.fields),
             entry.item.ruleId === null ? "" : (ruleNameById.get(entry.item.ruleId) ?? ""),
           ].join(" ").toLowerCase();
-          const idMatch = rawExcludeIds.some((id) => id === entry.itemId || id === entry.emailId);
-          const keywordMatch = rawExcludeKeywords.some((keyword) => haystack.includes(keyword));
-          if (idMatch || keywordMatch) keptIds.add(entry.itemId);
+          const idMatch = excludeIdSet.has(entry.itemId) || excludeIdSet.has(entry.emailId);
+          const keywordMatch = excludeKeywordList.some((keyword) => haystack.includes(keyword));
+          const ruleMatch = entry.item.ruleId !== null && excludeRuleIdSet.has(entry.item.ruleId);
+          if (idMatch || keywordMatch || ruleMatch) keptIds.add(entry.itemId);
         }
         return {
           acknowledge: pool.filter((entry) => !keptIds.has(entry.itemId)),
           keep: pool.filter((entry) => keptIds.has(entry.itemId)),
         };
       };
-      const displayedSplit = splitByExclusions(displayedEntries);
-      const allSplit = splitByExclusions(allUnacknowledged);
+      const splitPool = (pool: readonly RadarResolvedEntry[]): { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] } => {
+        if (radarCriteria !== null && hasPositiveBulkCriteria(radarCriteria)) {
+          const matched = filterRadarEntriesWithServerCriteria(pool, radarContext.rules, radarCriteria);
+          const matchedIds = new Set(matched.map((entry) => entry.itemId));
+          return { acknowledge: matched, keep: pool.filter((entry) => !matchedIds.has(entry.itemId)) };
+        }
+        return splitByExclusions(pool);
+      };
+      const displayedSplit = splitPool(displayedEntries);
+      const allSplit = splitPool(allUnacknowledged);
       const chosenScope: "displayed" | "all_unacknowledged" = requestedScope
-        ?? (rawExcludeKeywords.length > 0 && allUnacknowledged.length > HOME_RADAR_DISPLAY_LIMIT ? "all_unacknowledged" : "displayed");
-      const chosen = chosenScope === "all_unacknowledged" ? allSplit : displayedSplit;
+        ?? ((hasPositiveRadar || ((rawExcludeKeywords.length > 0 || (radarCriteria?.excludeRuleIds.length ?? 0) > 0) && allUnacknowledged.length > HOME_RADAR_DISPLAY_LIMIT)) ? "all_unacknowledged" : "displayed");
+      const chosen = acknowledged
+        ? (chosenScope === "all_unacknowledged" ? allSplit : displayedSplit)
+        : splitPool(allAcknowledgedEntries);
       const keptEmailIdsOf = (split: { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] }): Set<string> =>
         new Set(split.keep.map((entry) => entry.emailId));
       const ackEmailIdsOf = (split: { acknowledge: RadarResolvedEntry[]; keep: RadarResolvedEntry[] }): string[] => {
@@ -2276,16 +2548,15 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
         emailIds: chosenAckEmailIds,
         itemIds: chosenAckItemIds,
         ignored: true,
-        acknowledged: true,
+        acknowledged,
         acknowledgedPreview: chosen.acknowledge.slice(0, 60).map(radarPreviewEntry),
         keptPreview: chosen.keep.slice(0, 60).map(radarPreviewEntry),
         targetRadarKeys: dedupeTrimmed([
           ...chosenAckEmailIds,
           ...chosenAckItemIds,
         ], EMAIL_GOVERNANCE_MAX * 2),
-        radarScope: chosenScope,
-        displayedScopePlan: planOf(displayedSplit),
-        allUnacknowledgedScopePlan: planOf(allSplit),
+        ...(acknowledged ? { radarScope: chosenScope } : {}),
+        ...(acknowledged ? { displayedScopePlan: planOf(displayedSplit), allUnacknowledgedScopePlan: planOf(allSplit) } : {}),
         radarReminderCount: chosen.acknowledge.length,
       };
     } else {
@@ -2296,7 +2567,6 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
         const items = await store.items.where("emailId").anyOf(emailIds).toArray();
         itemIds = dedupeTrimmed(items.map((item) => item.id), EMAIL_GOVERNANCE_MAX);
       }
-      if (radarCtx === null) radarCtx = await loadRadarEvalContext();
       const radarPool = radarEntriesForContext(radarCtx, true);
       const poolEmailIds = new Set(radarPool.map((entry) => entry.emailId));
       const poolItemIds = new Set(radarPool.map((entry) => entry.itemId));
@@ -2338,6 +2608,7 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
       };
     }
     if (operation.emailIds.length === 0 && operation.itemIds.length === 0) {
+      if (useServerBulk) return { content: "Mail governance: 0 radar reminders matched the filter criteria; nothing to acknowledge." };
       return { content: "Mail governance rejected: no radar reminder matched the requested selection." };
     }
     operations.push(operation);
@@ -2385,34 +2656,56 @@ async function buildEmailGovernanceProposal(rawArgs: Record<string, unknown>, lo
   };
   return { content: "Prepared a pending mail governance proposal for confirmation. Nothing has been written yet.", proposal };
 }
-
 async function buildRadarReadReport(args: Record<string, unknown>, locale: LocaleCode): Promise<ToolRunResult> {
   const includeAcknowledged = args["includeAcknowledged"] !== false;
   const radarScope: "displayed" | "all_unacknowledged" = args["radarScope"] === "all_unacknowledged" ? "all_unacknowledged" : "displayed";
   const rawLimit = args["limit"];
-  const limit = Math.max(1, Math.min(50, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 25));
+  const limit = Math.max(1, Math.min(300, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 100));
+  const rawOffset = args["offset"];
+  const offset = Math.max(0, Math.floor(typeof rawOffset === "number" && Number.isFinite(rawOffset) ? rawOffset : 0));
   const ctx = await loadRadarEvalContext();
+  const parsed = parseServerBulkCriteria(args, ctx.rules);
+  if (parsed.ok !== true) return validationResult("read_radar", parsed, locale);
+  const bulkActive = hasAnyBulkCriteria(parsed.criteria);
+  const criteria = parsed.criteria;
   const entries = radarEntriesForContext(ctx, includeAcknowledged);
   const allActive = entries.filter((entry) => !entry.dismissed);
   const displayedPool = resolveDisplayedRadarEntries(allActive);
   const scopePool = radarScope === "all_unacknowledged" ? allActive : displayedPool;
-  const active = scopePool.slice(0, limit);
+  const matchedActive = bulkActive ? filterRadarEntriesWithServerCriteria(scopePool, ctx.rules, criteria) : scopePool;
   const acknowledgedAll = includeAcknowledged ? entries.filter((entry) => entry.dismissed) : [];
-  const acknowledged = acknowledgedAll.slice(0, limit);
-  const radarTruncated = allActive.length > active.length || acknowledgedAll.length > acknowledged.length;
+  const matchedAck = bulkActive && includeAcknowledged ? filterRadarEntriesWithServerCriteria(acknowledgedAll, ctx.rules, criteria) : acknowledgedAll;
+  const facets = computeRadarFacets(matchedActive, ctx.rules, Date.now());
+  const active = matchedActive.slice(offset, offset + limit);
+  const acknowledged = matchedAck.slice(offset, offset + limit);
+  const hasMore = offset + active.length < matchedActive.length || (includeAcknowledged && offset + acknowledged.length < matchedAck.length);
   const summary = {
-    totalMatched: allActive.length + acknowledgedAll.length,
+    totalMatched: matchedActive.length + matchedAck.length,
     previewCount: active.length + acknowledged.length,
-    hasMore: radarTruncated,
-    ...(radarTruncated ? { warning: RADAR_PREVIEW_WARNING } : {}),
-    filterEcho: { radarScope, includeAcknowledged, limit },
+    hasMore,
+    ...(hasMore ? { warning: RADAR_PREVIEW_WARNING } : {}),
+    filterEcho: {
+      radarScope,
+      includeAcknowledged,
+      limit,
+      offset,
+      ...(criteria.specialTypes.length > 0 ? { specialTypes: criteria.specialTypes } : {}),
+      ...(criteria.includeKeywords.length > 0 ? { includeKeywords: criteria.includeKeywords } : {}),
+      ...(criteria.allKeywords.length > 0 ? { allKeywords: criteria.allKeywords } : {}),
+      ...(criteria.excludeKeywords.length > 0 ? { excludeKeywords: criteria.excludeKeywords } : {}),
+      ...(criteria.ruleIds.length > 0 ? { ruleIds: criteria.ruleIds } : {}),
+      ...(criteria.senders.length > 0 ? { senders: criteria.senders } : {}),
+      ...(criteria.olderThanDays !== null ? { olderThanDays: criteria.olderThanDays } : {}),
+      ...(criteria.olderThanMonths !== null ? { olderThanMonths: criteria.olderThanMonths } : {}),
+    },
     displayedTotal: Math.min(allActive.length, HOME_RADAR_DISPLAY_LIMIT),
     allUnacknowledgedTotal: allActive.length,
+    facets,
   };
   const lineOf = (entry: RadarResolvedEntry): string => `- itemId=${entry.itemId} emailId=${entry.emailId} title=${neutralizeFenceMarkers(entry.title)} sender=${neutralizeFenceMarkers(entry.sender)} deadline=${neutralizeFenceMarkers(entry.deadline) || "(none)"} priority=${entry.priority} otp=${entry.otp}`;
   const lines: string[] = [
     "Summary: " + JSON.stringify(summary),
-    ...(radarTruncated ? [RADAR_PREVIEW_WARNING] : []),
+    ...(hasMore ? [RADAR_PREVIEW_WARNING] : []),
     "High-priority radar (same source as the Home radar and the live screen digest).",
   ];
   lines.push(`Active reminders (${active.length}):`);
@@ -2426,7 +2719,6 @@ async function buildRadarReadReport(args: Record<string, unknown>, locale: Local
     trace: { tool: "read_radar", detail: uiT(locale, "tool.readRadarTrace", { active: active.length, acknowledged: acknowledged.length }) },
   };
 }
-
 const PROJECT_MANAGE_ACTIONS = new Set<string>([
   "create_project", "update_project", "bind_or_exclude_emails", "include_emails", "exclude_emails",
   "set_project_ignored", "delete_project",
@@ -3030,7 +3322,9 @@ async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>
   const accountFilter = asString(args["accountId"]).trim();
   const keyword = asString(args["keyword"]).trim().toLowerCase();
   const rawLimit = args["limit"];
-  const limit = Math.max(1, Math.min(50, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 20));
+  const limit = Math.max(1, Math.min(200, typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50));
+  const rawOffset = args["offset"];
+  const offset = Math.max(0, Math.floor(typeof rawOffset === "number" && Number.isFinite(rawOffset) ? rawOffset : 0));
   const wantBlocked = section === "all" || section === "blocked_reimport";
   const wantCheckpoints = section === "all" || section === "checkpoints";
   const wantBriefings = section === "all" || section === "briefings";
@@ -3054,7 +3348,7 @@ async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>
     if (matched.length === 0) {
       lines.push("(no matching blocked re-import records)");
     } else {
-      lines.push(wrapUntrustedEmail(matched.slice(0, limit).map(tombstoneLine).join("\n")));
+      lines.push(wrapUntrustedEmail(matched.slice(offset, offset + limit).map(tombstoneLine).join("\n")));
     }
   }
   if (wantCheckpoints) {
@@ -3064,7 +3358,7 @@ async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>
     if (checkpoints.length === 0) {
       lines.push("(no saved checkpoints)");
     } else {
-      for (const checkpoint of checkpoints.slice(0, limit)) {
+      for (const checkpoint of checkpoints.slice(offset, offset + limit)) {
         lines.push(`- id=${checkpoint.id} note=${neutralizeFenceMarkers(checkpoint.note)} createdAt=${new Date(checkpoint.createdAt).toISOString()} pinned=${checkpoint.pinned === true}`);
       }
     }
@@ -3083,8 +3377,8 @@ async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>
         lines.push("Latest briefing headline and body excerpt:");
         lines.push(wrapUntrustedEmail(`# ${neutralizeFenceMarkers(firstLine(latest.markdown))}\n${neutralizeFenceMarkers(latest.markdown.slice(0, 1500))}`));
       }
-      lines.push(`Briefing history (${Math.min(limit, reports.length)} of ${reports.length}):`);
-      for (const report of reports.slice(0, limit)) {
+      lines.push(`Briefing history (${Math.max(0, Math.min(limit, reports.length - offset))} of ${reports.length}):`);
+      for (const report of reports.slice(offset, offset + limit)) {
         lines.push(`- reportId=${report.id} createdAt=${new Date(report.createdAt).toISOString()} itemCount=${report.itemIds.length} headline=${neutralizeFenceMarkers(firstLine(report.markdown))}`);
       }
     }
@@ -3096,10 +3390,10 @@ async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>
     const acknowledged = entries.filter((entry) => entry.dismissed);
     const radarLine = (entry: RadarResolvedEntry): string => `- itemId=${entry.itemId} emailId=${entry.emailId} title=${neutralizeFenceMarkers(entry.title)} sender=${neutralizeFenceMarkers(entry.sender)} deadline=${neutralizeFenceMarkers(entry.deadline) || "(none)"} priority=${entry.priority} otp=${entry.otp}`;
     lines.push(`High-priority radar: active ${active.length}, acknowledged ${acknowledged.length}.`);
-    lines.push(active.length === 0 ? "(no active reminders)" : wrapUntrustedEmail(active.slice(0, limit).map(radarLine).join("\n")));
+    lines.push(active.length === 0 ? "(no active reminders)" : wrapUntrustedEmail(active.slice(offset, offset + limit).map(radarLine).join("\n")));
     if (acknowledged.length > 0) {
-      lines.push(`Acknowledged reminders (${Math.min(limit, acknowledged.length)} of ${acknowledged.length}):`);
-      lines.push(wrapUntrustedEmail(acknowledged.slice(0, limit).map(radarLine).join("\n")));
+      lines.push(`Acknowledged reminders (${Math.max(0, Math.min(limit, acknowledged.length - offset))} of ${acknowledged.length}):`);
+      lines.push(wrapUntrustedEmail(acknowledged.slice(offset, offset + limit).map(radarLine).join("\n")));
     }
   }
   const diffId = asString(args["diffCheckpointId"]).trim();
@@ -3117,7 +3411,7 @@ async function buildWorkspaceMaintenanceReadReport(args: Record<string, unknown>
     totalMatched: matchedCount,
     previewCount: Math.min(matchedCount, limit),
     hasMore: matchedCount > limit,
-    filterEcho: { section, accountId: accountFilter.length > 0 ? accountFilter : null, keyword: keyword.length > 0 ? keyword : null, limit },
+    filterEcho: { section, accountId: accountFilter.length > 0 ? accountFilter : null, keyword: keyword.length > 0 ? keyword : null, limit, offset },
   };
   const maintenanceTruncated = matchedCount > limit;
   lines.unshift(
@@ -3270,14 +3564,25 @@ async function buildWorkspaceMaintenanceProposal(rawArgs: Record<string, unknown
     const explicitIds = dedupeTrimmed(stringValues(rawArgs["reportIds"]), 1000);
     const rawOlder = rawArgs["olderThanDays"];
     const olderThanDays = typeof rawOlder === "number" && Number.isFinite(rawOlder) && rawOlder > 0 ? rawOlder : undefined;
+    const rawOlderMonths = rawArgs["olderThanMonths"];
+    const olderThanMonths = typeof rawOlderMonths === "number" && Number.isFinite(rawOlderMonths) && rawOlderMonths > 0 ? rawOlderMonths : undefined;
+    const includeKeywords = preflightStringList(rawArgs["includeKeywords"]).map((keyword) => keyword.toLowerCase());
+    const excludeKeywords = preflightStringList(rawArgs["excludeKeywords"]).map((keyword) => keyword.toLowerCase());
+    const ageCutoff = olderThanDays !== undefined
+      ? Date.now() - olderThanDays * DAY_MS
+      : olderThanMonths !== undefined
+        ? Date.now() - olderThanMonths * 30 * DAY_MS
+        : null;
+    const keywordDriven = includeKeywords.length > 0 || excludeKeywords.length > 0;
     const rawKeep = rawArgs["keepLatestCount"];
     const keepLatestCount = typeof rawKeep === "number" && Number.isFinite(rawKeep) && rawKeep >= 0 ? Math.floor(rawKeep) : undefined;
     const deleteAll = rawArgs["deleteAll"] === true;
-    if (explicitIds.length === 0 && olderThanDays === undefined && keepLatestCount === undefined && !deleteAll) {
-      return { content: "Maintenance rejected: delete_briefings requires reportIds, olderThanDays, keepLatestCount, or an explicit deleteAll flag. A blind full wipe is not allowed." };
+    if (explicitIds.length === 0 && ageCutoff === null && keepLatestCount === undefined && !deleteAll && includeKeywords.length === 0) {
+      return { content: "Maintenance rejected: delete_briefings requires reportIds, olderThanDays, olderThanMonths, includeKeywords, keepLatestCount, or an explicit deleteAll flag. A blind full wipe is not allowed." };
     }
+    const autoExpand = explicitIds.length > 0 && explicitIds.length <= 50 && (ageCutoff !== null || keywordDriven);
     const targetIds = new Set<string>();
-    if (explicitIds.length > 0) {
+    if (explicitIds.length > 0 && !autoExpand) {
       const known = new Set(reports.map((report) => report.id));
       const missingReportIds = explicitIds.filter((id) => !known.has(id));
       if (missingReportIds.length > 0) {
@@ -3292,13 +3597,25 @@ async function buildWorkspaceMaintenanceProposal(rawArgs: Record<string, unknown
       }
       for (const id of explicitIds) if (known.has(id)) targetIds.add(id);
     }
-    if (olderThanDays !== undefined) {
-      const cutoff = Date.now() - olderThanDays * DAY_MS;
-      for (const report of reports) if (report.createdAt < cutoff) targetIds.add(report.id);
+    if (ageCutoff !== null) {
+      for (const report of reports) if (report.createdAt < ageCutoff) targetIds.add(report.id);
     }
     if (keepLatestCount !== undefined) for (const report of reports.slice(keepLatestCount)) targetIds.add(report.id);
     if (deleteAll) for (const report of reports) targetIds.add(report.id);
-    const targets = reports.filter((report) => targetIds.has(report.id));
+    if (includeKeywords.length > 0 && targetIds.size === 0) for (const report of reports) targetIds.add(report.id);
+    let targets = reports.filter((report) => targetIds.has(report.id));
+    if (includeKeywords.length > 0) {
+      targets = targets.filter((report) => {
+        const template = report.markdown.toLowerCase();
+        return includeKeywords.some((keyword) => template.includes(keyword));
+      });
+    }
+    if (excludeKeywords.length > 0) {
+      targets = targets.filter((report) => {
+        const template = report.markdown.toLowerCase();
+        return !excludeKeywords.some((keyword) => template.includes(keyword));
+      });
+    }
     const keptCount = reports.length - targets.length;
     if (targets.length === 0) {
       return validationResult("propose_workspace_maintenance", {

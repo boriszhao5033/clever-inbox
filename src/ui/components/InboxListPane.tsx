@@ -67,7 +67,16 @@ export function InboxListPane({
 
   useEffect(() => {
     uiActions.setViewportContext({
-      active_filters: { ...viewportFilters(filters), searchQuery: search.trim().length > 0 ? search.trim() : null },
+      active_filters: {
+        ...viewportFilters(filters),
+        searchQuery: search.trim().length > 0 ? search.trim() : null,
+        keyword: null,
+        category: null,
+        selectedTag: null,
+        includeIgnored: null,
+        account: null,
+        priority: null,
+      },
     });
   }, [filters, search]);
 

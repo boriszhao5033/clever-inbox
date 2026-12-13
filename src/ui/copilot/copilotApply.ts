@@ -10,7 +10,7 @@ import { classifyCopilotError, COPILOT_ACTION_WATCHDOG_MS, CopilotWatchdogTimeou
 import { applyEmailLockedModification, getEmailOverride, getOverridesSnapshot, pruneOrphanOverrides, releaseEmailLockedModification, type EmailLockedModificationChanges } from "../state/manualOverrideStore";
 import { getUiSnapshot, uiActions } from "../state/uiStore";
 import { forceRefreshWorkspace } from "../state/workspaceLiveStore";
-import { acknowledgeRadarEntries, getDismissedRadarIds, restoreRadarEntries } from "../state/radarStore";
+import { setRadarAcknowledgedInPlace } from "../state/radarStore";
 import { memoryActions, type MemoryNote } from "../state/memoryStore";
 import { getProjectsSnapshot, projectActions, toProjectRow, type ProjectTablePatchInput, type TrackedProject } from "../state/projectStore";
 import type { RulePatchRerunSelection } from "./RulePatchScopeSection";
@@ -1036,6 +1036,26 @@ function asGovernanceOperations(value: unknown): GovernanceApplyOperation[] {
   return output;
 }
 
+function buildRadarAckDelta(
+  acknowledgedItemIds: readonly string[],
+  acknowledgedEmailIds: readonly string[],
+  restoredItemIds: readonly string[],
+  restoredEmailIds: readonly string[],
+): { acknowledgedItemIds: string[]; acknowledgedEmailIds: string[]; restoredItemIds: string[]; restoredEmailIds: string[] } | undefined {
+  const unique = (values: readonly string[]): string[] => [...new Set(values)];
+  const ackItems = unique(acknowledgedItemIds);
+  const ackEmails = unique(acknowledgedEmailIds);
+  const restItems = unique(restoredItemIds);
+  const restEmails = unique(restoredEmailIds);
+  if (ackItems.length === 0 && ackEmails.length === 0 && restItems.length === 0 && restEmails.length === 0) return undefined;
+  return {
+    acknowledgedItemIds: ackItems,
+    acknowledgedEmailIds: ackEmails,
+    restoredItemIds: restItems,
+    restoredEmailIds: restEmails,
+  };
+}
+
 async function applyEmailGovernance(
   proposal: ToolProposal,
   locale: LocaleCode,
@@ -1044,18 +1064,54 @@ async function applyEmailGovernance(
   const operations = asGovernanceOperations(proposal.payload["operations"]);
   if (operations.length === 0) return { resultNote: uiT(locale, "tool.emailGovernanceEmpty") };
   const affectedEmailIds = new Set<string>();
-  let radarTouched = false;
   for (const operation of operations) {
     if (operation.action === "set_ignored") for (const emailId of operation.emailIds) affectedEmailIds.add(emailId);
-    if (operation.action === "acknowledge_radar") radarTouched = true;
   }
   const beforeEmailRows = affectedEmailIds.size > 0 ? await store.emails.bulkGet([...affectedEmailIds]) : [];
   const beforeIgnored = new Map<string, boolean>();
   for (const email of beforeEmailRows) if (email !== undefined) beforeIgnored.set(email.id, email.isIgnored);
-  const beforeDismissed = new Set(getDismissedRadarIds());
   const total = estimateProposalAffectedCount(proposal);
   let done = 0;
   const deadline = options.watchdogMs !== undefined && options.watchdogMs > 0 ? Date.now() + options.watchdogMs : null;
+
+  const acknowledgedItemIds: string[] = [];
+  const acknowledgedEmailIds: string[] = [];
+  const restoredItemIds: string[] = [];
+  const restoredEmailIds: string[] = [];
+
+  for (const operation of operations) {
+    if (operation.action !== "acknowledge_radar") continue;
+    const emailIds = [...new Set(operation.emailIds)];
+    const itemIds = [...new Set(operation.itemIds)];
+    const steps = Math.max(
+      Math.ceil(emailIds.length / BATCH_APPLY_CHUNK_SIZE),
+      Math.ceil(itemIds.length / BATCH_APPLY_CHUNK_SIZE),
+      1,
+    );
+    for (let step = 0; step < steps; step += 1) {
+      if (deadline !== null && Date.now() > deadline) throw new Error("Batch apply watchdog timeout");
+      const chunkEmails = emailIds.slice(step * BATCH_APPLY_CHUNK_SIZE, (step + 1) * BATCH_APPLY_CHUNK_SIZE);
+      const chunkItems = itemIds.slice(step * BATCH_APPLY_CHUNK_SIZE, (step + 1) * BATCH_APPLY_CHUNK_SIZE);
+      if (chunkEmails.length === 0 && chunkItems.length === 0) continue;
+      const changed = await setRadarAcknowledgedInPlace({
+        itemIds: chunkItems,
+        emailIds: chunkEmails,
+        acknowledged: operation.acknowledged,
+      });
+      if (operation.acknowledged) {
+        acknowledgedItemIds.push(...changed.changedItemIds);
+        acknowledgedEmailIds.push(...changed.changedEmailIds);
+      } else {
+        restoredItemIds.push(...changed.changedItemIds);
+        restoredEmailIds.push(...changed.changedEmailIds);
+      }
+      done += chunkEmails.length + chunkItems.length;
+      options.onProgress?.(Math.min(done, total), total);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  const radarAckDelta = buildRadarAckDelta(acknowledgedItemIds, acknowledgedEmailIds, restoredItemIds, restoredEmailIds);
   let deltaId: string | null = null;
   if (options.recordDelta !== false && options.sessionId !== undefined && options.turnId !== undefined) {
     deltaId = await recordProposalDelta({
@@ -1063,53 +1119,42 @@ async function applyEmailGovernance(
       turnId: options.turnId,
       label: "Apply mail governance",
       ...(affectedEmailIds.size > 0 ? { affectedEmailIds: [...affectedEmailIds] } : {}),
-      ...(radarTouched ? { captureRadarDismissed: true } : {}),
+      ...(radarAckDelta !== undefined ? { radarAckDelta } : {}),
     });
   }
+
   let applied = 0;
   for (const operation of operations) {
-    if (operation.action === "set_ignored") {
-      for (let index = 0; index < operation.emailIds.length; index += BATCH_APPLY_CHUNK_SIZE) {
-        if (deadline !== null && Date.now() > deadline) throw new Error("Batch apply watchdog timeout");
-        const chunk = operation.emailIds.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
-        await engine.setIgnored({ emailIds: chunk }, operation.ignored);
-        applied += chunk.length;
-        done += chunk.length;
-        options.onProgress?.(Math.min(done, total), total);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      continue;
-    }
-    const ids = [...new Set([...operation.emailIds, ...operation.itemIds])];
-    for (let index = 0; index < ids.length; index += BATCH_APPLY_CHUNK_SIZE) {
+    if (operation.action !== "set_ignored") continue;
+    for (let index = 0; index < operation.emailIds.length; index += BATCH_APPLY_CHUNK_SIZE) {
       if (deadline !== null && Date.now() > deadline) throw new Error("Batch apply watchdog timeout");
-      const chunk = ids.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
-      if (operation.acknowledged) acknowledgeRadarEntries(chunk);
-      else restoreRadarEntries(chunk);
+      const chunk = operation.emailIds.slice(index, index + BATCH_APPLY_CHUNK_SIZE);
+      await engine.setIgnored({ emailIds: chunk }, operation.ignored);
+      applied += chunk.length;
       done += chunk.length;
       options.onProgress?.(Math.min(done, total), total);
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
+
   const afterEmailRows = affectedEmailIds.size > 0 ? await store.emails.bulkGet([...affectedEmailIds]) : [];
   let ignoredChanged = 0;
   for (const email of afterEmailRows) {
     if (email === undefined) continue;
     if (beforeIgnored.get(email.id) !== email.isIgnored) ignoredChanged += 1;
   }
-  let radarChanged = false;
-  if (radarTouched) {
-    const afterDismissed = new Set(getDismissedRadarIds());
-    if (afterDismissed.size !== beforeDismissed.size) radarChanged = true;
-    else for (const id of beforeDismissed) if (!afterDismissed.has(id)) { radarChanged = true; break; }
-  }
-  const effective = ignoredChanged + (radarChanged ? 1 : 0);
+  const effective = ignoredChanged + (radarAckDelta !== undefined ? 1 : 0);
   if (effective === 0) {
+    if (deltaId !== null) await store.deleteChatDeltas([deltaId]);
     return { status: "dismissed", noOpWarning: true, resultNote: uiT(locale, "tool.noEffectiveChangeWarning") };
   }
   return {
     status: "applied",
-    undoData: { ...(deltaId !== null ? { deltaId } : {}), applied: effective },
+    undoData: {
+      ...(deltaId !== null ? { deltaId } : {}),
+      ...(radarAckDelta !== undefined ? { radarAckDelta } : {}),
+      applied: effective,
+    },
     resultNote: uiT(locale, "tool.emailGovernanceApplied", { emails: effective }),
   };
 }
@@ -2081,7 +2126,23 @@ export async function undoToolProposal(sessionId: string, turnId: string, propos
       }
     } else if (proposal.kind === "email_governance" || proposal.tool === "propose_email_governance") {
       const deltaId = asString(proposal.undoData?.["deltaId"]);
-      if (deltaId.length > 0) await revertChatDeltaById(deltaId);
+      if (deltaId.length > 0) {
+        await revertChatDeltaById(deltaId);
+      } else {
+        const radarAckDelta = proposal.undoData?.["radarAckDelta"];
+        if (isRecord(radarAckDelta)) {
+          await setRadarAcknowledgedInPlace({
+            itemIds: stringList(radarAckDelta["acknowledgedItemIds"]),
+            emailIds: stringList(radarAckDelta["acknowledgedEmailIds"]),
+            acknowledged: false,
+          });
+          await setRadarAcknowledgedInPlace({
+            itemIds: stringList(radarAckDelta["restoredItemIds"]),
+            emailIds: stringList(radarAckDelta["restoredEmailIds"]),
+            acknowledged: true,
+          });
+        }
+      }
     } else if (proposal.kind === "project_manage" || proposal.tool === "propose_project_manage") {
       const deltaId = asString(proposal.undoData?.["deltaId"]);
       if (deltaId.length > 0) {

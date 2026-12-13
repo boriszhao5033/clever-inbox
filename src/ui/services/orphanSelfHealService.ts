@@ -1,6 +1,6 @@
 import type { CleverInboxStore, EventChainRecord } from "../../index";
 import { didProjectsHydrationFail, getProjectsSnapshot, projectActions, type TrackedProject } from "../state/projectStore";
-import { getDismissedRadarIds, replaceDismissedRadarIds } from "../state/radarStore";
+import { flushRadarPersistence, hydrateRadarAcknowledgedFromDb } from "../state/radarStore";
 import { pruneOrphanOverrides } from "../state/manualOverrideStore";
 
 const FREE_PROJECT_ALIASES: ReadonlySet<string> = new Set<string>([
@@ -53,14 +53,10 @@ export async function healWorkspaceOrphanReferences(
   if (!isRuntimeStore) return;
 
   const emailIds = new Set((await store.emails.toCollection().primaryKeys()).map((id) => String(id)));
-  const itemIds = new Set((await store.items.toCollection().primaryKeys()).map((id) => String(id)));
   const hasEmailLibrary = emailIds.size > 0;
 
-  const dismissed = getDismissedRadarIds();
-  if (dismissed.length > 0) {
-    const kept = dismissed.filter((id) => emailIds.has(id) || itemIds.has(id));
-    if (kept.length !== dismissed.length) replaceDismissedRadarIds(kept);
-  }
+  await flushRadarPersistence();
+  await hydrateRadarAcknowledgedFromDb(store);
 
   const config = await store.getConfig();
   const ruleIds = new Set(config.rules.map((rule) => rule.id));

@@ -71,6 +71,13 @@ export function RulesPage({ locale }: RulesPageProps) {
         priority: filters.priority,
         includeIgnored: filters.includeIgnored,
         selectedTag: selectedTag.length > 0 ? selectedTag : null,
+        searchQuery: null,
+        ruleIds: null,
+        priorities: null,
+        dateFrom: null,
+        dateTo: null,
+        hasAttachments: null,
+        onlyLocked: null,
       },
     });
   }, [filters, selectedTag]);
