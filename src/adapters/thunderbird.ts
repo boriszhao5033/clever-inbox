@@ -2,9 +2,10 @@ import type { EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail } f
 import { computeEmailId } from "../core/cleaner";
 import { extractFullMimeData } from "./mimeExtractor";
 import {
-  asArray, isAbortError, matchesFolder, primaryFolderType, throwIfAborted,
+  asArray, isAbortError, isWebExtTimeoutError, matchesFolder, primaryFolderType, raceWebExtCall,
+  THUNDERBIRD_WEBEXT_TIMEOUTS, throwIfAborted,
   type TbAccount, type TbFolder, type TbMessageHeader, type TbMessagePage,
-  type ThunderbirdAdapterOptions, type ThunderbirdMessenger,
+  type ThunderbirdAdapterOptions, type ThunderbirdMessenger, type ThunderbirdWebExtTimeouts,
 } from "./thunderbirdSupport";
 import {
   fillInlineAttachmentData, resolveTargetMessageId, safeListAttachments, safeListInlineTextParts,
@@ -14,9 +15,11 @@ import type { TbMimePart } from "./thunderbirdMime";
 
 export type {
   TbAccount, TbFolder, TbGetFullOptions, TbMessageHeader, TbMessagePage, TbMessageQuery,
-  ThunderbirdAdapterOptions, ThunderbirdMessenger,
+  ThunderbirdAdapterOptions, ThunderbirdMessenger, ThunderbirdWebExtTimeouts,
 } from "./thunderbirdSupport";
-export { throwIfAborted } from "./thunderbirdSupport";
+export {
+  WebExtTimeoutError, THUNDERBIRD_WEBEXT_TIMEOUTS, raceWebExtCall, throwIfAborted,
+} from "./thunderbirdSupport";
 export type { ExtractedMimeParts, ExtractedMimeResult, TbAttachmentInfo, TbInlineTextPart, TbMimePart } from "./thunderbirdMime";
 
 const DEFAULT_FOLDER_TYPES: readonly string[] = ["inbox"];
@@ -67,10 +70,21 @@ function walkFolders(folders: readonly (TbFolder | null | undefined)[] | null | 
   return collected;
 }
 
+interface CachedHeaderEntry {
+  header: TbMessageHeader;
+  accountId: string;
+  accountName: string;
+  folderType?: string;
+}
+
+const MAX_HEADER_CACHE_ENTRIES = 10_000;
+
 export class ThunderbirdAdapter implements MailAdapter {
   private readonly messenger: ThunderbirdMessenger;
   private readonly options: ThunderbirdAdapterOptions;
+  private readonly timeouts: ThunderbirdWebExtTimeouts;
   private readonly idCache = new Map<string, number>();
+  private readonly cachedHeadersByNumericId = new Map<number, CachedHeaderEntry>();
   private readonly accountNames = new Map<string, string>();
   private lastAccountReadError: string | null = null;
 
@@ -79,6 +93,13 @@ export class ThunderbirdAdapter implements MailAdapter {
     if (messenger === undefined) throw new Error("ThunderbirdAdapter: messenger API unavailable; pass options.messenger or run inside Thunderbird 128+.");
     this.messenger = messenger;
     this.options = options;
+    const overrides = options.timeouts ?? {};
+    this.timeouts = {
+      queryListMs: overrides.queryListMs ?? THUNDERBIRD_WEBEXT_TIMEOUTS.queryListMs,
+      getHeaderMs: overrides.getHeaderMs ?? THUNDERBIRD_WEBEXT_TIMEOUTS.getHeaderMs,
+      listPartsMs: overrides.listPartsMs ?? THUNDERBIRD_WEBEXT_TIMEOUTS.listPartsMs,
+      getFullMs: overrides.getFullMs ?? THUNDERBIRD_WEBEXT_TIMEOUTS.getFullMs,
+    };
   }
 
   getLastAccountReadError(): string | null {
@@ -87,6 +108,7 @@ export class ThunderbirdAdapter implements MailAdapter {
 
   async listAccounts(): Promise<MailAccountInfo[]> {
     this.lastAccountReadError = null;
+    const signal = this.options.getAbortSignal?.();
     try {
       const accountsApi: TbAccountsApi | undefined = this.messenger?.accounts;
       if (accountsApi === undefined || typeof accountsApi.list !== "function") {
@@ -97,17 +119,19 @@ export class ThunderbirdAdapter implements MailAdapter {
       }
       let raw: readonly (TbAccount | null)[] | null | undefined;
       try {
-        raw = await accountsApi.list(false);
-      } catch {
-        raw = await accountsApi.list();
+        raw = await raceWebExtCall(() => accountsApi.list(false), this.timeouts.queryListMs, signal, "accounts.list");
+      } catch (error) {
+        if (signal?.aborted === true || isAbortError(error)) throw error;
+        raw = await raceWebExtCall(() => accountsApi.list(), this.timeouts.queryListMs, signal, "accounts.list");
       }
       const result: MailAccountInfo[] = [];
       for (const account of asArray(raw)) {
         const id = typeof account.id === "string" ? account.id : "";
         if (id.length === 0) continue;
         const name = typeof account.name === "string" ? account.name : "";
+        const type = typeof account.type === "string" && account.type.trim().length > 0 ? account.type : undefined;
         this.accountNames.set(id, name);
-        result.push({ id, name: name || id });
+        result.push({ id, name: name || id, ...(type !== undefined ? { type } : {}) });
       }
       return result;
     } catch (error) {
@@ -167,18 +191,38 @@ export class ThunderbirdAdapter implements MailAdapter {
     const signal = this.options.getAbortSignal?.();
     throwIfAborted(signal);
     const numericId = this.resolveNumericId(messageId);
-    const header = await this.messenger.messages.get(numericId);
+    const cached = this.cachedHeadersByNumericId.get(numericId);
+    let header: TbMessageHeader | null;
+    try {
+      header = await raceWebExtCall(
+        () => this.messenger.messages.get(numericId),
+        this.timeouts.getHeaderMs,
+        signal,
+        "messages.get",
+      );
+    } catch (error) {
+      throwIfAborted(signal);
+      if (isAbortError(error)) throw error;
+      if (cached !== undefined) header = cached.header;
+      else throw error;
+    }
     throwIfAborted(signal);
     const infos = await safeListAttachments(this.messenger, numericId, signal);
     const inline = await safeListInlineTextParts(this.messenger, numericId, signal);
     let full: TbMimePart | null = null;
     let fetchFailed = false;
     try {
-      full = await this.messenger.messages.getFull(numericId, { decodeContent: true, decodeHeaders: true, decrypt: true });
+      full = await raceWebExtCall(
+        () => this.messenger.messages.getFull(numericId, { decodeContent: true, decodeHeaders: true, decrypt: true }),
+        this.timeouts.getFullMs,
+        signal,
+        "messages.getFull",
+      );
     } catch (error) {
       throwIfAborted(signal);
       if (isAbortError(error)) throw error;
       fetchFailed = true;
+      full = null;
     }
     throwIfAborted(signal);
     const parts = extractFullMimeData(full, infos, inline, { fetchFailed });
@@ -187,17 +231,29 @@ export class ThunderbirdAdapter implements MailAdapter {
     const folder = header?.folder;
     const headerMessageId = typeof header?.headerMessageId === "string" ? header.headerMessageId : undefined;
     const receivedAt = this.normalizeDate(header?.date);
-    const accountId = typeof folder?.accountId === "string" ? folder.accountId : "";
+    const accountId = typeof folder?.accountId === "string" && folder.accountId.length > 0
+      ? folder.accountId
+      : (cached?.accountId ?? "");
     const sender = typeof header?.author === "string" ? header.author : "";
     const subject = typeof header?.subject === "string" ? header.subject : "";
     const folderName = typeof folder?.name === "string" ? folder.name : "";
+    const folderType = typeof folder?.type === "string" ? folder.type : cached?.folderType;
+    const accountName = this.accountNames.get(accountId) ?? cached?.accountName ?? folderName;
     const id = await computeEmailId({ accountId, headerMessageId, sender, receivedAt, subject });
+    let textBody = parts.textBody;
+    const htmlBody = parts.htmlBody;
+    if (fetchFailed && textBody.trim().length === 0 && htmlBody.trim().length === 0) {
+      textBody = [subject, sender].filter((part) => part.trim().length > 0).join("\n");
+    }
     return {
-      id, platformMessageId: String(numericId), headerMessageId, accountId,
-      accountName: this.accountNames.get(accountId) ?? folderName,
+      id, platformMessageId: String(numericId), headerMessageId, accountId, accountName,
       folderId: typeof folder?.id === "string" ? folder.id : undefined, folderName,
-      folderType: typeof folder?.type === "string" ? folder.type : undefined, subject, sender, receivedAt,
+      ...(folderType !== undefined ? { folderType } : {}),
+      subject, sender, receivedAt,
       ...parts,
+      textBody,
+      htmlBody,
+      ...(fetchFailed ? { ingestionStatus: "partial_error" as const, needsBodyRefetch: true } : {}),
     };
   }
 
@@ -230,26 +286,23 @@ export class ThunderbirdAdapter implements MailAdapter {
   private async fetchAccounts(preferFullTree: boolean): Promise<readonly TbAccount[]> {
     const accountsApi: TbAccountsApi | undefined = this.messenger?.accounts;
     if (accountsApi === undefined || typeof accountsApi.list !== "function") return [];
-    if (preferFullTree) {
+    const signal = this.options.getAbortSignal?.();
+    const call = async (includeSubFolders: boolean | undefined): Promise<readonly TbAccount[]> =>
+      asArray(await raceWebExtCall(
+        () => (includeSubFolders === undefined ? accountsApi.list() : accountsApi.list(includeSubFolders)),
+        this.timeouts.queryListMs,
+        signal,
+        "accounts.list",
+      ));
+    const order: readonly (boolean | undefined)[] = preferFullTree ? [undefined, false] : [false, undefined];
+    for (const includeSubFolders of order) {
       try {
-        return asArray(await accountsApi.list());
-      } catch {
-        try {
-          return asArray(await accountsApi.list(false));
-        } catch {
-          return [];
-        }
+        return await call(includeSubFolders);
+      } catch (error) {
+        if (signal?.aborted === true || isAbortError(error)) throw error;
       }
     }
-    try {
-      return asArray(await accountsApi.list(false));
-    } catch {
-      try {
-        return asArray(await accountsApi.list());
-      } catch {
-        return [];
-      }
-    }
+    return [];
   }
 
   private async accountFoldersOf(account: TbAccount): Promise<readonly TbFolder[]> {
@@ -257,12 +310,20 @@ export class ThunderbirdAdapter implements MailAdapter {
     const walked = walkFolders(merged);
     if (walked.length > 0) return walked;
     const rootId = typeof account.rootFolder?.id === "string" && account.rootFolder.id.length > 0 ? account.rootFolder.id : undefined;
-    if (rootId !== undefined) {
+    const signal = this.options.getAbortSignal?.();
+    const getSubFolders = this.messenger.folders?.getSubFolders;
+    if (rootId !== undefined && getSubFolders !== undefined) {
       try {
-        const fetched = await this.messenger.folders?.getSubFolders?.(rootId, true);
+        const fetched = await raceWebExtCall(
+          () => getSubFolders(rootId, true),
+          this.timeouts.queryListMs,
+          signal,
+          "folders.getSubFolders",
+        );
         const fetchedWalked = walkFolders(fetched);
         if (fetchedWalked.length > 0) return fetchedWalked;
-      } catch {
+      } catch (error) {
+        if (signal?.aborted === true || isAbortError(error)) throw error;
       }
     }
     return [];
@@ -272,13 +333,14 @@ export class ThunderbirdAdapter implements MailAdapter {
     const accountId = typeof account.id === "string" ? account.id : "";
     const accountsApi: TbAccountsApi | undefined = this.messenger?.accounts;
     if (accountsApi === undefined || typeof accountsApi.list !== "function") return [];
+    const signal = this.options.getAbortSignal?.();
     const attempts: Array<() => Promise<(TbAccount | null)[] | null>> = [
       () => accountsApi.list(true),
       () => accountsApi.list(),
     ];
     for (const attempt of attempts) {
       try {
-        const refreshed = asArray(await attempt());
+        const refreshed = asArray(await raceWebExtCall(attempt, this.timeouts.queryListMs, signal, "accounts.list"));
         const match = refreshed.find((candidate) => (typeof candidate.id === "string" ? candidate.id : "") === accountId);
         if (match === undefined) continue;
         const folders = await this.accountFoldersOf(match);
@@ -292,11 +354,18 @@ export class ThunderbirdAdapter implements MailAdapter {
   private async findFolders(account: TbAccount, types: readonly string[]): Promise<readonly TbFolder[]> {
     if (types.length === 0) return [];
     const query = this.messenger.folders?.query;
+    const signal = this.options.getAbortSignal?.();
     if (query !== undefined) {
       let queried: TbFolder[] = [];
       try {
-        queried = walkFolders(asArray(await query({ accountId: account.id ?? "", specialUse: types })));
-      } catch {
+        queried = walkFolders(asArray(await raceWebExtCall(
+          () => query({ accountId: account.id ?? "", specialUse: types }),
+          this.timeouts.queryListMs,
+          signal,
+          "folders.query",
+        )));
+      } catch (error) {
+        if (signal?.aborted === true || isAbortError(error)) throw error;
         queried = [];
       }
       if (queried.length > 0) return queried;
@@ -319,44 +388,228 @@ export class ThunderbirdAdapter implements MailAdapter {
     out: EmailMeta[],
   ): Promise<void> {
     throwIfAborted(signal);
+    const accountId = account.id ?? "";
+    const accountName = account.name ?? "";
+    const folderType = primaryFolderType(folder);
+    const windowsProvider = this.options.getUncoveredWindows;
+    if (windowsProvider !== undefined) {
+      await this.scanFolderWindows(accountId, accountName, folder, folderType, effectiveFromTs, windowsProvider, existingIds, blockedIds, signal, out);
+      return;
+    }
+    const seen = new Set<string>();
     const queryFn = this.messenger.messages.query;
     const folderId = folder.id;
     let page: TbMessagePage | null | undefined;
     if (effectiveFromTs > 0 && queryFn !== undefined && typeof folderId === "string" && folderId.length > 0) {
-      try { page = await queryFn({ folderId, fromDate: new Date(effectiveFromTs) }); }
-      catch (error) { throwIfAborted(signal); if (isAbortError(error)) throw error; page = await this.messenger.messages.list(folderId); }
-    } else page = await this.messenger.messages.list(folder.id == null ? folder : folder.id);
+      try {
+        page = await raceWebExtCall(
+          () => queryFn({ folderId, fromDate: new Date(effectiveFromTs) }),
+          this.timeouts.queryListMs,
+          signal,
+          "messages.query",
+        );
+      } catch (error) {
+        throwIfAborted(signal);
+        if (isAbortError(error)) throw error;
+        if (isWebExtTimeoutError(error)) {
+          this.options.onFolderScanWarning?.({ accountId, folderName: folder.name ?? "", reason: "messages.query timeout" });
+          console.warn("[CleverInbox][ThunderbirdAdapter] folder scan skipped after query timeout:", accountId, folder.name);
+          return;
+        }
+        page = await this.messenger.messages.list(folderId);
+      }
+    } else {
+      page = await this.messenger.messages.list(folder.id == null ? folder : folder.id);
+    }
     let pages = 0;
     while (page != null) {
       throwIfAborted(signal);
       pages += 1;
       if (pages > MAX_FOLDER_PAGES) break;
       for (const message of asArray(page.messages)) {
-        throwIfAborted(signal);
-        const receivedAt = this.normalizeDate(message.date);
-        if (receivedAt < effectiveFromTs) continue;
-        const headerMessageId = typeof message.headerMessageId === "string" ? message.headerMessageId : undefined;
-        const author = typeof message.author === "string" ? message.author : "";
-        const subject = typeof message.subject === "string" ? message.subject : "";
-        const id = await computeEmailId({ accountId: account.id ?? "", headerMessageId, sender: author, receivedAt, subject });
-        if (blockedIds?.has(id) === true) continue;
-        if (typeof message.id === "number" && Number.isFinite(message.id)) this.cacheId(id, message.id);
-        const isExisting = existingIds?.has(id) === true
-          || (this.options.hasLocalEmail !== undefined && (await this.options.hasLocalEmail(id)) === true);
-        if (isExisting) {
-          const needsRefetch = this.options.shouldRefetchIncompleteEmail !== undefined
-            && (await this.options.shouldRefetchIncompleteEmail(id)) === true;
-          if (!needsRefetch) continue;
-        }
-        out.push({
-          id, platformMessageId: typeof message.id === "number" ? String(message.id) : undefined, headerMessageId,
-          accountId: account.id ?? "", accountName: account.name ?? "", folderId: folder.id ?? undefined,
-          folderName: folder.name ?? "", folderType: primaryFolderType(folder), subject, sender: author, receivedAt,
-        });
+        await this.collectHeader(message, accountId, accountName, folder, folderType, effectiveFromTs, 0, existingIds, blockedIds, seen, out, signal);
       }
       const pageId: string | null | undefined = page.id;
-      page = typeof pageId === "string" && pageId.length > 0 ? await this.messenger.messages.continueList(pageId) : null;
+      if (typeof pageId !== "string" || pageId.length === 0) { page = null; continue; }
+      try {
+        page = await raceWebExtCall(() => this.messenger.messages.continueList(pageId), this.timeouts.queryListMs, signal, "messages.continueList");
+      } catch (error) {
+        throwIfAborted(signal);
+        if (isAbortError(error)) throw error;
+        this.options.onFolderScanWarning?.({ accountId, folderName: folder.name ?? "", reason: "messages.continueList timeout" });
+        console.warn("[CleverInbox][ThunderbirdAdapter] pagination aborted for folder:", accountId, folder.name);
+        break;
+      }
     }
+  }
+
+  private async scanFolderWindows(
+    accountId: string,
+    accountName: string,
+    folder: TbFolder,
+    folderType: string | undefined,
+    effectiveFromTs: number,
+    windowsProvider: NonNullable<ThunderbirdAdapterOptions["getUncoveredWindows"]>,
+    existingIds: ReadonlySet<string> | undefined,
+    blockedIds: ReadonlySet<string> | undefined,
+    signal: AbortSignal | undefined,
+    out: EmailMeta[],
+  ): Promise<void> {
+    const windows = [...(await windowsProvider(accountId, effectiveFromTs, Date.now()))]
+      .filter((win) => Number.isFinite(win.fromTs) && Number.isFinite(win.toTs) && win.toTs >= win.fromTs)
+      .sort((a, b) => b.fromTs - a.fromTs);
+    if (windows.length === 0) return;
+    const seenMetaIds = new Set<string>();
+    for (const win of windows) {
+      throwIfAborted(signal);
+      const fromTs = Math.max(0, Math.floor(win.fromTs));
+      const toTs = win.toTs <= 0 ? 0 : Math.floor(win.toTs);
+      await this.scanWindow(accountId, accountName, folder, folderType, fromTs, toTs, existingIds, blockedIds, signal, out, seenMetaIds);
+    }
+  }
+
+  private async scanWindow(
+    accountId: string,
+    accountName: string,
+    folder: TbFolder,
+    folderType: string | undefined,
+    fromTs: number,
+    toTs: number,
+    existingIds: ReadonlySet<string> | undefined,
+    blockedIds: ReadonlySet<string> | undefined,
+    signal: AbortSignal | undefined,
+    out: EmailMeta[],
+    seenMetaIds: Set<string>,
+  ): Promise<void> {
+    const folderName = folder.name ?? "";
+    const folderId = folder.id;
+    const queryFn = this.messenger.messages.query;
+    const hasFolderId = typeof folderId === "string" && folderId.length > 0;
+    let page: TbMessagePage | null | undefined;
+    let usedList = false;
+    if (queryFn !== undefined && hasFolderId) {
+      try {
+        page = await raceWebExtCall(
+          () => queryFn({
+            folderId,
+            fromDate: new Date(fromTs),
+            ...(toTs > 0 ? { toDate: new Date(toTs) } : {}),
+          }),
+          this.timeouts.queryListMs,
+          signal,
+          "messages.query",
+        );
+      } catch (error) {
+        throwIfAborted(signal);
+        if (isAbortError(error)) throw error;
+        if (isWebExtTimeoutError(error)) {
+          this.options.onFolderScanWarning?.({ accountId, folderName, reason: "messages.query timeout" });
+          console.warn("[CleverInbox][ThunderbirdAdapter] folder scan skipped after query timeout:", accountId, folderName);
+          return;
+        }
+        page = undefined;
+        usedList = true;
+      }
+    } else {
+      usedList = true;
+    }
+    if (usedList) {
+      try {
+        page = await raceWebExtCall(
+          () => this.messenger.messages.list(folder.id == null ? folder : folder.id),
+          this.timeouts.queryListMs,
+          signal,
+          "messages.list",
+        );
+      } catch (error) {
+        throwIfAborted(signal);
+        if (isAbortError(error)) throw error;
+        this.options.onFolderScanWarning?.({ accountId, folderName, reason: "messages.list failed" });
+        console.warn("[CleverInbox][ThunderbirdAdapter] folder scan skipped:", accountId, folderName, "messages.list");
+        return;
+      }
+    }
+    let pages = 0;
+    let prevPageMinTs: number | undefined;
+    while (page != null) {
+      throwIfAborted(signal);
+      pages += 1;
+      if (pages > MAX_FOLDER_PAGES) break;
+      const messages = asArray(page.messages);
+      let pageMaxTs = Number.NEGATIVE_INFINITY;
+      let pageMinTs = Number.POSITIVE_INFINITY;
+      const stamps: number[] = [];
+      for (const message of messages) {
+        const ts = this.normalizeDate(message.date);
+        if (ts > 0) {
+          stamps.push(ts);
+          if (ts > pageMaxTs) pageMaxTs = ts;
+          if (ts < pageMinTs) pageMinTs = ts;
+        }
+        await this.collectHeader(message, accountId, accountName, folder, folderType, fromTs, toTs, existingIds, blockedIds, seenMetaIds, out, signal);
+      }
+      if (usedList && fromTs > 0 && messages.length > 0 && stamps.length > 0) {
+        const descending = pageMaxTs > pageMinTs
+          || (prevPageMinTs !== undefined && pageMaxTs <= prevPageMinTs);
+        const allOlder = stamps.every((ts) => ts < fromTs);
+        if (descending && allOlder) break;
+      }
+      if (pageMinTs !== Number.POSITIVE_INFINITY) prevPageMinTs = pageMinTs;
+      const pageId: string | null | undefined = page.id;
+      if (typeof pageId !== "string" || pageId.length === 0) { page = null; continue; }
+      try {
+        page = await raceWebExtCall(() => this.messenger.messages.continueList(pageId), this.timeouts.queryListMs, signal, "messages.continueList");
+      } catch (error) {
+        throwIfAborted(signal);
+        if (isAbortError(error)) throw error;
+        this.options.onFolderScanWarning?.({ accountId, folderName, reason: "messages.continueList timeout" });
+        console.warn("[CleverInbox][ThunderbirdAdapter] pagination aborted for folder:", accountId, folderName);
+        break;
+      }
+    }
+  }
+
+  private async collectHeader(
+    message: TbMessageHeader,
+    accountId: string,
+    accountName: string,
+    folder: TbFolder,
+    folderType: string | undefined,
+    fromTs: number,
+    toTs: number,
+    existingIds: ReadonlySet<string> | undefined,
+    blockedIds: ReadonlySet<string> | undefined,
+    seen: Set<string>,
+    out: EmailMeta[],
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    throwIfAborted(signal);
+    const receivedAt = this.normalizeDate(message.date);
+    if (receivedAt < fromTs) return;
+    if (toTs > 0 && receivedAt > toTs) return;
+    const headerMessageId = typeof message.headerMessageId === "string" ? message.headerMessageId : undefined;
+    const author = typeof message.author === "string" ? message.author : "";
+    const subject = typeof message.subject === "string" ? message.subject : "";
+    const id = await computeEmailId({ accountId, headerMessageId, sender: author, receivedAt, subject });
+    if (seen.has(id)) return;
+    seen.add(id);
+    if (blockedIds?.has(id) === true) return;
+    if (typeof message.id === "number" && Number.isFinite(message.id)) {
+      this.cacheId(id, message.id);
+      this.cacheHeader(message.id, { header: message, accountId, accountName, folderType });
+    }
+    const isExisting = existingIds?.has(id) === true
+      || (this.options.hasLocalEmail !== undefined && (await this.options.hasLocalEmail(id)) === true);
+    if (isExisting) {
+      const needsRefetch = this.options.shouldRefetchIncompleteEmail !== undefined
+        && (await this.options.shouldRefetchIncompleteEmail(id)) === true;
+      if (!needsRefetch) return;
+    }
+    out.push({
+      id, platformMessageId: typeof message.id === "number" ? String(message.id) : undefined, headerMessageId,
+      accountId, accountName, folderId: folder.id ?? undefined,
+      folderName: folder.name ?? "", folderType, subject, sender: author, receivedAt,
+    });
   }
 
   private cacheId(emailId: string, numericId: number): void {
@@ -366,6 +619,16 @@ export class ThunderbirdAdapter implements MailAdapter {
       const oldest = this.idCache.keys().next().value;
       if (oldest === undefined) break;
       this.idCache.delete(oldest);
+    }
+  }
+
+  private cacheHeader(numericId: number, entry: CachedHeaderEntry): void {
+    this.cachedHeadersByNumericId.delete(numericId);
+    this.cachedHeadersByNumericId.set(numericId, entry);
+    while (this.cachedHeadersByNumericId.size > MAX_HEADER_CACHE_ENTRIES) {
+      const oldest = this.cachedHeadersByNumericId.keys().next().value;
+      if (oldest === undefined) break;
+      this.cachedHeadersByNumericId.delete(oldest);
     }
   }
 

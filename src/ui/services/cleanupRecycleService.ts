@@ -8,6 +8,7 @@ import type {
   StoredEmail,
   StoredReport,
   SyncRewindRecord,
+  SyncCoverageRecord,
 } from "../../index";
 import type { CleanupMode } from "./localCleanupEngine";
 import { bodyStore, type CleverInboxBodyDB, type StoredEmailBodyExt } from "./emailBodyStore";
@@ -35,6 +36,7 @@ interface RecycleChunkPayload {
   nodes?: EventNodeRecord[];
   reports?: StoredReport[];
   syncRewinds?: SyncRewindRecord[];
+  syncCoverage?: SyncCoverageRecord[];
   tombstoneEmailIds?: string[];
 }
 
@@ -74,11 +76,12 @@ export async function captureCleanupRecycleSnapshot(
   const ids = uniqueIds(params.emailIds);
   const id = `recycle_${proposalId}_${now}_${Math.random().toString(36).slice(2, 8)}`;
 
-  const [chains, nodes, reports, syncRewinds] = await Promise.all([
+  const [chains, nodes, reports, syncRewinds, syncCoverage] = await Promise.all([
     store.event_chains.toArray(),
     store.event_nodes.toArray(),
     store.reports.toArray(),
     store.sync_rewinds.toArray(),
+    store.listSyncCoverage(),
   ]);
   const tombstoneEmailIds = uniqueIds(params.tombstoneEmailIds ?? []);
 
@@ -105,6 +108,7 @@ export async function captureCleanupRecycleSnapshot(
       payload.nodes = nodes;
       payload.reports = reports;
       payload.syncRewinds = syncRewinds;
+      payload.syncCoverage = syncCoverage;
       payload.tombstoneEmailIds = tombstoneEmailIds;
     }
     chunks.push({
@@ -166,6 +170,7 @@ export async function restoreCleanupRecycleSnapshot(
   let nodes: EventNodeRecord[] | undefined;
   let reports: StoredReport[] | undefined;
   let syncRewinds: SyncRewindRecord[] | undefined;
+  let syncCoverage: SyncCoverageRecord[] | undefined;
   let tombstoneEmailIds: string[] = [];
   for (const chunk of chunks) {
     const payload = parsePayload(chunk.payload);
@@ -178,12 +183,13 @@ export async function restoreCleanupRecycleSnapshot(
     if (Array.isArray(payload.nodes)) nodes = payload.nodes;
     if (Array.isArray(payload.reports)) reports = payload.reports;
     if (Array.isArray(payload.syncRewinds)) syncRewinds = payload.syncRewinds;
+    if (Array.isArray(payload.syncCoverage)) syncCoverage = payload.syncCoverage;
     if (Array.isArray(payload.tombstoneEmailIds)) tombstoneEmailIds = payload.tombstoneEmailIds;
   }
   const emailIds = uniqueIds(emails.map((email) => email.id));
   await store.transaction(
     "rw",
-    [store.emails, store.items, store.reports, store.tombstones, store.event_chains, store.event_nodes, store.sync_rewinds],
+    [store.emails, store.items, store.reports, store.tombstones, store.event_chains, store.event_nodes, store.sync_rewinds, store.sync_coverage],
     async () => {
       if (emailIds.length > 0) {
         await store.items.where("emailId").anyOf(emailIds).delete();
@@ -203,6 +209,10 @@ export async function restoreCleanupRecycleSnapshot(
       if (syncRewinds !== undefined) {
         await store.sync_rewinds.clear();
         if (syncRewinds.length > 0) await store.sync_rewinds.bulkPut(syncRewinds);
+      }
+      if (syncCoverage !== undefined) {
+        await store.sync_coverage.clear();
+        if (syncCoverage.length > 0) await store.sync_coverage.bulkPut(syncCoverage);
       }
       if (tombstoneEmailIds.length > 0) {
         await store.tombstones.bulkDelete(tombstoneEmailIds);

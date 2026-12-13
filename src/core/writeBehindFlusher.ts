@@ -289,9 +289,31 @@ export class WriteBehindFlusher {
         }
         if (this.isAbortRequested(ignoreSignal)) throw ABORTED_WRITE;
         if (emailsToPut.length > 0) {
-          await this.store.emails.bulkPut(emailsToPut);
+          const priorItems = await this.store.items.where("emailId").anyOf(idsToPut).toArray();
+          const priorEmails = await this.store.emails.bulkGet(idsToPut);
+          const ackEmailIds = new Set<string>();
+          for (const item of priorItems) {
+            if (item.radarAcknowledged === true) ackEmailIds.add(item.emailId);
+          }
+          for (const email of priorEmails) {
+            if (email !== undefined && email.radarAcknowledged === true) ackEmailIds.add(email.id);
+          }
+          for (const email of emailsToPut) {
+            if (email.radarAcknowledged === true) ackEmailIds.add(email.id);
+          }
+          const finalEmailsToPut = ackEmailIds.size === 0
+            ? emailsToPut
+            : emailsToPut.map((email) => ackEmailIds.has(email.id) && email.radarAcknowledged !== true
+              ? { ...email, radarAcknowledged: true }
+              : email);
+          const finalItemsToPut = ackEmailIds.size === 0
+            ? sanitizedItemsToPut
+            : sanitizedItemsToPut.map((item) => ackEmailIds.has(item.emailId) && item.radarAcknowledged !== true
+              ? { ...item, radarAcknowledged: true }
+              : item);
+          await this.store.emails.bulkPut(finalEmailsToPut);
           await this.store.items.where("emailId").anyOf(idsToPut).delete();
-          if (sanitizedItemsToPut.length > 0) await this.store.items.bulkPut(sanitizedItemsToPut);
+          if (finalItemsToPut.length > 0) await this.store.items.bulkPut(finalItemsToPut);
           const checkpointRecord = this.buildCheckpointForTx?.(idsToPut);
           if (checkpointRecord !== undefined && checkpointRecord !== null) {
             await this.store.repair_checkpoints.put(checkpointRecord);

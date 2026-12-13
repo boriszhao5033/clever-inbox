@@ -1,5 +1,5 @@
 import type {
-  EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail, StoredEmail,
+  EmailCursor, EmailMeta, MailAccountInfo, MailAdapter, RawEmail, StoredEmail, SyncTimeInterval,
 } from "../../index";
 
 export interface RawFetchedContext {
@@ -28,6 +28,8 @@ export class WindowedAdapter implements MailAdapter {
   private onRawFetched?: (raw: RawEmail, context?: RawFetchedContext) => void | Promise<void>;
   private getBlockedEmailIds?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>;
   private readonly pendingRaw = new Map<string, Promise<void>>();
+  private uncoveredWindowsByAccount: ReadonlyMap<string, readonly SyncTimeInterval[]> | null = null;
+  private readonly folderWarningAccounts = new Set<string>();
 
   constructor(inner: MailAdapter, getSignal?: () => AbortSignal | undefined) {
     this.inner = inner;
@@ -62,6 +64,20 @@ export class WindowedAdapter implements MailAdapter {
   setBlockedEmailIdsProvider(provider?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>): void {
     this.getBlockedEmailIds = provider;
   }
+  setUncoveredWindows(map: ReadonlyMap<string, readonly SyncTimeInterval[]> | null): void {
+    if (map === null) { this.uncoveredWindowsByAccount = null; return; }
+    this.uncoveredWindowsByAccount = new Map(map);
+  }
+  getUncoveredWindowsForAccount(accountId: string): readonly SyncTimeInterval[] | undefined {
+    return this.uncoveredWindowsByAccount?.get(accountId);
+  }
+  recordFolderWarning(accountId: string): void {
+    const id = typeof accountId === "string" ? accountId.trim() : "";
+    if (id.length > 0) this.folderWarningAccounts.add(id);
+  }
+  getFolderWarningAccounts(): ReadonlySet<string> {
+    return this.folderWarningAccounts;
+  }
 
   async listAccounts(): Promise<MailAccountInfo[]> {
     return this.inner.listAccounts ? await this.inner.listAccounts() : [];
@@ -71,17 +87,42 @@ export class WindowedAdapter implements MailAdapter {
     const signal = this.getSignal?.();
     throwIfAborted(signal);
     if (this.includedAccountIds !== null && this.includedAccountIds.length === 0) return [];
-    const metas = await this.inner.listNew(cursors, limitPerAccount);
+    const scopedCursors = this.buildScopedCursors(cursors);
+    if (scopedCursors !== null && scopedCursors.length === 0) return [];
+    const metas = await this.inner.listNew(scopedCursors ?? cursors, limitPerAccount);
     throwIfAborted(signal);
     const blockedSet = this.getBlockedEmailIds ? await this.getBlockedEmailIds() : undefined;
     const included = this.includedAccountIds === null ? null : new Set(this.includedAccountIds);
+    const windowsMap = this.uncoveredWindowsByAccount;
     return metas.filter((meta) => {
       if (blockedSet?.has(meta.id) === true) return false;
       if (this.minTimestampFloor > 0 && meta.receivedAt < this.minTimestampFloor) return false;
       if (included !== null && !included.has(meta.accountId)) return false;
       const floor = this.accountMinTimestamps[meta.accountId] ?? 0;
-      return meta.receivedAt >= floor;
+      if (meta.receivedAt < floor) return false;
+      if (windowsMap !== null) {
+        const windows = windowsMap.get(meta.accountId);
+        if (windows === undefined || windows.length === 0) return false;
+        return windows.some((win) => meta.receivedAt >= win.fromTs && meta.receivedAt <= win.toTs);
+      }
+      return true;
     });
+  }
+
+  private buildScopedCursors(_cursors: EmailCursor[]): EmailCursor[] | null {
+    const map = this.uncoveredWindowsByAccount;
+    if (map === null) return null;
+    const result: EmailCursor[] = [];
+    for (const [accountId, windows] of map) {
+      if (windows.length === 0) continue;
+      let minFrom = Number.POSITIVE_INFINITY;
+      for (const win of windows) {
+        if (Number.isFinite(win.fromTs) && win.fromTs < minFrom) minFrom = win.fromTs;
+      }
+      if (!Number.isFinite(minFrom)) continue;
+      result.push({ accountId, lastTimestamp: Math.max(0, Math.floor(minFrom)) });
+    }
+    return result;
   }
 
   async getRaw(messageId: string): Promise<RawEmail> {

@@ -210,6 +210,7 @@ export function projectEmailForList(email: StoredEmail): StoredEmail {
     linkMap: {},
     visionTranscription: undefined,
     ...(email.radarAcknowledged !== undefined ? { radarAcknowledged: email.radarAcknowledged } : {}),
+    ...(email.needsBodyRefetch !== undefined ? { needsBodyRefetch: email.needsBodyRefetch } : {}),
   };
 }
 

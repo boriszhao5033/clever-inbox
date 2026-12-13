@@ -8,7 +8,7 @@ import { bootstrapBackground, type BackgroundMessenger } from "../src/background
 import { detectMailClient } from "../src/ui/services/runtime";
 
 const ROOT = process.cwd();
-const VERSION = "1.0.5";
+const VERSION = "1.0.6";
 const XPI_NAME = `clever-inbox-v${VERSION}.xpi`;
 const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js", "prompts/factory-prompts.backup.md", "prompts/readonly-factory-backup.html"];
 
@@ -18,6 +18,17 @@ interface ZipEntry {
   compressedSize: number;
   uncompressedSize: number;
   localOffset: number;
+}
+
+interface ManifestShape {
+  manifest_version: number;
+  version: string;
+  name: string;
+  short_name: string;
+  description: string;
+  action: { default_title: string };
+  browser_specific_settings: { gecko: { id: string; strict_min_version: string } };
+  background: { scripts: string[] };
 }
 
 function findEocd(buffer: Buffer): number {
@@ -85,7 +96,7 @@ function ensureArchive(): Buffer {
   } catch {
     packagingFailed = true;
   }
-  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "1.0.0", "1.0.1", "1.0.2"]) {
+  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5"]) {
     const stale = join(ROOT, `clever-inbox-v${staleVersion}.xpi`);
     if (existsSync(stale)) { try { rmSync(stale); } catch { /* keep locked older archive */ } }
   }
@@ -160,7 +171,7 @@ describe("Phase 5 xpi packaging", () => {
     entries = readCentralDirectory(archive);
   }, 180_000);
 
-  it("writes clever-inbox-v1.0.5.xpi to the project root", () => {
+  it(`writes ${XPI_NAME} to the project root`, () => {
     expect(existsSync(join(ROOT, XPI_NAME))).toBe(true);
     expect(archive.length).toBeGreaterThan(10_000);
     expect(archive.readUInt32LE(0)).toBe(0x04034b50);
@@ -185,17 +196,18 @@ describe("Phase 5 xpi packaging", () => {
     expect(manifestEntry).toBeDefined();
     expect(dashboardEntry).toBeDefined();
     if (manifestEntry === undefined || dashboardEntry === undefined) return;
-    const manifest = JSON.parse(extract(archive, manifestEntry).toString("utf8")) as {
-      manifest_version: number;
-      version: string;
-      browser_specific_settings: { gecko: { id: string; strict_min_version: string } };
-      background: { scripts: string[] };
-    };
+    const manifest = JSON.parse(extract(archive, manifestEntry).toString("utf8")) as ManifestShape;
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.version).toBe(VERSION);
     expect(manifest.browser_specific_settings.gecko.id).toBe("clever-inbox@local.extension");
     expect(manifest.browser_specific_settings.gecko.strict_min_version).toBe("128.0");
     expect(manifest.background.scripts).toEqual(["background.js"]);
+    expect(manifest.name).toBe("Clever Inbox");
+    expect(manifest.short_name).toBe("Clever Inbox");
+    expect(manifest.action.default_title).toBe("Clever Inbox");
+    for (const value of [manifest.name, manifest.short_name, manifest.description, manifest.action.default_title]) {
+      expect(value).toMatch(/^[\x20-\x7E]+$/);
+    }
     const dashboard = extract(archive, dashboardEntry).toString("utf8");
     expect(dashboard).toMatch(/<script[^>]*type="module"[^>]*src="\.\/dashboard\.js"/);
   });
@@ -219,6 +231,36 @@ describe("Phase 5 xpi packaging", () => {
       for (const needle of forbidden) {
         expect(text.includes(needle), `${entry.name} must not contain ${needle}`).toBe(false);
       }
+    }
+  });
+
+  it("ships a pure English ASCII public manifest with Clever Inbox branding", () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, "public", "manifest.json"), "utf8")) as ManifestShape;
+    expect(manifest.name).toBe("Clever Inbox");
+    expect(manifest.short_name).toBe("Clever Inbox");
+    expect(manifest.action.default_title).toBe("Clever Inbox");
+    expect(manifest.version).toBe(VERSION);
+    for (const value of [manifest.name, manifest.short_name, manifest.description, manifest.action.default_title]) {
+      expect(value).toMatch(/^[\x20-\x7E]+$/);
+    }
+  });
+
+  it("ships encoding-clean sources with no replacement or GBK mojibake characters", () => {
+    const replacement = String.fromCharCode(0xfffd);
+    const gbkMojibake = String.fromCharCode(0x695f);
+    const auditRoots = [join(ROOT, "public"), join(ROOT, "src"), join(ROOT, "docs"), join(ROOT, "scripts"), join(ROOT, "tests")];
+    const files = new Set<string>();
+    for (const root of auditRoots) {
+      for (const file of collectTextFiles(root)) files.add(file);
+    }
+    for (const name of ["package.json", "dashboard.html", "README.md", "README.zh-CN.md", "AGENTS.md", "SPEC.md", "UI_SPEC.md", "UI_CONTRACT.md", "HANDOVER.md"]) {
+      const file = join(ROOT, name);
+      if (existsSync(file)) files.add(file);
+    }
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      expect(text.includes(replacement), `${file} must not contain U+FFFD replacement characters`).toBe(false);
+      expect(text.includes(gbkMojibake), `${file} must not contain GBK mojibake characters`).toBe(false);
     }
   });
 });

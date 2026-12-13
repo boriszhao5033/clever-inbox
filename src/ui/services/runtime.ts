@@ -28,7 +28,7 @@ import {
 import { forceReprocessEmails } from "./reprocessService";
 import { drainLocalCleanup } from "./localCleanupEngine";
 import { cancelAllActiveTranslations } from "./emailTranslationService";
-import { isEmailPartialError } from "./emailBodyStore";
+import { getEmailBodyExt } from "./emailBodyStore";
 import {
   DETECTED_BROWSER_LOCALE, PHASE_KEYS, cleanupAbortedEmails, collectAvailableAccounts,
   detectMailClient, formatCoreError, registerWatchdogHeartbeat, resolveReportScope, syncUnloadGuard,
@@ -94,7 +94,14 @@ const baseAdapter: MailAdapter = isMailClientEnv
       getAccountMinTimestamps: () => getAccountAiMinTimestamps(),
       getExistingEmailIds: async () => new Set((await store.emails.toCollection().primaryKeys()).map(String)),
       getBlockedEmailIds: () => store.getTombstoneIdSet(),
-      shouldRefetchIncompleteEmail: (id) => isEmailPartialError(id),
+      shouldRefetchIncompleteEmail: async (id) => {
+        const row = await store.emails.get(id);
+        if (row?.needsBodyRefetch === true) return true;
+        return (await getEmailBodyExt(id))?.ingestionStatus === "partial_error";
+      },
+      getUncoveredWindows: (accountId, effectiveFromTs, nowTs) =>
+        windowedAdapter.getUncoveredWindowsForAccount(accountId) ?? [{ fromTs: effectiveFromTs, toTs: nowTs }],
+      onFolderScanWarning: ({ accountId }) => windowedAdapter.recordFolderWarning(accountId),
       getAbortSignal: () => activeController?.signal,
     })
   : import.meta.env.DEV
@@ -133,10 +140,14 @@ export interface JobState {
   cancelled: boolean; errorMessage: string | null;
   streamingBriefingMarkdown?: string | null;
   finalizingStage?: FinalizingStage | null;
+  fetchedCount?: number;
+  fetchTotal?: number;
+  cleanedCount?: number;
+  processed?: number;
 }
 const INITIAL_JOB_STATE: JobState = Object.freeze({
   running: false, jobKind: null, phaseKey: "status.ready", completed: 0, total: 0, cancelled: false, errorMessage: null,
-  streamingBriefingMarkdown: null, finalizingStage: null,
+  streamingBriefingMarkdown: null, finalizingStage: null, fetchedCount: 0, fetchTotal: 0, cleanedCount: 0, processed: 0,
 });
 const jobListeners = new Set<() => void>();
 let jobState: JobState = INITIAL_JOB_STATE;
@@ -191,7 +202,15 @@ export function handleFinalizingStage(stage: FinalizingStage | null): void {
 }
 registerWatchdogHeartbeat(refreshActiveJobWatchdog);
 let progressFlushTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingProgress: { phaseKey: UiKey; completed: number; total: number } | null = null;
+interface ProgressFields {
+  phaseKey: UiKey;
+  completed: number;
+  total: number;
+  fetchedCount?: number;
+  fetchTotal?: number;
+  cleanedCount?: number;
+}
+let pendingProgress: ProgressFields | null = null;
 let lastProgressPushAt = 0;
 const PROGRESS_PUSH_THROTTLE_MS = 250;
 
@@ -200,11 +219,22 @@ function clearProgressFlush(): void {
   pendingProgress = null;
 }
 
-function flushProgressNow(phaseKey: UiKey, completed: number, total: number): void {
+function flushProgressNow(fields: ProgressFields): void {
   if (progressFlushTimer !== null) { clearTimeout(progressFlushTimer); progressFlushTimer = null; }
   pendingProgress = null;
   lastProgressPushAt = Date.now();
-  setJobState({ phaseKey, completed, total });
+  const fetchedCount = fields.fetchedCount ?? jobState.fetchedCount;
+  const fetchTotal = fields.fetchTotal ?? jobState.fetchTotal;
+  const cleanedCount = fields.cleanedCount ?? jobState.cleanedCount;
+  setJobState({
+    phaseKey: fields.phaseKey,
+    completed: fields.completed,
+    total: fields.total,
+    processed: fields.completed,
+    ...(fetchedCount !== undefined ? { fetchedCount } : {}),
+    ...(fetchTotal !== undefined ? { fetchTotal } : {}),
+    ...(cleanedCount !== undefined ? { cleanedCount } : {}),
+  });
 }
 
 function scheduleProgressFlush(): void {
@@ -215,8 +245,7 @@ function scheduleProgressFlush(): void {
     const pending = pendingProgress;
     pendingProgress = null;
     if (pending === null) return;
-    lastProgressPushAt = Date.now();
-    setJobState({ phaseKey: pending.phaseKey, completed: pending.completed, total: pending.total });
+    flushProgressNow(pending);
   }, delay);
 }
 
@@ -225,15 +254,23 @@ export function handleProgress(event: SyncProgressEvent): void {
   if (activeController !== null) refreshJobTimeout(activeController);
   const phaseKey = PHASE_KEYS[event.phase];
   const now = Date.now();
+  const fields: ProgressFields = {
+    phaseKey,
+    completed: event.completed,
+    total: event.total,
+    ...(event.fetchedCount !== undefined ? { fetchedCount: event.fetchedCount } : {}),
+    ...(event.fetchTotal !== undefined ? { fetchTotal: event.fetchTotal } : {}),
+    ...(event.cleanedCount !== undefined ? { cleanedCount: event.cleanedCount } : {}),
+  };
   const immediate = phaseKey !== jobState.phaseKey
     || event.completed === 0
     || event.completed >= event.total
     || now - lastProgressPushAt >= PROGRESS_PUSH_THROTTLE_MS;
   if (immediate) {
-    flushProgressNow(phaseKey, event.completed, event.total);
+    flushProgressNow(fields);
     return;
   }
-  pendingProgress = { phaseKey, completed: event.completed, total: event.total };
+  pendingProgress = fields;
   scheduleProgressFlush();
 }
 
@@ -264,7 +301,7 @@ export function beginJob(kind: JobKind): AbortController {
   windowedAdapter.setAccountMinTimestamps(getAccountAiMinTimestamps());
   const controller = new AbortController();
   activeController = controller;
-  setJobState({ running: true, jobKind: kind, phaseKey: "status.fetching", completed: 0, total: 0, cancelled: false, errorMessage: null, streamingBriefingMarkdown: null, finalizingStage: null });
+  setJobState({ running: true, jobKind: kind, phaseKey: "status.fetching", completed: 0, total: 0, cancelled: false, errorMessage: null, streamingBriefingMarkdown: null, finalizingStage: null, fetchedCount: 0, fetchTotal: 0, cleanedCount: 0, processed: 0 });
   refreshJobTimeout(controller);
   return controller;
 }

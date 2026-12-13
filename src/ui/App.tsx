@@ -77,7 +77,6 @@ export default function App() {
   const jobState = useJobState();
   const telemetry = useTokenTelemetry();
   const [copilotCollapsed, setCopilotCollapsed] = useState<boolean>(readCopilotCollapsed);
-  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [optimisticPage, setOptimisticPage] = useState<ActivePage | null>(null);
   const locale: LocaleCode = config?.global.ui_locale ?? DETECTED_BROWSER_LOCALE;
   const displayedPage = optimisticPage ?? uiState.activePage;
@@ -95,7 +94,7 @@ export default function App() {
       } else if (modifier && event.key === "Enter") {
         if (!jobState.running) {
           event.preventDefault();
-          setSyncModalOpen(true);
+          uiActions.openSyncScopeModal();
         }
       } else if (event.key === "Escape") {
         const target = event.target;
@@ -110,8 +109,8 @@ export default function App() {
           uiActions.setManualOpen(false);
           return;
         }
-        if (syncModalOpen) {
-          setSyncModalOpen(false);
+        if (snapshot.syncModalOpen) {
+          uiActions.closeSyncScopeModal();
           return;
         }
         if (document.querySelector("[role='dialog'], [aria-modal='true']") !== null) {
@@ -124,7 +123,7 @@ export default function App() {
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [jobState.running, syncModalOpen]);
+  }, [jobState.running]);
 
   useEffect(() => {
     setOptimisticPage(null);
@@ -194,7 +193,7 @@ export default function App() {
           >
             {uiT(locale, "top.usageBadge", { used: telemetry.todayUsed.toLocaleString() })}
           </span>
-          <TopSyncControls locale={locale} onOpenScope={() => setSyncModalOpen(true)} />
+          <TopSyncControls locale={locale} onOpenScope={() => uiActions.openSyncScopeModal()} />
           <button type="button" onClick={() => uiActions.setManualOpen(true)} aria-label={uiT(locale, "top.manual")} title={uiT(locale, "top.manual")} className={iconButtonClass}>
             <BookOpen size={14} />
           </button>
@@ -277,7 +276,12 @@ export default function App() {
       <StatusBar locale={locale} />
       <MemoryToast locale={locale} />
       <ManualModal open={uiState.manualOpen} locale={locale} onClose={() => uiActions.setManualOpen(false)} />
-      <SyncScopeModal open={syncModalOpen} locale={locale} onClose={() => setSyncModalOpen(false)} />
+      <SyncScopeModal
+        open={uiState.syncModalOpen}
+        locale={locale}
+        preselectedAccountIds={uiState.syncModalPreselectedAccountIds}
+        onClose={() => uiActions.closeSyncScopeModal()}
+      />
       <LockedEditsReviewModal locale={locale} />
     </div>
   );

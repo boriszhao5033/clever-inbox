@@ -55,6 +55,7 @@ export interface StoredEmail extends EmailMeta {
   threadRootKey?: string;
   dehydratedHash?: string;
   radarAcknowledged?: boolean;
+  needsBodyRefetch?: boolean;
 }
 
 export type EmailTranslationViewMode = "cleaned" | "raw_html" | "raw_plain";
@@ -171,6 +172,9 @@ export interface SyncProgressEvent {
   inFlightStage1?: number;
   inFlightStage2?: number;
   noticeKey?: I18nKey;
+  fetchedCount?: number;
+  fetchTotal?: number;
+  cleanedCount?: number;
 }
 
 export interface ReportFilters {

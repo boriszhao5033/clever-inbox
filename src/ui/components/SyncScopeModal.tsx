@@ -1,32 +1,58 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { uiT, type LocaleCode, type MailAccountInfo } from "../../index";
+import { uiT, type LocaleCode, type MailAccountInfo, type SyncCoverageRecord } from "../../index";
+import { isPseudoLocalAccount } from "../services/runtimeSupport";
 import { listAvailableAccountsWithDiagnostics, runSyncJob, store } from "../services/runtime";
 import { SyncScopeControls } from "./SyncScopeControls";
-import type { SyncScopeValue } from "./SyncScopeControls";
-import { computeScopeCutoff, defaultSyncScopeValue, getScopeTier } from "./SyncScopeControls";
+import type { SyncScopePrefs, SyncScopeValue } from "./SyncScopeControls";
+import {
+  computeScopeCutoff,
+  defaultSyncScopeValue,
+  getScopeTier,
+  loadSyncScopePrefs,
+  saveSyncScopePrefs,
+} from "./SyncScopeControls";
 
 export interface SyncScopeModalProps {
   open: boolean;
   locale: LocaleCode;
   onClose: () => void;
+  preselectedAccountIds?: readonly string[] | null;
 }
 
 const primaryClass = "ci-btn ci-btn-primary ci-btn-md disabled:cursor-not-allowed disabled:opacity-50";
 const secondaryClass = "ci-btn ci-btn-sm disabled:cursor-not-allowed disabled:opacity-50";
 
-export function SyncScopeModal({ open, locale, onClose }: SyncScopeModalProps) {
+export function SyncScopeModal({ open, locale, onClose, preselectedAccountIds }: SyncScopeModalProps) {
   if (!open) return null;
-  return <SyncScopeModalContent locale={locale} onClose={onClose} />;
+  return <SyncScopeModalContent locale={locale} onClose={onClose} preselectedAccountIds={preselectedAccountIds ?? null} />;
 }
 
 interface SyncScopeModalContentProps {
   locale: LocaleCode;
   onClose: () => void;
+  preselectedAccountIds: readonly string[] | null;
 }
 
-function SyncScopeModalContent({ locale, onClose }: SyncScopeModalContentProps) {
+function pickInitialSelection(
+  accounts: readonly MailAccountInfo[],
+  preselectedAccountIds: readonly string[] | null,
+  prefs: SyncScopePrefs | null,
+): string[] {
+  const availableIds = new Set(accounts.map((account) => account.id));
+  if (preselectedAccountIds !== null && preselectedAccountIds.length > 0) {
+    return preselectedAccountIds.filter((id) => availableIds.has(id));
+  }
+  if (prefs !== null && prefs.selectedAccountIds.length > 0) {
+    const restored = prefs.selectedAccountIds.filter((id) => availableIds.has(id));
+    if (restored.length > 0) return restored;
+  }
+  return accounts.map((account) => account.id);
+}
+
+function SyncScopeModalContent({ locale, onClose, preselectedAccountIds }: SyncScopeModalContentProps) {
   const emailCount = useLiveQuery(() => store.emails.count(), []);
+  const coverageRows = useLiveQuery(() => store.listSyncCoverage(), []);
   const [accounts, setAccounts] = useState<MailAccountInfo[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [value, setValue] = useState<SyncScopeValue>(defaultSyncScopeValue);
@@ -35,15 +61,26 @@ function SyncScopeModalContent({ locale, onClose }: SyncScopeModalContentProps) 
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
+    void store.initializeLegacySyncCoverageIfNeeded();
+  }, []);
+
+  useEffect(() => {
     let active = true;
     setLoading(true);
     setLoadError(null);
     void listAvailableAccountsWithDiagnostics()
       .then((result) => {
         if (!active) return;
-        setAccounts(result.accounts);
-        setSelectedAccountIds(result.accounts.map((account) => account.id));
-        setLoadError(result.accounts.length === 0 ? result.error : null);
+        const realAccounts = result.accounts.filter((account) => !isPseudoLocalAccount(account));
+        const available = realAccounts.length > 0 ? realAccounts : result.accounts;
+        const prefs = loadSyncScopePrefs();
+        if (prefs !== null) {
+          setValue(prefs.scope);
+          if (prefs.bypassSoftCap !== undefined) setBypassSoftCap(prefs.bypassSoftCap);
+        }
+        setAccounts(available);
+        setSelectedAccountIds(pickInitialSelection(available, preselectedAccountIds, prefs));
+        setLoadError(available.length === 0 ? result.error : null);
         setLoading(false);
       })
       .catch((error: unknown) => {
@@ -53,7 +90,7 @@ function SyncScopeModalContent({ locale, onClose }: SyncScopeModalContentProps) 
         setLoading(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [preselectedAccountIds]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent): void {
@@ -65,6 +102,10 @@ function SyncScopeModalContent({ locale, onClose }: SyncScopeModalContentProps) 
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [onClose]);
 
+  const coverageByAccount = useMemo<ReadonlyMap<string, SyncCoverageRecord>>(
+    () => new Map((coverageRows ?? []).map((row) => [row.accountId, row] as const)),
+    [coverageRows],
+  );
   const cutoffTs = computeScopeCutoff(value);
   const tier = getScopeTier(cutoffTs);
   const canStart = !loading && selectedAccountIds.length > 0;
@@ -74,6 +115,13 @@ function SyncScopeModalContent({ locale, onClose }: SyncScopeModalContentProps) 
   }
   function start(): void {
     if (!canStart) return;
+    const temporaryOverride = preselectedAccountIds !== null && preselectedAccountIds.length > 0;
+    const existing = loadSyncScopePrefs();
+    saveSyncScopePrefs({
+      selectedAccountIds: temporaryOverride ? (existing?.selectedAccountIds ?? []) : selectedAccountIds,
+      scope: value,
+      bypassSoftCap,
+    });
     onClose();
     void runSyncJob({ minTimestampFloor: cutoffTs, accountIds: selectedAccountIds, bypassSoftCap });
   }
@@ -99,6 +147,7 @@ function SyncScopeModalContent({ locale, onClose }: SyncScopeModalContentProps) 
             loading={loading}
             loadError={loadError}
             showFirstImportNotice={(emailCount ?? 0) === 0}
+            coverageByAccount={coverageByAccount}
           />
         </div>
         <label className="mx-3 mt-1 flex items-start gap-2 rounded border border-[var(--ci-border-default)] px-2 py-2 text-[11px] text-[var(--ci-text-secondary)]">

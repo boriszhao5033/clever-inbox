@@ -1,5 +1,5 @@
 import { Loader } from "lucide-react";
-import { uiT, type LocaleCode, type MailAccountInfo } from "../../index";
+import { uiT, type LocaleCode, type MailAccountInfo, type SyncCoverageRecord } from "../../index";
 
 export type SyncScopeMode = "years" | "date";
 export type ScopeWarningTier = "none" | "over5y" | "over10y";
@@ -10,10 +10,18 @@ export interface SyncScopeValue {
   startDate: string;
 }
 
+export interface SyncScopePrefs {
+  selectedAccountIds: string[];
+  scope: SyncScopeValue;
+  bypassSoftCap?: boolean;
+}
+
+export const SYNC_SCOPE_PREFS_KEY = "ci.syncScopePrefs";
 export const DAY_MS = 86_400_000;
 const YEAR_MS = 365.25 * DAY_MS;
 export const MIN_YEARS = 1;
 export const MAX_YEARS = 30;
+const PRESENT_THRESHOLD_MS = 36 * 3_600_000;
 
 function pad(value: number): string {
   return value < 10 ? `0${value}` : String(value);
@@ -71,6 +79,74 @@ export function dateInputBounds(nowMs: number = Date.now()): { min: string; max:
   return { min: formatDateInput(nowMs - MAX_YEARS * YEAR_MS), max: formatDateInput(nowMs) };
 }
 
+function parseScopePref(value: unknown): SyncScopeValue | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const rawMode = record["mode"];
+  if (rawMode !== "years" && rawMode !== "date") return null;
+  const mode: SyncScopeMode = rawMode === "date" ? "date" : "years";
+  const rawYears = record["years"];
+  const years = typeof rawYears === "number" && Number.isFinite(rawYears) ? clampYears(rawYears) : MIN_YEARS;
+  const rawStartDate = record["startDate"];
+  const startDate = typeof rawStartDate === "string" && rawStartDate.length > 0
+    ? rawStartDate
+    : formatDateInput(yearsToCutoffTs(years));
+  return { mode, years, startDate };
+}
+
+export function loadSyncScopePrefs(): SyncScopePrefs | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(SYNC_SCOPE_PREFS_KEY);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    const rawSelected = record["selectedAccountIds"];
+    const selectedAccountIds = Array.isArray(rawSelected)
+      ? rawSelected.filter((value): value is string => typeof value === "string" && value.length > 0)
+      : [];
+    const scope = parseScopePref(record["scope"]) ?? defaultSyncScopeValue();
+    const prefs: SyncScopePrefs = { selectedAccountIds, scope };
+    if (typeof record["bypassSoftCap"] === "boolean") prefs.bypassSoftCap = record["bypassSoftCap"];
+    return prefs;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSyncScopePrefs(prefs: SyncScopePrefs): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const payload: Record<string, unknown> = {
+      selectedAccountIds: [...prefs.selectedAccountIds],
+      scope: prefs.scope,
+    };
+    if (prefs.bypassSoftCap !== undefined) payload["bypassSoftCap"] = prefs.bypassSoftCap;
+    localStorage.setItem(SYNC_SCOPE_PREFS_KEY, JSON.stringify(payload));
+  } catch {
+    return;
+  }
+}
+
+export function formatCoverageLabel(
+  locale: LocaleCode,
+  record: SyncCoverageRecord | undefined,
+  nowMs: number = Date.now(),
+): string | null {
+  if (record === undefined || record.intervals.length === 0) return null;
+  let minFromTs = Number.POSITIVE_INFINITY;
+  let maxToTs = Number.NEGATIVE_INFINITY;
+  for (const interval of record.intervals) {
+    if (interval.fromTs < minFromTs) minFromTs = interval.fromTs;
+    if (interval.toTs > maxToTs) maxToTs = interval.toTs;
+  }
+  if (!Number.isFinite(minFromTs) || !Number.isFinite(maxToTs)) return null;
+  const fromDate = formatDateInput(minFromTs);
+  const toLabel = nowMs - maxToTs < PRESENT_THRESHOLD_MS ? uiT(locale, "sync.scope.coveragePresent") : formatDateInput(maxToTs);
+  return uiT(locale, "sync.scope.coverageSynced", { fromDate, toLabel });
+}
+
 export interface SyncScopeControlsProps {
   locale: LocaleCode;
   accounts: readonly MailAccountInfo[];
@@ -84,6 +160,7 @@ export interface SyncScopeControlsProps {
   showFirstImportNotice: boolean;
   loading?: boolean;
   loadError?: string | null;
+  coverageByAccount?: ReadonlyMap<string, SyncCoverageRecord>;
 }
 
 const YEARS_PRESETS = [1, 2, 5, 10] as const;
@@ -94,9 +171,10 @@ const inputClass = "w-24 rounded-sm border border-[var(--ci-border-default)] bg-
 const labelClass = "text-[11px] font-medium text-[var(--ci-text-secondary)]";
 
 export function SyncScopeControls(props: SyncScopeControlsProps) {
-  const { locale, accounts, selectedAccountIds, onToggleAccount, onSelectAll, onClearAll, value, onChange, tier, showFirstImportNotice, loading, loadError } = props;
+  const { locale, accounts, selectedAccountIds, onToggleAccount, onSelectAll, onClearAll, value, onChange, tier, showFirstImportNotice, loading, loadError, coverageByAccount } = props;
   const bounds = dateInputBounds();
   const isLoading = loading === true;
+  const showCoverage = coverageByAccount !== undefined;
 
   return (
     <div className="space-y-3">
@@ -124,14 +202,24 @@ export function SyncScopeControls(props: SyncScopeControlsProps) {
           )
         ) : (
           <ul className="mt-1 max-h-36 space-y-0.5 overflow-y-auto pr-1">
-            {accounts.map((account) => (
-              <li key={account.id}>
-                <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
-                  <input type="checkbox" checked={selectedAccountIds.includes(account.id)} onChange={() => onToggleAccount(account.id)} className="h-3.5 w-3.5" />
-                  <span className="truncate">{account.name}</span>
-                </label>
-              </li>
-            ))}
+            {accounts.map((account) => {
+              const coverageLabel = showCoverage
+                ? (formatCoverageLabel(locale, coverageByAccount?.get(account.id)) ?? uiT(locale, "sync.scope.coverageNone"))
+                : null;
+              return (
+                <li key={account.id}>
+                  <label className="flex items-center gap-2 text-xs text-[var(--ci-text-secondary)]">
+                    <input type="checkbox" checked={selectedAccountIds.includes(account.id)} onChange={() => onToggleAccount(account.id)} className="h-3.5 w-3.5" />
+                    <span className="truncate">{account.name}</span>
+                  </label>
+                  {coverageLabel !== null ? (
+                    <p data-testid={`sync-account-coverage-${account.id}`} className="ml-5 text-[10px] leading-4 text-[var(--ci-text-muted)]">
+                      {coverageLabel}
+                    </p>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
         {!isLoading && accounts.length > 0 && selectedAccountIds.length === 0 ? (

@@ -111,14 +111,20 @@ afterEach(async () => {
 
 describe("OnboardingStepOrganize import guardrails", () => {
   const locale: LocaleCode = "en-US";
-  it("starts with no accounts selected and only enables estimation after select all", async () => {
+  it("removes the estimate deadlock and enables the persistent start button after select all", async () => {
     const view = await render(<OnboardingStepOrganize locale={locale} config={createDefaultConfig()} />);
     views.push(view);
     await flush();
 
-    const estimateBefore = buttonByText(view.container, uiT(locale, "onboarding.step3.estimate"));
-    expect(estimateBefore).toBeTruthy();
-    expect(estimateBefore?.disabled).toBe(true);
+    const hint = view.container.querySelector('[data-testid="onboarding-static-sync-hint"]');
+    expect(hint).not.toBeNull();
+    expect(hint?.textContent ?? "").toContain(uiT(locale, "onboarding.step3.staticHint"));
+
+    expect(buttonByText(view.container, uiT(locale, "onboarding.step3.estimate"))).toBeUndefined();
+
+    const startBefore = view.container.querySelector<HTMLButtonElement>('[data-testid="onboarding-start-sync-btn"]');
+    expect(startBefore).not.toBeNull();
+    expect(startBefore?.disabled).toBe(true);
 
     const selectAll = buttonByText(view.container, uiT(locale, "sync.scope.selectAll"));
     expect(selectAll).toBeTruthy();
@@ -127,15 +133,11 @@ describe("OnboardingStepOrganize import guardrails", () => {
     });
     await flush();
 
-    const estimateAfter = buttonByText(view.container, uiT(locale, "onboarding.step3.estimate"));
-    expect(estimateAfter).toBeTruthy();
-    expect(estimateAfter?.disabled).toBe(false);
+    const startAfter = view.container.querySelector<HTMLButtonElement>('[data-testid="onboarding-start-sync-btn"]');
+    expect(startAfter).not.toBeNull();
+    expect(startAfter?.disabled).toBe(false);
 
-    await act(async () => {
-      estimateAfter?.click();
-    });
-    await flush();
-    expect(view.container.textContent ?? "").toContain(uiT(locale, "onboarding.step3.statsTitle"));
+    expect(view.container.querySelector('[data-testid="onboarding-skip-to-workspace-btn"]')).not.toBeNull();
   });
 });
 

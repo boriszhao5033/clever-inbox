@@ -2,7 +2,7 @@
 
 [English](./README.md) | [AI 接口规范](./docs/AI_INTERFACE_SPEC.md) | [UI 接口契约](./UI_CONTRACT.md)
 
-**版本：** v1.0.5 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
+**版本：** v1.0.6 · **运行载体：** Thunderbird 128+ Manifest V3 · **模式：** 本地优先、零云端、BYOK
 
 ## 项目概览
 
@@ -10,7 +10,7 @@
 
 所有邮件均在本机完成获取、清洗、分类与抽取，模型请求由本地运行时直接发往用户自行配置的 OpenAI 兼容端点。没有自建后端、没有遥测链路、没有云端数据库。
 
-## v0.1.1 → v1.0.5 演进记录
+## v0.1.1 → v1.0.6 演进记录
 
 | 版本 | 里程碑 |
 | --- | --- |
@@ -32,7 +32,8 @@
 | v1.0.0 | **阶段 5.14（v1.0.0 正式封板）：** 实时流式今日简报（显式禁思与 400/422 能力降级记忆、原子中断不落库且不推进日常检查点）；按 `receivedAt` 索引范围直查并复用同轮结果；过期验证码入模过滤与精简载荷（`32,000` 字符直出预算、大跨度 `2~3` 片并发浓缩）；Copilot 定制简报基于精简载荷估算；以及跑批 100% 后透明的三阶段 `FinalizingStage` 收尾（`reconciling_chains` → `cleaning_tags` → `refreshing_views`），配合防误触按钮锁定与单遍表快照复用。 |
 | v1.0.1 | **阶段 5.15（v1.0.1 收尾增强封板）：** 20 个助手工具（7 个只读 + 13 个先预览后确认）；原生 OpenAI `tools` 与端点自适应 400/422/501 JSON 降级；DSML/XML/JSON 混合脏响应抢救解析与 `sanitizeCopilotDisplayReply` 硬消毒；`live_screen_digest` 控制在 880 词元（`<= 900`）；主库升级 Dexie v11（22 张表）并新增 `event_chain_suppressions`，事件链批量硬删零复活、归档零平行链；新增 `read_radar`、`delete_chains` / `batch_remove_nodes`、`delete_briefings`；统一 `useCurrentFilter` 当前筛选集解析与 `propose_workspace_preferences` 偏好路由；打包生成 `clever-inbox-v1.0.1.xpi`。 |
 | v1.0.3 | **阶段 5.17（v1.0.3 封板）：** Thunderbird 账户读取优先 `accounts.list(false)` 并可安全回退 `list()`，记录读取错误，账户接口失败时改用本地历史邮件兜底且零 `emails.toArray()`，同步范围窗口新增加载与故障提示；助手侧边栏改由真实滚轮、触摸与滚动条手势驱动，内容短暂收缩不误解钉，新提案仍自动贴底，「回到底部」可随时归位；`delete_chains` 会把 20/50 条截断预览编号智能扩展为完整筛选集（真实 `deepseek-flash` 实测 120 条精准删除 105 条），`read_event_chains` 支持 `limit: 200` 并输出截断警告，105 条应用按 80/105 实时显示进度且可完整撤销；HTTP 400 模型不存在时一次请求即失败并给出任务槽位与模型名诊断及设置/重试入口；确认卡应用与撤销失败会持久化为失败状态并提供重试卡；项目水合失败时自动熔断孤儿外键解绑；全局配置存档同步保护锁定修改；`callTextLLM` 默认注入 `thinking: { type: "disabled" }`；打包生成 `clever-inbox-v1.0.3.xpi`。 || v1.0.2 | **阶段 5.16（v1.0.2 封板）：** `copilotEntityResolver.ts` 统一外键核对与同回合自愈；`orphanSelfHealService.ts` 启动期孤儿外键自愈；`delete_chains` 支持 `onlyInactive14d` / `inactiveDays` 且单次上限放宽至 5000 条；对比表支持 `patch_table` 增量更新并保护 `lockedCells`；`radarScope` 可在首页当前展示与全部未处理提醒间切换；只读检索工具首行输出 `Summary:` 元数据；主库升级 Dexie v12（**25 张表**），新增 `chat_sessions` / `tracked_projects` / `manual_overrides`，撤销改用零整表 `clear()` 的范围化逆增量；并带来处理阶段透明、异常原因易懂与一键重试、翻看历史不跳屏、超 50 条确认卡可展开、专项追踪固定批量工具栏、居中删除弹窗与可暂停撤销通知条；打包生成 `clever-inbox-v1.0.2.xpi`。 |
-| v1.0.5 | **阶段 5.19（v1.0.5 封板）：** 新增 `serverBulkQueryEngine.ts` 本地全库批量匹配引擎，支持正向条件（`includeKeywords` / `allKeywords` / `specialTypes` / `ruleIds` / `senders` / `olderThanDays` / `olderThanMonths` / `dateBefore` / `dateAfter`）与反向条件（`excludeKeywords` / `excludeRuleIds`）并输出 `facets`；`hasNarrowingUiFilter()` 空筛选熔断让 `useCurrentFilter` / `filtered` 请求在无有效筛选时以 `NO_ACTIVE_UI_FILTER` 拒绝且零写入，保护整个邮箱；截断预览编号自动扩展、`restoreAllIgnored` / `restoreAllAcknowledged` 全量恢复，`search_local_emails`（默认 50、上限 200、超过 30 行紧凑显示、`offset`）与 `read_radar`（默认 100、上限 300、`offset`、正负向筛选）契约同步；雷达已读改为条目行零堆积保存并迁移旧记录，新增「一键知晓 6 个月前 (N)」与 8 秒撤销条，`radarAckDelta` 范围化撤销；配置存档文件可导出单份或当前配置（自动剔除模型密钥）并导入校验；打包生成 `clever-inbox-v1.0.5.xpi`。 |
+| v1.0.6 | **阶段 5.20（v1.0.6 封板）：** Dexie v13 新增第 26 张表 `sync_coverage`；`computeUncoveredSyncWindows` 仅查询未覆盖缺口并保留 120,000 ms 重叠；`raceWebExtCall` 硬超时使挂起的 `messages.getFull` 降级为 `needsBodyRefetch` 并在下次同步补齐；`radarAcknowledged` 与手动摘要锁定在重跑、补齐和数据修复中保留；`public/manifest.json` 为纯英文 ASCII；打包产物为 `clever-inbox-v1.0.6.xpi`。 |
+| v1.0.5 | **阶段 5.19（v1.0.5 封板）：** 新增 `serverBulkQueryEngine.ts` 本地全库批量匹配引擎，支持正向条件（`includeKeywords` / `allKeywords` / `specialTypes` / `ruleIds` / `senders` / `olderThanDays` / `olderThanMonths` / `dateBefore` / `dateAfter`）与反向条件（`excludeKeywords` / `excludeRuleIds`）并输出 `facets`；`hasNarrowingUiFilter()` 空筛选熔断让 `useCurrentFilter` / `filtered` 请求在无有效筛选时以 `NO_ACTIVE_UI_FILTER` 拒绝且零写入，保护整个邮箱；截断预览编号自动扩展、`restoreAllIgnored` / `restoreAllAcknowledged` 全量恢复，`search_local_emails`（默认 50、上限 200、超过 30 行紧凑显示、`offset`）与 `read_radar`（默认 100、上限 300、`offset`、正负向筛选）契约同步；雷达已读改为条目行零堆积保存并迁移旧记录，新增「一键知晓 6 个月前 (N)」与 8 秒撤销条，`radarAckDelta` 范围化撤销；配置存档文件可导出单份或当前配置（自动剔除模型密钥）并导入校验；打包生成 `clever-inbox-v1.0.6.xpi`。 |
 | v1.0.4 | **阶段 5.18（v1.0.4 封板）：** 新增 `forceRefreshWorkspace()` 写后自动刷新：统一冲刷项目、手动覆盖与对话持久化，重读雷达已读、记忆、界面偏好与账户日期，空闲时重水合对话，刷新工作区实时快照并递增 `getWorkspaceRefreshEpoch()`；顶栏「立即同步」左侧常驻「刷新」按钮，仅重读本地数据、不联网不耗额度；新增 `BroadcastChannel("ci_workspace_mutation_bus")` 与 `localStorage` 兜底的跨页变更总线，远端处理以 `broadcast: false` 刷新，杜绝无限回环；高优雷达按宽度自适应 1~4 列、按高度至少 2 行，支持向下拖拽自动增行与一键恢复默认高度；`currentlyDisplayedRadarIds` 与 `radarScope: "displayed"` 精准锁定屏幕可见卡片；范围切换使用完整 `acknowledgeItemIds` / `acknowledgeEmailIds`，不会把 90 项截断为 60 项预览；同邮件多事项精准排除；跑批期间暂停实时查询并在结束后自动重连刷新，批量删链后自动清理残留勾选；打包生成 `clever-inbox-v1.0.4.xpi`。 |
 
 ## 工作区与 Copilot 能力
@@ -65,7 +66,7 @@ v1.0.5 保持锐利、克制的编辑式工作台，并采用中性底色：
 - 平台自身保持黑白灰；分类颜色来自用户配置，只有已核验、不匹配与紧急状态使用语义色。
 - 外观支持浅色、深色与跟随系统；`Ctrl/Cmd + Shift + L` 循环切换。
 
-## 真实源码目录树（v1.0.5）
+## 真实源码目录树（v1.0.6）
 
 ```text
 clever-inbox/
@@ -75,7 +76,7 @@ clever-inbox/
 │   └── manifest.json                 # Thunderbird MV3 清单
 ├── scripts/
 │   ├── smoke.ts                      # 离线/真实 CLI 冒烟
-│   ├── package-xpi.mjs               # 生成 clever-inbox-v1.0.5.xpi
+│   ├── package-xpi.mjs               # 生成 clever-inbox-v1.0.6.xpi
 │   ├── harnessDataset.ts             # 仅开发态生效的本地 Web 靶场合集
 │   └── viteHarnessPlugin.ts          # 仅开发态生效的本地 Web 靶场插件
 ├── src/
@@ -143,11 +144,11 @@ npm run dev
 npm run package:xpi
 ```
 
-该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v1.0.5.xpi`。安装步骤：
+该命令会构建 `dist/` 并在项目根目录生成 `clever-inbox-v1.0.6.xpi`。安装步骤：
 
 1. 打开 **附加组件和主题（Add-ons and Themes）**。
 2. 打开齿轮菜单并选择 **从文件安装附加组件（Install Add-on From File...）**。
-3. 选择 `clever-inbox-v1.0.5.xpi`。
+3. 选择 `clever-inbox-v1.0.6.xpi`。
 4. 点击工具栏按钮 **Clever Inbox（智件箱）** 打开 `dashboard.html`。
 
 在 Thunderbird 内 UI 使用真实的 `ThunderbirdAdapter`；在普通浏览器中则回退到离线演示适配器。
@@ -244,7 +245,7 @@ npm run smoke
 - `npm run typecheck` 以严格模式检查 TypeScript，要求零错误。
 - `npm test` 运行完整 Vitest 套件，包含 UI 静态合规、清理、流水线、Copilot 与 `.xpi` 打包校验。
 - `npm run build` 产出干净的 MV3 `dist/` 目录。
-- `npm run package:xpi` 构建并生成 `clever-inbox-v1.0.5.xpi` 到项目根目录。
+- `npm run package:xpi` 构建并生成 `clever-inbox-v1.0.6.xpi` 到项目根目录。
 - `npm run smoke` 默认使用 `MockAdapter` 与离线 Mock 响应器运行 CLI 冒烟测试，不需要网络。
 
 如需对 OpenAI 兼容端点进行真实 BYOK 冒烟测试：

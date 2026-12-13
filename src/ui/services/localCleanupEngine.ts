@@ -487,13 +487,22 @@ export async function executeLocalCleanup(params: ExecuteLocalCleanupParams): Pr
     await targetStore.deleteEmailTranslationsForEmails(ids);
 
     if (params.mode === "hard_clear" && deletedEmails > 0) {
-      const minByAccount = new Map<string, number>();
+      const rangeByAccount = new Map<string, { min: number; max: number }>();
       for (const email of targetEmails) {
-        const previous = minByAccount.get(email.accountId);
-        if (previous === undefined || email.receivedAt < previous) minByAccount.set(email.accountId, email.receivedAt);
+        const accountId = email.accountId;
+        if (typeof accountId !== "string" || accountId.trim().length === 0) continue;
+        const existing = rangeByAccount.get(accountId);
+        if (existing === undefined) {
+          rangeByAccount.set(accountId, { min: email.receivedAt, max: email.receivedAt });
+        } else {
+          if (email.receivedAt < existing.min) existing.min = email.receivedAt;
+          if (email.receivedAt > existing.max) existing.max = email.receivedAt;
+        }
       }
-      for (const [accountId, minReceivedAt] of minByAccount) {
-        await targetStore.recordSyncRewind(accountId, Math.max(0, minReceivedAt - 1));
+      for (const [accountId, range] of rangeByAccount) {
+        const cutFrom = Math.max(0, range.min - 1);
+        await targetStore.carveOutSyncCoverage(accountId, cutFrom, range.max + 1);
+        await targetStore.recordSyncRewind(accountId, cutFrom, { preserveNewerCoverage: true });
       }
     }
 

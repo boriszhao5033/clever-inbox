@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v1.0.5
+**Version / 版本:** v1.0.6
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -221,6 +221,16 @@ interface PromptPolicyRecord {
 - **v1.0.5 zero-bloat radar acknowledgement and scoped undo.** Radar acknowledgement now lives on the item row (`radarAcknowledged`) and is hydrated from the local database by `hydrateRadarAcknowledgedFromDb`, migrating legacy localStorage ids and deleting stale entries. `radarAckDelta` captures the exact prior acknowledged set so an in-place acknowledgement is fully undoable without a full refresh.
 - **v1.0.5 checkpoint file I/O.** `checkpointService.ts` adds `exportCheckpointToJson` / `importCheckpointFromJson` to export one saved checkpoint or the current active configuration to a local file with every model key stripped, and to import a checkpoint file with size, format, version, prompt, and rules validation.
 - **v1.0.5 packaging.** Packaging produces `clever-inbox-v1.0.5.xpi`.
+### 1.21 v1.0.5 -> v1.0.6 Runtime Additions / v1.0.5 -> v1.0.6 运行时新增
+
+- **Dexie v13 `sync_coverage`.** The main store upgrades to Dexie v13 with 26 tables; `sync_coverage` stores merged covered time intervals per account so repeat syncs only query uncovered gaps.
+- **Interval gap planning.** `computeUncoveredSyncWindows` subtracts covered intervals with a `120,000` ms safety overlap; expanding the requested range backfills only the missing history window plus a tiny tail window.
+- **Hard-timeout resilience.** `raceWebExtCall` bounds every Thunderbird call (`queryListMs`, `getHeaderMs`, `listPartsMs`, `getFullMs`); a hung `messages.getFull` degrades to a header-only row with `needsBodyRefetch: true` instead of stalling the batch at 24 mails.
+- **Body refetch upgrade.** The next `syncNew` retries `needsBodyRefetch` rows, restores the full body, clears the flag, and re-runs Stage 1/2 cleaning.
+- **Radar and lock preservation.** `radarAcknowledged` is inherited in place across rerun, body upgrade, and data repair, and manual summary overrides survive when `overwriteManualLocks` is false.
+- **Pure ASCII manifest.** `public/manifest.json` keeps `name` / `short_name` / `action.default_title` as `"Clever Inbox"`, `version` `1.0.6`, and visible ASCII for `name`, `short_name`, `description`, and `action.default_title`.
+- **Packaging.** Packaging produces `clever-inbox-v1.0.6.xpi`.
+
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **20** registered tools: 7 read-only tools and 13 propose-then-confirm tools.

@@ -374,5 +374,9 @@ export const uiSettingsEn = {
   "accelerator.cancel": "Cancel",
   "accelerator.saved": "Saved.",
   "accelerator.saveError": "Could not save. Check the fields and try again.",
-  "accelerator.limit": "Up to two endpoints."
+  "accelerator.limit": "Up to two endpoints.",
+  "onboarding.step3.staticHint": "Fetches and cleans mail locally in small incremental batches for your chosen range: ~10–20 seconds for ~100 daily messages, ~5–6 minutes for ~3,000 historical messages. Pause anytime — saved messages are never lost.",
+  "onboarding.step3.startSync": "Start Sync & Organize",
+  "onboarding.step3.skipToWorkspace": "Skip, Enter Workspace First",
+  "onboarding.step3.enterWorkspaceBackground": "Enter Workspace (Continue in Background)",
 } as const;

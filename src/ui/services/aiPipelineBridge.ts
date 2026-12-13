@@ -367,11 +367,9 @@ export async function applyPreQueueIgnoreGate(
   const candidates: StoredEmail[] = [];
   if (targetIds === undefined) {
     heartbeat();
-    const all = await store.emails.toArray();
+    const active = await store.emails.where("status").anyOf(["fetched", "tier1_done"]).toArray();
     heartbeat();
-    for (const email of all) {
-      if (email.status === "fetched" || email.status === "tier1_done") candidates.push(email);
-    }
+    candidates.push(...active);
   } else {
     const ids = [...new Set(targetIds)];
     for (let offset = 0; offset < ids.length; offset += 500) {
@@ -508,7 +506,7 @@ export async function finalizePipelineBatch(
         otpCode: structured?.otpCode ?? email.otpCode,
         otpSentence: structured?.otpSentence ?? email.otpSentence,
       };
-      if (ext.ingestionStatus === "partial_error") {
+      if (ext.ingestionStatus === "partial_error" && current.needsBodyRefetch !== true) {
         current = { ...current, status: "failed", errorCode: "PartialFetchError" };
       }
       if (projectionChanged(current, email) && !tombstones.has(email.id)) emailUpdates.push(current);

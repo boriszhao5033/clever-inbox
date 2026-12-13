@@ -1,8 +1,8 @@
 export { createCoreEngine, createCoreQueries } from "./core/engine";
 export type { CoreEngineDeps, CoreReadQueries } from "./core/engine";
 
-export { CleverInboxStore, MAX_CONFIG_SNAPSHOTS, EventChainNodeLimitError, isEventChainNodeLimitError, computeScopedEventChainInverseDelta } from "./core/store";
-export type { CleanupRecycleChunkRecord, CleanupRecycleMode, CleanupRecycleSnapshotRecord, CleanupTombstoneRecord, CleanupTombstoneSource, MaskedSlotSummary, PurgeFilter, PurgeResult, SyncRewindRecord } from "./core/store";
+export { CleverInboxStore, MAX_CONFIG_SNAPSHOTS, EventChainNodeLimitError, isEventChainNodeLimitError, computeScopedEventChainInverseDelta, SYNC_COVERAGE_SAFETY_OVERLAP_MS, mergeIntervals, subtractInterval, computeUncoveredSyncWindows } from "./core/store";
+export type { CleanupRecycleChunkRecord, CleanupRecycleMode, CleanupRecycleSnapshotRecord, CleanupTombstoneRecord, CleanupTombstoneSource, MaskedSlotSummary, PurgeFilter, PurgeResult, SyncRewindRecord, SyncTimeInterval, SyncCoverageRecord } from "./core/store";
 
 export { cleanEmail, computeEmailId, isSenderBlocked } from "./core/cleaner";
 export {
@@ -128,8 +128,8 @@ export { CoreEngineError, selectScopedData, withPreloadedScopedSelection, readPr
 export type { ScopedSelection } from "./core/scopeFilter";
 export { exportData } from "./core/exporter";
 export { MockAdapter, DEFAULT_MOCK_EMAILS } from "./adapters/mock";
-export { ThunderbirdAdapter } from "./adapters/thunderbird";
-export type { ThunderbirdMessenger, ThunderbirdAdapterOptions } from "./adapters/thunderbird";
+export { ThunderbirdAdapter, raceWebExtCall, WebExtTimeoutError, THUNDERBIRD_WEBEXT_TIMEOUTS } from "./adapters/thunderbird";
+export type { ThunderbirdMessenger, ThunderbirdAdapterOptions, ThunderbirdWebExtTimeouts } from "./adapters/thunderbird";
 export {
   FALLBACK_LOCALE,
   registerLocale,

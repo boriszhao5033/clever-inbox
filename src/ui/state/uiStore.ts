@@ -32,6 +32,8 @@ export interface UiState {
   autoReportOnStartup: boolean;
   autoApproveLockedEdits: boolean;
   ignoredDisplayMode: IgnoredDisplayMode;
+  syncModalOpen: boolean;
+  syncModalPreselectedAccountIds: readonly string[] | null;
   viewportContext: ViewportContext;
 }
 type ViewportPatch = Partial<ViewportContext>;
@@ -118,6 +120,8 @@ let state: UiState = {
   autoReportOnStartup: readAutoReport(),
   autoApproveLockedEdits: readAutoApproveLockedEdits(),
   ignoredDisplayMode: readIgnoredMode(),
+  syncModalOpen: false,
+  syncModalPreselectedAccountIds: null,
   viewportContext: {
     current_page: "home",
     active_account: null,
@@ -276,6 +280,16 @@ function setViewportContext(changes: ViewportPatch): void {
     viewportContext: { ...state.viewportContext, ...changes, active_filters, current_page: state.activePage },
   });
 }
+function openSyncScopeModal(preselectedAccountIds?: readonly string[] | null): void {
+  const preselected =
+    preselectedAccountIds !== undefined && preselectedAccountIds !== null && preselectedAccountIds.length > 0
+      ? [...preselectedAccountIds]
+      : null;
+  commit({ ...state, syncModalOpen: true, syncModalPreselectedAccountIds: preselected });
+}
+function closeSyncScopeModal(): void {
+  commit({ ...state, syncModalOpen: false, syncModalPreselectedAccountIds: null });
+}
 export const uiActions = Object.freeze({
   setTheme,
   toggleTheme,
@@ -294,6 +308,8 @@ export const uiActions = Object.freeze({
   setAutoApproveLockedEdits,
   setIgnoredDisplayMode,
   setViewportContext,
+  openSyncScopeModal,
+  closeSyncScopeModal,
 });
 export function useUiState(): UiState {
   return useSyncExternalStore(subscribe, getUiSnapshot, getUiSnapshot);

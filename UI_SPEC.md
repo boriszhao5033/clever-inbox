@@ -356,3 +356,11 @@ Packaging produces `clever-inbox-v1.0.4.xpi`; the source inventory is `docs/AI_R
 - **Checkpoint file I/O.** `ConfigCheckpointsSection` exposes `checkpoint.exportFile` (one saved checkpoint), `checkpoint.exportCurrent` (the active configuration), and `checkpoint.importFile`; `checkpointService.exportCheckpointToJson` strips every model key and `importCheckpointFromJson` validates size, format, version, prompts, and rules before the preview-or-restore step.
 
 Packaging produces `clever-inbox-v1.0.5.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.
+
+### 8.22 v1.0.6 Phase 5.20 Surfaces / v1.0.6 阶段 5.20 接口面
+- **Sync coverage and gap planning.** `store.sync_coverage` (Dexie v13, 26 tables) stores merged covered intervals; `computeUncoveredSyncWindows` subtracts them with a 120,000 ms overlap so repeat syncs and range expansion only fetch gaps, with zero `emails.toArray`.
+- **Resilience and body upgrade.** `raceWebExtCall` hard-timeouts `messages.query` / `messages.get` / `messages.getFull`; a hung body fetch renders a header-only row with `needsBodyRefetch: true`, and the next sync restores the full body and re-cleans it.
+- **Onboarding and unsynced detection.** `OnboardingStepOrganize` shows the static `onboarding-static-sync-hint` card with no pre-sync body estimate; the empty Home guide exposes `home-empty-sync-guide`, `home-empty-sync-now-btn`, and `home-empty-setup-key-btn`; the `home-unsynced-account-banner` ignores pseudo local folders, preselects the real mailbox in `SyncScopeModal`, and `SyncScopeModal` shows `sync-account-coverage-<id>` labels.
+- **Radar and lock preservation.** `radarAcknowledged` and manual summary overrides survive rerun, body upgrade, and data repair.
+
+Packaging produces `clever-inbox-v1.0.6.xpi`; the source inventory is `docs/AI_REACHABILITY_REPORT.zh-CN.md`.

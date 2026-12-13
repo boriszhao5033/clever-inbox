@@ -1,4 +1,4 @@
-﻿import Dexie, { type Table } from "dexie";
+import Dexie, { type Table } from "dexie";
 import {
   ModelSlotConfigSchema, PROMPT_STAGE_IDS, RulesConfigSchema,
   type ChatDeltaEmailChunkRecord, type ChatDeltaRecord, type ConfigSnapshot, type DataRepairCheckpointRecord, type GlobalCheckpointRecord, type ModelSlotConfig,
@@ -32,6 +32,99 @@ export class EventChainNodeLimitError extends Error {
 }
 export function isEventChainNodeLimitError(error: unknown): error is EventChainNodeLimitError {
   return error instanceof EventChainNodeLimitError;
+}
+
+export const SYNC_COVERAGE_SAFETY_OVERLAP_MS = 120_000;
+
+export interface SyncTimeInterval {
+  fromTs: number;
+  toTs: number;
+}
+
+export interface SyncCoverageRecord {
+  accountId: string;
+  intervals: SyncTimeInterval[];
+  lastSyncedAt: number;
+}
+
+export function mergeIntervals(intervals: readonly SyncTimeInterval[]): SyncTimeInterval[] {
+  const normalized: SyncTimeInterval[] = [];
+  for (const interval of intervals) {
+    if (typeof interval.fromTs !== "number" || typeof interval.toTs !== "number") continue;
+    if (!Number.isFinite(interval.fromTs) || !Number.isFinite(interval.toTs)) continue;
+    if (interval.toTs < interval.fromTs) continue;
+    const fromTs = Math.max(0, Math.floor(interval.fromTs));
+    const toTs = Math.max(fromTs, Math.floor(interval.toTs));
+    normalized.push({ fromTs, toTs });
+  }
+  normalized.sort((a, b) => a.fromTs - b.fromTs || a.toTs - b.toTs);
+  const merged: SyncTimeInterval[] = [];
+  for (const next of normalized) {
+    const current = merged[merged.length - 1];
+    if (current === undefined) {
+      merged.push({ fromTs: next.fromTs, toTs: next.toTs });
+      continue;
+    }
+    if (next.fromTs <= current.toTs + 1) {
+      current.toTs = Math.max(current.toTs, next.toTs);
+    } else {
+      merged.push({ fromTs: next.fromTs, toTs: next.toTs });
+    }
+  }
+  return merged;
+}
+
+export function subtractInterval(intervals: readonly SyncTimeInterval[], cutFromTs: number, cutToTs: number): SyncTimeInterval[] {
+  const merged = mergeIntervals(intervals);
+  const cutFrom = Math.floor(cutFromTs);
+  const cutTo = Math.floor(cutToTs);
+  const result: SyncTimeInterval[] = [];
+  for (const c of merged) {
+    if (c.toTs < cutFrom || c.fromTs > cutTo) {
+      result.push({ fromTs: c.fromTs, toTs: c.toTs });
+      continue;
+    }
+    if (c.fromTs < cutFrom) {
+      const leftTo = cutFrom - 1;
+      if (leftTo >= c.fromTs) result.push({ fromTs: c.fromTs, toTs: leftTo });
+    }
+    if (c.toTs > cutTo) {
+      const rightFrom = cutTo + 1;
+      if (c.toTs >= rightFrom) result.push({ fromTs: rightFrom, toTs: c.toTs });
+    }
+  }
+  return mergeIntervals(result);
+}
+
+export function computeUncoveredSyncWindows(
+  requestedFromTs: number,
+  requestedToTs: number,
+  coveredIntervals: readonly SyncTimeInterval[],
+  overlapMs: number = SYNC_COVERAGE_SAFETY_OVERLAP_MS,
+): SyncTimeInterval[] {
+  const reqFrom = Math.max(0, Math.floor(requestedFromTs));
+  const reqTo = Math.max(reqFrom, Math.floor(requestedToTs));
+  const covered = mergeIntervals(coveredIntervals);
+  if (covered.length === 0) return [{ fromTs: reqFrom, toTs: reqTo }];
+  const safeOverlap = Number.isFinite(overlapMs) ? Math.max(0, Math.floor(overlapMs)) : SYNC_COVERAGE_SAFETY_OVERLAP_MS;
+  const skips: SyncTimeInterval[] = [];
+  for (const c of covered) {
+    const effectiveFrom = reqFrom < c.fromTs ? c.fromTs + safeOverlap : c.fromTs;
+    const effectiveTo = reqTo >= c.toTs ? c.toTs - safeOverlap : c.toTs;
+    if (effectiveFrom < effectiveTo) skips.push({ fromTs: effectiveFrom, toTs: effectiveTo });
+  }
+  const windows: SyncTimeInterval[] = [];
+  let cursor = reqFrom;
+  for (const skip of skips) {
+    if (skip.toTs <= cursor) continue;
+    if (skip.fromTs >= reqTo) break;
+    if (skip.fromTs > cursor) windows.push({ fromTs: cursor, toTs: Math.min(reqTo, skip.fromTs) });
+    cursor = Math.max(cursor, skip.toTs);
+  }
+  if (cursor < reqTo || (windows.length === 0 && reqFrom === reqTo)) {
+    windows.push({ fromTs: cursor, toTs: reqTo });
+  }
+  return mergeIntervals(windows);
 }
 export interface ActiveConfigRow {
   key: "active";
@@ -116,6 +209,7 @@ export class CleverInboxStore extends Dexie {
   chat_sessions!: Table<StoredChatSessionRow, string>;
   tracked_projects!: Table<StoredTrackedProjectRow, string>;
   manual_overrides!: Table<StoredManualOverrideRow, string>;
+  sync_coverage!: Table<SyncCoverageRecord, string>;
   constructor(dbName = "CleverInboxDB") {
     super(dbName);
     this.version(1).stores({
@@ -329,6 +423,34 @@ export class CleverInboxStore extends Dexie {
       chat_sessions: "&id, updatedAt, createdAt",
       tracked_projects: "&id, setName, updatedAt",
       manual_overrides: "&emailId, updatedAt",
+    });
+    this.version(13).stores({
+      secrets: "&slot",
+      emails: "&id, accountId, receivedAt, [accountId+receivedAt], status, syncBatchId",
+      items: "&id, emailId, ruleId, syncBatchId, receivedAt, importanceScore",
+      reports: "&id, createdAt, batchId",
+      config: "&key",
+      config_history: "++id, createdAt",
+      named_keys: "&id, name",
+      named_secrets: "&id",
+      slot_bindings: "&slot, keyId",
+      tombstones: "&emailId, accountId, receivedAt, clearedAt, source",
+      sync_rewinds: "&accountId",
+      prompt_policies: "&stage, updatedAt",
+      checkpoints: "&id, createdAt",
+      chat_deltas: "&id, seq, sessionId, userTurnId, assistantTurnId, createdAt",
+      chat_delta_chunks: "&id, deltaId, sessionId, [deltaId+chunkIndex]",
+      event_chains: "&id, topicKey, projectId, canonicalStage, lastActivityAt, updatedAt",
+      event_nodes: "&id, chainId, emailId, source, occurredAt",
+      email_translations: "&cacheKey, emailId, targetLanguage, createdAt",
+      repair_checkpoints: "&id, updatedAt",
+      cleanup_recycle_snapshots: "&id, proposalId, deltaId, expiresAt, createdAt",
+      cleanup_recycle_chunks: "&id, snapshotId, [snapshotId+chunkIndex]",
+      event_chain_suppressions: "&id, topicKey, projectId, updatedAt",
+      chat_sessions: "&id, updatedAt, createdAt",
+      tracked_projects: "&id, setName, updatedAt",
+      manual_overrides: "&emailId, updatedAt",
+      sync_coverage: "&accountId, lastSyncedAt",
     });
   }
 
@@ -636,9 +758,21 @@ export class CleverInboxStore extends Dexie {
   async saveEmailItems(emailId: string, newItems: readonly ExtractedItem[]): Promise<void> {
     const maxTagsPerEmail = await this.resolveMaxTagsPerEmail();
     const sanitized = sanitizeExtractedItemsForEmail(newItems, undefined, maxTagsPerEmail);
-    await this.transaction("rw", this.items, async () => {
+    await this.transaction("rw", [this.items, this.emails], async () => {
+      const existingItems = await this.items.where("emailId").equals(emailId).toArray();
+      const existingEmail = await this.emails.get(emailId);
+      const wasRadarAck = existingEmail?.radarAcknowledged === true
+        || existingItems.some((item) => item.radarAcknowledged === true)
+        || newItems.some((item) => item.radarAcknowledged === true);
       await this.items.where("emailId").equals(emailId).delete();
-      if (sanitized.length > 0) await this.items.bulkPut(sanitized);
+      let itemsToPut = sanitized;
+      if (wasRadarAck) {
+        if (existingEmail !== undefined && existingEmail.radarAcknowledged !== true) {
+          await this.emails.put({ ...existingEmail, radarAcknowledged: true });
+        }
+        itemsToPut = sanitized.map((item) => ({ ...item, radarAcknowledged: true }));
+      }
+      if (itemsToPut.length > 0) await this.items.bulkPut(itemsToPut);
     });
   }
   async putEmailItems(newItems: readonly ExtractedItem[]): Promise<void> {
@@ -699,7 +833,7 @@ export class CleverInboxStore extends Dexie {
     await this.tombstones.clear();
     await this.recordRewindsForRemoved(existing);
   }
-  async recordSyncRewind(accountId: string, rewindToTs: number): Promise<void> {
+  async recordSyncRewind(accountId: string, rewindToTs: number, opts?: { preserveNewerCoverage?: boolean }): Promise<void> {
     const id = typeof accountId === "string" ? accountId.trim() : "";
     if (id.length === 0) return;
     const safeTs = typeof rewindToTs === "number" && Number.isFinite(rewindToTs)
@@ -708,6 +842,9 @@ export class CleverInboxStore extends Dexie {
     const existing = await this.sync_rewinds.get(id);
     const nextTs = existing === undefined ? safeTs : Math.min(existing.rewindToTs, safeTs);
     await this.sync_rewinds.put({ accountId: id, rewindToTs: nextTs, updatedAt: Date.now() });
+    if (opts?.preserveNewerCoverage !== true) {
+      await this.carveOutSyncCoverage(id, safeTs, Number.MAX_SAFE_INTEGER);
+    }
   }
   async getEffectiveSyncCursors(): Promise<{ cursors: EmailCursor[]; rewoundAccounts: string[] }> {
     const cursors = await this.listAccountCursors();
@@ -743,6 +880,69 @@ export class CleverInboxStore extends Dexie {
       await this.recordSyncRewind(accountId, Math.max(0, minReceivedAt - 1));
     }
   }
+  async listSyncRewinds(): Promise<SyncRewindRecord[]> {
+    return this.sync_rewinds.toArray();
+  }
+  async initializeLegacySyncCoverageIfNeeded(): Promise<void> {
+    if ((await this.sync_coverage.count()) > 0) return;
+    if ((await this.emails.count()) === 0) return;
+    const rawAccountKeys = await this.emails.orderBy("accountId").uniqueKeys();
+    const rewinds = await this.listSyncRewinds();
+    const rewindMap = new Map(rewinds.map((rewind) => [rewind.accountId, rewind.rewindToTs] as const));
+    for (const rawKey of rawAccountKeys) {
+      if (typeof rawKey !== "string") continue;
+      const accountId = rawKey;
+      if (accountId.trim().length === 0) continue;
+      let earliestReceivedAt = Number.POSITIVE_INFINITY;
+      let latestReceivedAt = Number.NEGATIVE_INFINITY;
+      await this.emails
+        .where("[accountId+receivedAt]")
+        .between([accountId, 0], [accountId, Number.MAX_SAFE_INTEGER], true, true)
+        .eachKey((key) => {
+          if (!Array.isArray(key)) return;
+          const receivedAt = key[1];
+          if (typeof receivedAt !== "number" || !Number.isFinite(receivedAt)) return;
+          if (receivedAt < earliestReceivedAt) earliestReceivedAt = receivedAt;
+          if (receivedAt > latestReceivedAt) latestReceivedAt = receivedAt;
+        });
+      if (!Number.isFinite(earliestReceivedAt) || !Number.isFinite(latestReceivedAt)) continue;
+      if (latestReceivedAt < earliestReceivedAt) continue;
+      let intervals: SyncTimeInterval[] = [{ fromTs: earliestReceivedAt, toTs: latestReceivedAt }];
+      const rewindToTs = rewindMap.get(accountId);
+      if (rewindToTs !== undefined) {
+        intervals = subtractInterval(intervals, rewindToTs, Number.MAX_SAFE_INTEGER);
+      }
+      if (intervals.length === 0) continue;
+      await this.sync_coverage.put({ accountId, intervals, lastSyncedAt: Date.now() });
+    }
+  }
+  async getSyncCoverage(accountId: string): Promise<SyncCoverageRecord | undefined> {
+    return this.sync_coverage.get(accountId);
+  }
+  async listSyncCoverage(): Promise<SyncCoverageRecord[]> {
+    return this.sync_coverage.toArray();
+  }
+  async mergeAccountSyncCoverage(
+    accountId: string,
+    newIntervals: readonly SyncTimeInterval[],
+    syncedAt: number = Date.now(),
+  ): Promise<SyncCoverageRecord> {
+    const existing = await this.sync_coverage.get(accountId);
+    const intervals = mergeIntervals([...(existing?.intervals ?? []), ...newIntervals]);
+    const record: SyncCoverageRecord = { accountId, intervals, lastSyncedAt: syncedAt };
+    await this.sync_coverage.put(record);
+    return record;
+  }
+  async carveOutSyncCoverage(accountId: string, cutFromTs: number, cutToTs: number): Promise<void> {
+    const existing = await this.sync_coverage.get(accountId);
+    if (existing === undefined) return;
+    const intervals = subtractInterval(existing.intervals, cutFromTs, cutToTs);
+    if (intervals.length === 0) {
+      await this.sync_coverage.delete(accountId);
+      return;
+    }
+    await this.sync_coverage.put({ ...existing, intervals });
+  }
   async purgeByFilter(filter: PurgeFilter): Promise<PurgeResult> {
     const beforeTs = filter.beforeTs;
     const ruleIds = filter.ruleIds;
@@ -755,7 +955,8 @@ export class CleverInboxStore extends Dexie {
       return { deletedEmails: 0, deletedItems: 0 };
     }
     const isBefore = (ts: number): boolean => beforeTs === undefined || ts < beforeTs;
-    return this.transaction("rw", [this.emails, this.items, this.config, this.event_chains, this.event_nodes, this.email_translations], async () => {
+    const removedForCoverage: Array<{ accountId: string; receivedAt: number }> = [];
+    const result = await this.transaction("rw", [this.emails, this.items, this.config, this.event_chains, this.event_nodes, this.email_translations], async () => {
       let deletedEmails = 0;
       let deletedItems = 0;
       const deletedEmailIdSet = new Set<string>();
@@ -764,6 +965,7 @@ export class CleverInboxStore extends Dexie {
           if (onlyIgnored && !email.isIgnored) continue;
           if (!isBefore(email.receivedAt)) continue;
           deletedItems += await this.items.where("emailId").equals(email.id).delete();
+          removedForCoverage.push({ accountId: email.accountId, receivedAt: email.receivedAt });
           await this.emails.delete(email.id);
           deletedEmailIdSet.add(email.id);
           deletedEmails += 1;
@@ -806,6 +1008,7 @@ export class CleverInboxStore extends Dexie {
           const email = emailMap.get(emailId);
           if (!email || !isBefore(email.receivedAt)) continue;
           if (onlyIgnored && !email.isIgnored) continue;
+          removedForCoverage.push({ accountId: email.accountId, receivedAt: email.receivedAt });
           await this.emails.delete(emailId);
           deletedEmailIdSet.add(emailId);
           deletedEmails += 1;
@@ -815,6 +1018,22 @@ export class CleverInboxStore extends Dexie {
       await this.deleteEmailTranslationsForEmails([...deletedEmailIdSet]);
       return { deletedEmails, deletedItems };
     });
+    if (removedForCoverage.length > 0) {
+      const rangeByAccount = new Map<string, { min: number; max: number }>();
+      for (const entry of removedForCoverage) {
+        const existing = rangeByAccount.get(entry.accountId);
+        if (existing === undefined) {
+          rangeByAccount.set(entry.accountId, { min: entry.receivedAt, max: entry.receivedAt });
+        } else {
+          if (entry.receivedAt < existing.min) existing.min = entry.receivedAt;
+          if (entry.receivedAt > existing.max) existing.max = entry.receivedAt;
+        }
+      }
+      for (const [accountId, range] of rangeByAccount) {
+        await this.carveOutSyncCoverage(accountId, Math.max(0, range.min - 1), range.max + 1);
+      }
+    }
+    return result;
   }
   async putCheckpoint(record: GlobalCheckpointRecord): Promise<GlobalCheckpointRecord> {
     await this.checkpoints.put(record);

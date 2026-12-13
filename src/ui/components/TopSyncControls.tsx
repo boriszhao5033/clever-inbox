@@ -67,14 +67,23 @@ export function TopSyncControls({ locale, onOpenScope }: TopSyncControlsProps) {
   const isFinalizing = activeFinalizingStage !== null;
   const finalizingLabelKey = finalizingStageKey(activeFinalizingStage);
 
+  const syncTotal = Math.max(jobState.total, jobState.fetchTotal ?? 0);
+  const progressFallback = jobState.processed ?? jobState.completed;
+  const syncFetched = Math.min(syncTotal, jobState.fetchedCount ?? progressFallback);
+  const syncCleaned = Math.min(syncTotal, jobState.cleanedCount ?? progressFallback);
+
   if (jobState.running && jobState.jobKind === "sync") {
+    const liveLabel = isFinalizing && finalizingLabelKey !== null
+      ? uiT(locale, finalizingLabelKey)
+      : syncTotal > 0
+        ? uiT(locale, "status.syncingProgress", { fetched: syncFetched, total: syncTotal, cleaned: syncCleaned })
+        : uiT(locale, "status.scanningMailboxes");
     return (
       <>
         <GlobalRefreshButton locale={locale} />
-        <span className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
+        <span data-testid="top-sync-live-progress" className="flex items-center gap-1 text-[11px] text-[var(--ci-text-secondary)]">
           <Loader size={12} className="animate-spin" />
-          <span className="hidden sm:inline">{isFinalizing && finalizingLabelKey !== null ? uiT(locale, finalizingLabelKey) : uiT(locale, jobState.phaseKey)}</span>
-          <span className="tabular-nums text-[var(--ci-text-muted)]">{uiT(locale, "status.progress", { completed: jobState.completed, total: jobState.total })}</span>
+          <span className="hidden max-w-[320px] truncate tabular-nums sm:inline">{liveLabel}</span>
         </span>
         <button type="button" disabled={isFinalizing} onClick={() => stopActiveJob()} className={stopButtonClass}>
           <CircleStop size={12} />

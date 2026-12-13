@@ -226,8 +226,9 @@ async function forceReprocessEmailsBody(
         markFailed(id, uiT(uiLocale, "status.reasonIncomplete"));
         continue;
       }
-      const previousItems = await store.items.where("emailId").equals(id).toArray();
-      const backup: ReprocessBackup = { email, items: previousItems.filter(isUsableItem) };
+      const priorItems = await store.items.where("emailId").equals(id).toArray();
+      const hadRadarAck = email.radarAcknowledged === true || priorItems.some((item) => item.radarAcknowledged === true);
+      const backup: ReprocessBackup = { email, items: priorItems.filter(isUsableItem) };
       const decision = evaluateIgnoreGate(email, ignoreCtx, { allowSingleManualReprocess: opts?.singleManual === true });
       if (decision.reason === "blocked_sender" && !single) {
         if (!(await shouldSkipWrite(id))) {
@@ -275,7 +276,10 @@ async function forceReprocessEmailsBody(
       }
       if (await shouldSkipWrite(id)) continue;
       await store.saveEmailItems(id, []);
-      await store.emails.put(resetEmailForReprocess(email, clean));
+      await store.emails.put({
+        ...resetEmailForReprocess(email, clean),
+        ...(hadRadarAck ? { radarAcknowledged: true } : {}),
+      });
       prepared.push({ id, backup });
     }
 

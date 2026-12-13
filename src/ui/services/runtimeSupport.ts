@@ -117,13 +117,54 @@ export function collectAvailableAccounts(
   const merged = new Map<string, MailAccountInfo>();
   for (const account of accounts) {
     if (account.id.length === 0) continue;
-    merged.set(account.id, { id: account.id, name: account.name || account.id });
+    merged.set(account.id, {
+      id: account.id,
+      name: account.name || account.id,
+      ...(account.type !== undefined ? { type: account.type } : {}),
+    });
   }
   for (const email of emails) {
     if (email.accountId.length === 0 || merged.has(email.accountId)) continue;
     merged.set(email.accountId, { id: email.accountId, name: email.accountName || email.accountId });
   }
   return [...merged.values()];
+}
+
+const PSEUDO_LOCAL_LABELS: ReadonlySet<string> = new Set([
+  "local folders", "\u672c\u5730\u6587\u4ef6\u5939", "local_folders", "local-folders",
+]);
+
+export function isPseudoLocalAccount(account: Pick<MailAccountInfo, "id" | "name" | "type">): boolean {
+  const type = (account.type ?? "").trim().toLowerCase();
+  if (type === "none" || type === "local") return true;
+  const name = account.name.trim().toLowerCase();
+  const id = account.id.trim().toLowerCase();
+  return PSEUDO_LOCAL_LABELS.has(name) || PSEUDO_LOCAL_LABELS.has(id);
+}
+
+export interface JobSnapshot {
+  completed: number;
+  total: number;
+  fetchedCount?: number;
+  fetchTotal?: number;
+  cleanedCount?: number;
+}
+
+export function progressToSnapshot(prev: JobSnapshot, progress: SyncProgressEvent): JobSnapshot {
+  const fetchedCount = progress.fetchedCount ?? prev.fetchedCount;
+  const fetchTotal = progress.fetchTotal ?? prev.fetchTotal;
+  const advanceCleaned = progress.cleanedCount !== undefined
+    || progress.phase === "tier1"
+    || progress.phase === "tier2"
+    || progress.phase === "cleaning";
+  const cleanedCount = advanceCleaned ? (progress.cleanedCount ?? progress.completed) : prev.cleanedCount;
+  return {
+    completed: progress.completed,
+    total: progress.total,
+    ...(fetchedCount !== undefined ? { fetchedCount } : {}),
+    ...(fetchTotal !== undefined ? { fetchTotal } : {}),
+    ...(cleanedCount !== undefined ? { cleanedCount } : {}),
+  };
 }
 
 let llmAttemptCount = 0;

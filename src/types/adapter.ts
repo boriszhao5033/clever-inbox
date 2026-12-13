@@ -20,6 +20,7 @@ export interface LargeImage {
 export interface MailAccountInfo {
   id: string;
   name: string;
+  type?: string;
 }
 
 export interface EmailMeta {
@@ -69,6 +70,7 @@ export interface RawEmail extends EmailMeta {
   autoSubmitted?: boolean;
   threadRootKey?: string;
   dehydratedHash?: string;
+  needsBodyRefetch?: boolean;
 }
 
 export interface MailAdapter {

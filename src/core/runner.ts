@@ -1,4 +1,4 @@
-import type { MailAdapter } from "../types/adapter";
+import type { MailAdapter, RawEmail } from "../types/adapter";
 import type { ModelSlotConfig, Rule, RulesConfig, SlotName } from "../types/config";
 import type { EventNodeSource, ExtractedItem, GenerateReportParams, StoredEmail, StoredReport, SyncProgressEvent } from "../types/email";
 import type { LocaleCode } from "../types/i18n";
@@ -42,6 +42,9 @@ const CONCURRENCY = 3;
 const FIRST_WINDOW_SIZE = 24;
 const STEADY_WINDOW_SIZE = 320;
 const PREFETCH_CONCURRENCY = 20;
+const PER_ACCOUNT_PREFETCH_CONCURRENCY = 5;
+const GLOBAL_PREFETCH_CONCURRENCY = 8;
+const FETCH_MICRO_BATCH_SIZE = 12;
 const WRITE_BEHIND_COMMIT_BATCH = 32;
 const FATAL_AUTH_STATUSES = new Set([401, 402, 403]);
 const STAGE2_FLUSH_DEBOUNCE_MS = 350;
@@ -94,8 +97,10 @@ function isAtomicEvent(value: unknown): value is Tier1AtomicEvent {
   return typeof record["temp_title"] === "string" && typeof record["excerpt"] === "string" && typeof record["importance_score"] === "number";
 }
 function makeItem(email: StoredEmail, batchId: string, suffix: string, patch: Partial<ExtractedItem>): ExtractedItem {
-  return { id: `${email.id}::${suffix}`, emailId: email.id, ruleId: null, syncBatchId: batchId, receivedAt: email.receivedAt,
+  const item: ExtractedItem = { id: `${email.id}::${suffix}`, emailId: email.id, ruleId: null, syncBatchId: batchId, receivedAt: email.receivedAt,
     title: email.subject, summary: "", reason: "", importanceScore: 5, fields: {}, verifyMap: {}, isIgnored: false, ext: {}, ...patch };
+  if (email.radarAcknowledged === true) item.radarAcknowledged = true;
+  return item;
 }
 function signatureExt(ctx: RunContext): Record<string, unknown> {
   const ext: Record<string, unknown> = {};
@@ -162,6 +167,48 @@ async function runPoolWithLimit<T>(
     }
   });
   await Promise.all(runners);
+}
+async function runAccountFairPool<T extends { accountId: string }>(
+  items: readonly T[],
+  perAccount: number,
+  globalLimit: number,
+  worker: (item: T) => Promise<void>,
+  shouldStop?: () => boolean,
+): Promise<void> {
+  if (items.length === 0) return;
+  const pending = items.slice();
+  const accountActive = new Map<string, number>();
+  const safePerAccount = Math.max(1, perAccount);
+  const safeGlobal = Math.max(1, globalLimit);
+  let active = 0;
+  let completed = 0;
+  await new Promise<void>((resolve) => {
+    const launch = (): void => {
+      while (!shouldStop?.() && active < safeGlobal && pending.length > 0) {
+        let pick = -1;
+        for (let index = 0; index < pending.length; index += 1) {
+          const candidate = pending[index];
+          if (candidate === undefined) continue;
+          if ((accountActive.get(candidate.accountId) ?? 0) < safePerAccount) { pick = index; break; }
+        }
+        if (pick < 0) break;
+        const item = pending[pick];
+        pending.splice(pick, 1);
+        if (item === undefined) continue;
+        active += 1;
+        accountActive.set(item.accountId, (accountActive.get(item.accountId) ?? 0) + 1);
+        void worker(item).catch(() => undefined).finally(() => {
+          active -= 1;
+          accountActive.set(item.accountId, (accountActive.get(item.accountId) ?? 1) - 1);
+          completed += 1;
+          if (completed >= items.length) { resolve(); return; }
+          launch();
+        });
+      }
+      if (active === 0 && (pending.length === 0 || shouldStop?.() === true)) resolve();
+    };
+    launch();
+  });
 }
 interface ActiveChainEntry { orgKey?: string; specificTokens: ReadonlySet<string>; }
 interface ActiveChainMatcher { emailIds: ReadonlySet<string>; entries: readonly ActiveChainEntry[]; }
@@ -1603,8 +1650,8 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
 
   if (opts?.scopedEmailIds !== undefined) {
     const scopedSet = new Set(opts.scopedEmailIds);
-    const resumable = (await store.emails.toArray())
-      .filter((email) => scopedSet.has(email.id)
+    const resumable = (await store.emails.bulkGet([...scopedSet]))
+      .filter((email): email is StoredEmail => email !== undefined
         && (email.status === "fetched" || email.status === "tier1_done")
         && !email.isIgnored && email.errorCode === undefined && !blockedIds.has(email.id))
       .map((email) => ({ ...email, syncBatchId: batchId }));
@@ -1617,9 +1664,8 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
   }
 
   const queued = new Map<string, StoredEmail>();
-  const interrupted = (await store.emails.toArray()).filter((email) =>
-    (email.status === "fetched" || email.status === "tier1_done") && !email.isIgnored && email.errorCode === undefined
-    && !blockedIds.has(email.id));
+  const interrupted = (await store.emails.where("status").anyOf(["fetched", "tier1_done"]).toArray())
+    .filter((email) => !email.isIgnored && email.errorCode === undefined && !blockedIds.has(email.id));
   const interruptedResumed = interrupted.map((email) => ({ ...email, syncBatchId: batchId }));
   if (interruptedResumed.length > 0) await store.emails.bulkPut(interruptedResumed);
   for (const resumed of interruptedResumed) queued.set(resumed.id, resumed);
@@ -1644,7 +1690,7 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
     for (const wave of waves) {
       if (ingestStopped()) { abortedMidIngest = true; break; }
       const waveEmails: StoredEmail[] = [];
-      await runPoolWithLimit(wave, PREFETCH_CONCURRENCY, async (meta) => {
+      await runAccountFairPool(wave, PER_ACCOUNT_PREFETCH_CONCURRENCY, GLOBAL_PREFETCH_CONCURRENCY, async (meta) => {
         if (ingestStopped()) { abortedMidIngest = true; return; }
         const emailId = await computeEmailId(meta);
         if (blockedIds.has(emailId)) return;
@@ -1659,22 +1705,41 @@ async function runQueue(ctx: RunContext, emails: readonly StoredEmail[], opts?: 
           waveEmails.push(resumed); queued.set(resumed.id, resumed);
           return;
         }
+        let raw: RawEmail | null = null;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try { raw = await adapter.getRaw(meta.platformMessageId ?? meta.id); break; }
+          catch (error) {
+            if (isAbortLike(error)) { abortedMidIngest = true; return; }
+            if (isFatalError(error)) throw error;
+            if (attempt === 1) {
+              const detail = error instanceof Error ? error.message : String(error);
+              console.warn("[CleverInbox] skipping unreadable email after retry:", emailId, detail);
+              return;
+            }
+          }
+        }
+        if (raw === null) return;
         try {
-          const raw = await adapter.getRaw(meta.platformMessageId ?? meta.id);
           const cleaned = cleanEmail(raw, { blockedSenders: config.global.blocked_senders });
           const stored: StoredEmail = { ...meta, id: emailId, cleanMarkdown: cleaned.cleanMarkdown, rawPlainText: cleaned.rawPlainText,
             linkMap: cleaned.linkMap, attachments: cleaned.attachments, inlineImageCount: raw.inlineImageCount, largeImages: raw.largeImages,
             specialType: cleaned.specialType, otpCode: cleaned.otpCode, otpSentence: cleaned.otpSentence,
             status: "fetched", syncBatchId: batchId, isIgnored: cleaned.isBlockedSender,
             inReplyTo: cleaned.inReplyTo, references: cleaned.references, listUnsubscribe: cleaned.listUnsubscribe,
-            autoSubmitted: cleaned.autoSubmitted, threadRootKey: cleaned.threadRootKey };
+            autoSubmitted: cleaned.autoSubmitted, threadRootKey: cleaned.threadRootKey,
+            ...(raw.needsBodyRefetch === true ? { needsBodyRefetch: true } : {}) };
           waveEmails.push(stored); queued.set(stored.id, stored);
         } catch (error) {
-          if (isAbortLike(error)) { abortedMidIngest = true; return; }
-          throw error;
+          if (isAbortLike(error) || isFatalError(error)) throw error;
+          const detail = error instanceof Error ? error.message : String(error);
+          console.warn("[CleverInbox] skipping malformed email:", emailId, detail);
         }
       }, ingestStopped);
-      if (waveEmails.length > 0 && !abortedMidIngest && getRunEpoch() === expectedEpoch) await store.emails.bulkPut(waveEmails);
+      if (waveEmails.length > 0 && !abortedMidIngest && getRunEpoch() === expectedEpoch) {
+        for (let offset = 0; offset < waveEmails.length; offset += FETCH_MICRO_BATCH_SIZE) {
+          await store.emails.bulkPut(waveEmails.slice(offset, offset + FETCH_MICRO_BATCH_SIZE));
+        }
+      }
       if (abortedMidIngest) { cursor = waveOffset - wave.length; break; }
     }
   }

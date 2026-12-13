@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Clever Inbox (鏅轰欢绠?",
-  "version": "1.0.5",
+  "name": "Clever Inbox",
+  "short_name": "Clever Inbox",
+  "version": "1.0.6",
   "description": "Local-first, schema-driven BYOK AI email intelligence engine for Thunderbird.",
   "browser_specific_settings": {
     "gecko": {
@@ -27,6 +28,6 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Clever Inbox (鏅轰欢绠?"
+    "default_title": "Clever Inbox"
   }
 }

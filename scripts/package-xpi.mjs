@@ -52,6 +52,17 @@ function validateManifest(manifest) {
     fail("dist/manifest.json background.scripts must include background.js");
   }
   if (background?.type !== "module") fail("dist/manifest.json background.type must be module");
+  const visibleAscii = /^[\x20-\x7E]+$/;
+  for (const [label, value] of [
+    ["name", manifest.name],
+    ["short_name", manifest.short_name],
+    ["description", manifest.description],
+    ["action.default_title", manifest.action?.default_title],
+  ]) {
+    if (typeof value !== "string" || !visibleAscii.test(value)) {
+      fail(`dist/manifest.json ${label} must be non-empty visible ASCII`);
+    }
+  }
 }
 
 function main() {

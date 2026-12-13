@@ -2,6 +2,7 @@ import {
   baseContentType, blobToDataUrl, normalizeCid,
   type TbAttachmentInfo, type TbInlineTextPart, type TbMimePart,
 } from "./thunderbirdMime";
+import type { SyncTimeInterval } from "../core/store";
 
 export interface TbFolder {
   id?: string | null;
@@ -14,6 +15,7 @@ export interface TbFolder {
 export interface TbAccount {
   id?: string | null;
   name?: string | null;
+  type?: string | null;
   folders?: (TbFolder | null)[] | null;
   rootFolder?: TbFolder | null;
 }
@@ -41,6 +43,7 @@ export interface TbGetFullOptions {
 export interface TbMessageQuery {
   folderId?: string;
   fromDate?: Date;
+  toDate?: Date;
   headerMessageId?: string;
 }
 
@@ -74,12 +77,90 @@ export interface ThunderbirdAdapterOptions {
   hasLocalEmail?: (emailId: string) => Promise<boolean> | boolean;
   getAbortSignal?: () => AbortSignal | undefined;
   shouldRefetchIncompleteEmail?: (emailId: string) => Promise<boolean> | boolean;
+  timeouts?: Partial<ThunderbirdWebExtTimeouts>;
+  getUncoveredWindows?: (
+    accountId: string,
+    effectiveFromTs: number,
+    nowTs: number,
+  ) => Promise<readonly SyncTimeInterval[]> | readonly SyncTimeInterval[];
+  onFolderScanWarning?: (info: { accountId: string; folderName: string; reason: string }) => void;
+}
+
+export interface ThunderbirdWebExtTimeouts {
+  readonly queryListMs: number;
+  readonly getHeaderMs: number;
+  readonly listPartsMs: number;
+  readonly getFullMs: number;
+}
+
+export const THUNDERBIRD_WEBEXT_TIMEOUTS: ThunderbirdWebExtTimeouts = Object.freeze({
+  queryListMs: 10_000,
+  getHeaderMs: 5_000,
+  listPartsMs: 4_000,
+  getFullMs: 10_000,
+});
+
+export class WebExtTimeoutError extends Error {
+  readonly label: string;
+  readonly timeoutMs: number;
+  constructor(label: string, timeoutMs: number) {
+    super(`WebExtension call "${label}" timed out after ${timeoutMs}ms`);
+    this.name = "WebExtTimeoutError";
+    this.label = label;
+    this.timeoutMs = timeoutMs;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export function isWebExtTimeoutError(error: unknown): error is WebExtTimeoutError {
+  return error instanceof WebExtTimeoutError;
+}
+
+export function abortError(): Error {
+  if (typeof DOMException !== "undefined") return new DOMException("The operation was aborted.", "AbortError");
+  return Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
 }
 
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted !== true) return;
-  if (typeof DOMException !== "undefined") throw new DOMException("The operation was aborted.", "AbortError");
-  throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+  throw abortError();
+}
+
+export async function raceWebExtCall<T>(
+  promiseOrFactory: Promise<T> | (() => Promise<T>),
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  label: string,
+): Promise<T> {
+  throwIfAborted(signal);
+  const pending = typeof promiseOrFactory === "function" ? promiseOrFactory() : promiseOrFactory;
+  void pending.then(() => undefined, () => undefined);
+  const cappedTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.max(1, Math.floor(timeoutMs)) : 1;
+  return await new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: () => void = () => undefined;
+    const cleanup = (): void => {
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      if (signal !== undefined) signal.removeEventListener("abort", onAbort);
+    };
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      action();
+    };
+    onAbort = (): void => { finish(() => reject(abortError())); };
+    timer = setTimeout(() => { finish(() => reject(new WebExtTimeoutError(label, cappedTimeout))); }, cappedTimeout);
+    if (signal !== undefined) {
+      if (signal.aborted) { finish(() => reject(abortError())); return; }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    pending.then(
+      (value) => { finish(() => resolve(value)); },
+      (error) => { finish(() => reject(error)); },
+    );
+  });
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -147,11 +228,17 @@ async function safeList<T>(
   call: ((messageId: number) => Promise<(T | null)[] | null>) | undefined,
   messageId: number,
   signal: AbortSignal | undefined,
+  label: string,
 ): Promise<readonly T[]> {
   throwIfAborted(signal);
   if (call === undefined) return [];
   try {
-    return asArray(await call(messageId));
+    return asArray(await raceWebExtCall(
+      () => call(messageId),
+      THUNDERBIRD_WEBEXT_TIMEOUTS.listPartsMs,
+      signal,
+      label,
+    ));
   } catch (error) {
     throwIfAborted(signal);
     if (isAbortError(error)) throw error;
@@ -165,7 +252,7 @@ export function safeListAttachments(
   signal: AbortSignal | undefined,
 ): Promise<readonly TbAttachmentInfo[]> {
   const fn = messenger.messages.listAttachments;
-  return safeList(fn === undefined ? undefined : (id) => fn(id), messageId, signal);
+  return safeList(fn === undefined ? undefined : (id) => fn(id), messageId, signal, "messages.listAttachments");
 }
 
 export function safeListInlineTextParts(
@@ -174,7 +261,7 @@ export function safeListInlineTextParts(
   signal: AbortSignal | undefined,
 ): Promise<readonly TbInlineTextPart[]> {
   const fn = messenger.messages.listInlineTextParts;
-  return safeList(fn === undefined ? undefined : (id) => fn(id), messageId, signal);
+  return safeList(fn === undefined ? undefined : (id) => fn(id), messageId, signal, "messages.listInlineTextParts");
 }
 
 export async function fillInlineAttachmentData(
@@ -193,7 +280,12 @@ export async function fillInlineAttachmentData(
     const type = baseContentType(info.contentType);
     if (cid.length === 0 || partName.length === 0 || cidMap[cid] !== undefined || !type.startsWith("image/")) continue;
     try {
-      const blob = await getFile(messageId, partName);
+      const blob = await raceWebExtCall(
+        () => getFile(messageId, partName),
+        THUNDERBIRD_WEBEXT_TIMEOUTS.listPartsMs,
+        signal,
+        "messages.getAttachmentFile",
+      );
       throwIfAborted(signal);
       if (blob === null) continue;
       const url = await blobToDataUrl(blob, type);

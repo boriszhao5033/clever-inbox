@@ -778,6 +778,10 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
   if (await shouldAbortOrSkipWrite(ctx, email.id)) return ctx.signal.aborted ? "aborted" : "skipped";
   const backupEmail = latest;
   const backupItems = await ctx.store.items.where("emailId").equals(email.id).toArray();
+  const wasRadarAck = backupEmail.radarAcknowledged === true || backupItems.some((item) => item.radarAcknowledged === true);
+  if (wasRadarAck && backupEmail.radarAcknowledged !== true) {
+    await ctx.store.emails.put({ ...backupEmail, radarAcknowledged: true });
+  }
   const wasLocked = ctx.overwriteManualLocks && (
     itemsManuallyLocked(backupItems) || getEmailOverride(email.id)?.user_locked === true
   );
@@ -817,6 +821,16 @@ async function repairFullEmail(ctx: RepairContext, email: StoredEmail): Promise<
   if (after.status !== "tier2_done" || after.errorCode !== undefined) {
     await restoreEmailBackup(ctx, email.id, backupEmail, backupItems);
     return "failed";
+  }
+  if (wasRadarAck) {
+    const repairedItems = await ctx.store.items.where("emailId").equals(email.id).toArray();
+    if (repairedItems.some((item) => item.radarAcknowledged !== true)) {
+      await ctx.store.items.bulkPut(repairedItems.map((item) => ({ ...item, radarAcknowledged: true })));
+    }
+    const restored = await ctx.store.emails.get(email.id);
+    if (restored !== undefined && restored.radarAcknowledged !== true) {
+      await ctx.store.emails.put({ ...restored, radarAcknowledged: true });
+    }
   }
   if (!concurrentlyLocked(ctx, email.id)) await releaseManualLockIfNeeded(ctx, email.id, wasLocked);
   refreshActiveJobWatchdog();
