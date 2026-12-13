@@ -6,6 +6,8 @@ const ROOT = process.cwd();
 const DIST = join(ROOT, "dist");
 const PACKAGE_JSON = join(ROOT, "package.json");
 const REQUIRED_ENTRIES = ["manifest.json", "background.js", "dashboard.html", "dashboard.js"];
+const SELF_HOSTED_UPDATE_URL = "https://clever-inbox.mymemosync.com/downloads/updates.json";
+const VALID_CHANNELS = ["selfhosted", "atn"];
 const DOS_TIME = 0;
 const DOS_DATE = ((2026 - 1980) << 9) | (1 << 5) | 1;
 
@@ -21,6 +23,20 @@ const CRC_TABLE = (() => {
 
 function fail(message) {
   throw new Error(`package-xpi: ${message}`);
+}
+
+function parseChannel(argv) {
+  let channel = "selfhosted";
+  for (const arg of argv) {
+    if (!arg.startsWith("--channel")) continue;
+    const separator = arg.indexOf("=");
+    const value = separator >= 0 ? arg.slice(separator + 1) : "";
+    if (!VALID_CHANNELS.includes(value)) {
+      fail(`unsupported --channel value "${value}"; expected "selfhosted" or "atn"`);
+    }
+    channel = value;
+  }
+  return channel;
 }
 
 function crc32(buffer) {
@@ -42,11 +58,14 @@ function collectFiles(dir, base) {
   return files;
 }
 
-function validateManifest(manifest) {
+function validateManifest(manifest, channel) {
   if (manifest.manifest_version !== 3) fail("dist/manifest.json manifest_version must be 3");
   const gecko = manifest.browser_specific_settings?.gecko;
   if (gecko?.id !== "clever-inbox@local.extension") fail("dist/manifest.json gecko.id is invalid");
   if (gecko?.strict_min_version !== "128.0") fail("dist/manifest.json strict_min_version is invalid");
+  if (channel === "selfhosted" && gecko?.update_url !== SELF_HOSTED_UPDATE_URL) {
+    fail(`dist/manifest.json gecko.update_url must be ${SELF_HOSTED_UPDATE_URL} for the selfhosted channel`);
+  }
   const background = manifest.background;
   if (!Array.isArray(background?.scripts) || !background.scripts.includes("background.js")) {
     fail("dist/manifest.json background.scripts must include background.js");
@@ -66,6 +85,7 @@ function validateManifest(manifest) {
 }
 
 function main() {
+  const channel = parseChannel(process.argv.slice(2));
   if (!existsSync(DIST) || !statSync(DIST).isDirectory()) {
     fail("dist/ directory is missing; run npm run build first");
   }
@@ -75,13 +95,24 @@ function main() {
   for (const required of REQUIRED_ENTRIES) {
     if (!fileNames.includes(required)) fail(`dist/ is missing ${required}`);
   }
-  validateManifest(JSON.parse(readFileSync(join(DIST, "manifest.json"), "utf8")));
+  const manifest = JSON.parse(readFileSync(join(DIST, "manifest.json"), "utf8"));
+  validateManifest(manifest, channel);
+
+  let manifestOverride = null;
+  if (channel === "atn") {
+    const packaged = JSON.parse(JSON.stringify(manifest));
+    delete packaged.browser_specific_settings.gecko.update_url;
+    manifestOverride = Buffer.from(JSON.stringify(packaged, null, 2) + "\n", "utf8");
+  }
 
   const localParts = [];
   const centralParts = [];
   let offset = 0;
   for (const name of fileNames) {
-    const data = readFileSync(join(DIST, ...name.split("/")));
+    const source = name === "manifest.json" && manifestOverride !== null
+      ? manifestOverride
+      : readFileSync(join(DIST, ...name.split("/")));
+    const data = source;
     const compressed = deflateRawSync(data);
     const crc = crc32(data);
     const nameBytes = Buffer.from(name, "utf8");
@@ -135,10 +166,12 @@ function main() {
   eocd.writeUInt16LE(0, 20);
 
   const archive = Buffer.concat([...localParts, ...centralParts, eocd]);
-  const outputName = `clever-inbox-v${version}.xpi`;
+  const suffix = channel === "atn" ? "-atn" : "";
+  const outputName = `clever-inbox-v${version}${suffix}.xpi`;
   const outputPath = join(ROOT, outputName);
   writeFileSync(outputPath, archive);
   console.log(`Wrote ${outputName}`);
+  console.log(`Channel: ${channel}`);
   console.log(`Entries: ${fileNames.length}`);
   console.log(`Bytes: ${archive.length}`);
 }

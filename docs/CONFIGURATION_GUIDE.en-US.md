@@ -2,7 +2,7 @@
 
 [English](./CONFIGURATION_GUIDE.en-US.md) | [简体中文](./CONFIGURATION_GUIDE.zh-CN.md) | [Portal Home](../README.md) | [Install Guide](./INSTALL_GUIDE.en-US.md) | [User Manual](../src/docs/MANUAL.en-US.md) | [Architecture & Maintenance](./ARCHITECTURE_AND_MAINTENANCE.en-US.md) | [AI Interface Spec](./AI_INTERFACE_SPEC.md)
 
-> Applies to **v1.0.7**. This guide mirrors the real Settings UI labels and takes you from first-run to fine-tuning in about 10 minutes. The appendices cover everything you need to connect Thunderbird mail accounts and apply for a DeepSeek key.
+> Applies to **v1.1.0**. This guide mirrors the real Settings UI labels and takes you from first-run to fine-tuning in about 10 minutes. The appendices cover everything you need to connect Thunderbird mail accounts and apply for a DeepSeek key.
 
 ## 1. First-Run Wizard in 4 Steps
 
@@ -32,6 +32,8 @@ Click **“Add a key”**, then fill in a **“Display name”** (e.g. “Work a
 - Click **“Download Blank Key Template”** to get `clever-inbox.keys.json`.
 - Fill in the Base URL, key, and model for each slot offline in any text editor.
 - **Drag the completed file into the import area, or click to choose**. Keys stay on this device.
+
+> You can also open the `100% browser-local DeepSeek key configuration file generator` on the official portal at https://clever-inbox.mymemosync.com to download a ready-to-import `clever-inbox.keys.json` in one click; the open-source code is at https://github.com/Boriszhao5033/clever-inbox.
 
 ### 2.4 Optional batch acceleration pool
 

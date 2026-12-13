@@ -4,6 +4,7 @@ coverage/
 .env
 .env.*
 *.log
+.build.lock
 .DS_Store
 *.xpi
 
@@ -13,3 +14,4 @@ coverage/
 *.local.json
 playwright-report/
 test-results/
+site-dist/

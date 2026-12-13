@@ -513,6 +513,10 @@ export class CleverInboxStore extends Dexie {
   async listNamedKeys(): Promise<NamedKeySummary[]> {
     return listNamedKeysImpl(this);
   }
+
+  async listSlotBindings(): Promise<SlotBinding[]> {
+    return this.slot_bindings.toArray();
+  }
   async saveNamedKey(input: SaveNamedKeyInput): Promise<NamedKeySummary> {
     return saveNamedKeyImpl(this, input);
   }

@@ -2,7 +2,7 @@
 
 [English](./INSTALL_GUIDE.en-US.md) | [简体中文](./INSTALL_GUIDE.zh-CN.md) | [Portal Home](../README.md) | [Configuration Guide](./CONFIGURATION_GUIDE.en-US.md) | [User Manual](../src/docs/MANUAL.en-US.md) | [Architecture & Maintenance](./ARCHITECTURE_AND_MAINTENANCE.en-US.md) | [AI Interface Spec](./AI_INTERFACE_SPEC.md)
 
-> Applies to **v1.0.7** · Package: **`clever-inbox-v1.0.7.xpi`**. This guide is written for end users and IT administrators: install, verify permissions, upgrade without data loss, migrate, and test in isolation.
+> Applies to **v1.1.0** · Package: **`clever-inbox-v1.1.0.xpi`**. This guide is written for end users and IT administrators: install, verify permissions, upgrade without data loss, migrate, and test in isolation.
 
 ## 1. Requirements
 
@@ -19,13 +19,13 @@ Clever Inbox runs as a Manifest V3 extension and keeps all data on your machine.
 
 ### 2.1 Get the release package
 
-Download `clever-inbox-v1.0.7.xpi` from the project release page. If you are a developer or need to build it yourself, run the following in the source root:
+Download the latest build from the official website at https://clever-inbox.mymemosync.com (direct package link: https://clever-inbox.mymemosync.com/downloads/clever-inbox-v1.1.0.xpi) or from [GitHub Releases](https://github.com/Boriszhao5033/clever-inbox/releases) as `clever-inbox-v1.1.0.xpi`. If you are a developer or need to build it yourself, run the following in the source root:
 
 ```bash
 npm run build && npm run package:xpi
 ```
 
-This writes a zero-dev-residue `clever-inbox-v1.0.7.xpi` to the project root.
+This writes a zero-dev-residue `clever-inbox-v1.1.0.xpi` to the project root.
 
 ### 2.2 Install in Thunderbird
 
@@ -34,7 +34,7 @@ This writes a zero-dev-residue `clever-inbox-v1.0.7.xpi` to the project root.
    - Or use the top-right menu `≡ → Add-ons and Themes`.
 2. In the top-right of the Add-ons and Themes page, click the **gear icon ⚙️**.
 3. Choose **“Install Add-on From File…”**.
-4. Select `clever-inbox-v1.0.7.xpi` in the file picker.
+4. Select `clever-inbox-v1.1.0.xpi` in the file picker.
 5. Review the permission prompt, then click **“Add”**.
 
 ### 2.3 Pin a toolbar shortcut
@@ -85,6 +85,8 @@ Reason: Clever Inbox uses the fixed extension identifier `gecko.id: "clever-inbo
 
 If you click “Remove” first, the browser engine automatically clears the extension’s local IndexedDB storage, losing historical mail, extraction results, event chains, and configuration.
 
+> In addition, the standard v1.1.0 build now ships a self-hosted auto-update manifest (https://clever-inbox.mymemosync.com/downloads/updates.json). After new versions are published, Thunderbird detects them and upgrades smoothly and silently, so you no longer need to download and reinstall the package by hand.
+
 ### 4.2 Multi-machine backup and migration
 
 Before upgrading or switching computers, export a secret-free configuration checkpoint:
@@ -92,7 +94,7 @@ Before upgrading or switching computers, export a secret-free configuration chec
 - Route one: `Settings → Cleaning & Briefing Instructions → Global Configuration Checkpoints`, then click **“Export current config”**.
 - Route two: `Data Center → Workspace Configuration Backup & Migration`, then click **“Export workspace configuration (.json)”**.
 
-On the new device: install `clever-inbox-v1.0.7.xpi` → enter your API key → import the `.json` checkpoint. All rules, three-stage instructions, memory notes, tracked projects, and locked modifications are restored. Key material is stripped automatically, so the file is safe to share.
+On the new device: install `clever-inbox-v1.1.0.xpi` → enter your API key → import the `.json` checkpoint. All rules, three-stage instructions, memory notes, tracked projects, and locked modifications are restored. Key material is stripped automatically, so the file is safe to share.
 
 ### 4.3 Full uninstall and isolated Profile testing
 

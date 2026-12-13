@@ -970,14 +970,14 @@ interface ManifestShape {
 }
 
 describe("Phase 5.20 pure English ASCII manifest", () => {
-  it("keeps the public manifest English ASCII branded and versioned 1.0.7", () => {
+  it("keeps the public manifest English ASCII branded and versioned 1.1.0", () => {
     const manifestPath = join(process.cwd(), "public", "manifest.json");
     expect(existsSync(manifestPath)).toBe(true);
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as ManifestShape;
     expect(manifest.name).toBe("Clever Inbox");
     expect(manifest.short_name).toBe("Clever Inbox");
     expect(manifest.action.default_title).toBe("Clever Inbox");
-    expect(manifest.version).toBe("1.0.7");
+    expect(manifest.version).toBe("1.1.0");
     for (const value of [manifest.name, manifest.short_name, manifest.description, manifest.action.default_title]) {
       expect(value).toMatch(/^[\x20-\x7E]+$/);
     }

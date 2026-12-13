@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches package and manifest versions
+        id: meta
+        run: |
+          node --input-type=module -e '
+          import { appendFileSync, readFileSync } from "node:fs";
+          const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+          const manifest = JSON.parse(readFileSync("public/manifest.json", "utf8"));
+          const tag = process.env.GITHUB_REF_NAME || "";
+          const expectedTag = "v" + pkg.version;
+          if (tag !== expectedTag) {
+            console.error("Tag " + tag + " does not match expected " + expectedTag);
+            process.exit(1);
+          }
+          if (pkg.version !== manifest.version) {
+            console.error("package.json version " + pkg.version + " does not match public/manifest.json version " + manifest.version);
+            process.exit(1);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, "version=" + pkg.version + "\n");
+          console.log("Release version " + pkg.version + " confirmed for tag " + tag);
+          '
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build extension bundle
+        run: NODE_ENV=production npm run build
+
+      - name: Package self-hosted XPI
+        run: node scripts/package-xpi.mjs
+
+      - name: Package ATN store XPI
+        run: node scripts/package-xpi.mjs --channel=atn
+
+      - name: Generate checksums
+        run: sha256sum clever-inbox-v*.xpi > SHA256SUMS.txt
+
+      - name: Generate bilingual release notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          cat > RELEASE_NOTES.md <<EOF
+          # Clever Inbox v${VERSION} / 智件箱 v${VERSION}
+
+          ## 简体中文
+
+          - 标准安装包：clever-inbox-v${VERSION}.xpi
+            内置自托管自动更新，推荐直接下载后覆盖安装到已启用的 Thunderbird 扩展上。
+          - 官方商店备用包：clever-inbox-v${VERSION}-atn.xpi
+            专供 Thunderbird 官方商店（ATN）渠道使用，不包含自托管更新地址。
+          - 官方网站：https://clever-inbox.mymemosync.com
+          - 安装向导：https://clever-inbox.mymemosync.com 网站内的安装向导提供分步指引。
+          - 纯本地密钥生成器：https://clever-inbox.mymemosync.com 的配置页面可直接在浏览器本地生成密钥，不上传任何数据。
+          - 校验文件：SHA256SUMS.txt 包含本次两个安装包的 SHA-256，可执行 sha256sum -c SHA256SUMS.txt 校验。
+
+          ## English
+
+          - Standard package: clever-inbox-v${VERSION}.xpi
+            Ships with the self-hosted automatic update channel and is the recommended download for over-the-top upgrades of an enabled Thunderbird add-on.
+          - Official add-on store fallback: clever-inbox-v${VERSION}-atn.xpi
+            Reserved for the Thunderbird official add-on store (ATN) channel and omits the self-hosted update URL.
+          - Official website: https://clever-inbox.mymemosync.com
+          - Installation guide: the in-site guide at https://clever-inbox.mymemosync.com walks through every step.
+          - Local-only key generator: the configuration page at https://clever-inbox.mymemosync.com generates keys entirely in your browser, and nothing is uploaded.
+          - Checksums: SHA256SUMS.txt lists the SHA-256 of both packages; verify with sha256sum -c SHA256SUMS.txt.
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Clever Inbox v${{ steps.meta.outputs.version }}"
+          body_path: RELEASE_NOTES.md
+          files: |
+            clever-inbox-v${{ steps.meta.outputs.version }}.xpi
+            clever-inbox-v${{ steps.meta.outputs.version }}-atn.xpi
+            SHA256SUMS.txt
+          fail_on_unmatched_files: true

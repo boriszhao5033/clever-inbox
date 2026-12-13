@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-theme-mode="auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clever Inbox 智件箱 · 本地优先的 Thunderbird AI 邮件治理工作台</title>
+    <meta
+      name="description"
+      content="Clever Inbox 智件箱：数据不上云、原邮件 100% 物理只读、自然语言 20 工具全可达的 Thunderbird 128+ AI 邮件治理工作台。"
+    />
+    <meta name="theme-color" content="#f6f8fc" id="ci-theme-color" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0e15'/%3E%3Cpath d='M32 10 52 22 32 34 12 22Z' fill='%2359a1ff'/%3E%3Cpath d='M12 22 32 34v20L12 42Z' fill='%231d7afc'/%3E%3Cpath d='M52 22 32 34v20l20-12Z' fill='%230f5bd6'/%3E%3C/svg%3E"
+    />
+    <script>
+      (function () {
+        var mode = "auto";
+        try {
+          var stored = localStorage.getItem("ci-site-theme");
+          if (stored === "auto" || stored === "light" || stored === "dark") mode = stored;
+        } catch (error) {
+          mode = "auto";
+        }
+        var prefersDark = false;
+        try {
+          prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        } catch (error) {
+          prefersDark = false;
+        }
+        var dark = mode === "dark" || (mode === "auto" && prefersDark);
+        var theme = dark ? "dark" : "light";
+        var root = document.documentElement;
+        root.setAttribute("data-theme", theme);
+        root.setAttribute("data-theme-mode", mode);
+        if (dark) root.classList.add("dark");
+        else root.classList.remove("dark");
+        root.style.colorScheme = theme;
+        root.style.backgroundColor = dark ? "#0a0e15" : "#f6f8fc";
+        var meta = document.getElementById("ci-theme-color");
+        if (meta) meta.setAttribute("content", dark ? "#0a0e15" : "#f6f8fc");
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

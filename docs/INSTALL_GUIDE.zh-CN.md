@@ -2,7 +2,7 @@
 
 [English](./INSTALL_GUIDE.en-US.md) | [简体中文](./INSTALL_GUIDE.zh-CN.md) | [门户首页](../README.zh-CN.md) | [配置指南](./CONFIGURATION_GUIDE.zh-CN.md) | [内置使用手册](../src/docs/MANUAL.zh-CN.md) | [架构与长期维护](./ARCHITECTURE_AND_MAINTENANCE.zh-CN.md) | [AI 接口规范](./AI_INTERFACE_SPEC.md)
 
-> 适用版本：**v1.0.7** · 安装包：**`clever-inbox-v1.0.7.xpi`**。本指南面向普通用户与 IT 管理员，逐步说明如何安装、验证权限、无损升级、迁移数据与隔离测试。
+> 适用版本：**v1.1.0** · 安装包：**`clever-inbox-v1.1.0.xpi`**。本指南面向普通用户与 IT 管理员，逐步说明如何安装、验证权限、无损升级、迁移数据与隔离测试。
 
 ## 1. 运行环境要求
 
@@ -19,13 +19,13 @@
 
 ### 2.1 获取发布包
 
-从项目的发布页获取 `clever-inbox-v1.0.7.xpi`。如果你是开发者或需要自行构建，可在源码根目录执行：
+从官方网站下载页 https://clever-inbox.mymemosync.com 获取最新版，安装包直链为 https://clever-inbox.mymemosync.com/downloads/clever-inbox-v1.1.0.xpi ，也可在 GitHub Releases（https://github.com/Boriszhao5033/clever-inbox/releases）下载 `clever-inbox-v1.1.0.xpi`。如果你是开发者或需要自行构建，可在源码根目录执行：
 
 ```bash
 npm run build && npm run package:xpi
 ```
 
-该命令会在项目根目录生成零开发残留的 `clever-inbox-v1.0.7.xpi`。
+该命令会在项目根目录生成零开发残留的 `clever-inbox-v1.1.0.xpi`。
 
 ### 2.2 在 Thunderbird 中安装
 
@@ -34,7 +34,7 @@ npm run build && npm run package:xpi
    - 也可点击右上角菜单 `≡ → 附加组件和主题`。
 2. 在「附加组件和主题」页面右上角，点击**齿轮图标 ⚙️**。
 3. 选择 **「从文件安装附加组件…」(Install Add-on From File…)**。
-4. 在文件选择框中选中 `clever-inbox-v1.0.7.xpi`。
+4. 在文件选择框中选中 `clever-inbox-v1.1.0.xpi`。
 5. 在弹出的权限确认框中核对权限说明，点击 **「添加」(Add)**。
 
 ### 2.3 固定顶栏快捷入口
@@ -85,6 +85,8 @@ npm run build && npm run package:xpi
 
 若先点击「移除」，浏览器引擎会自动清空该扩展名下的本地 IndexedDB 存储，导致历史邮件、提取结果、事件链与配置全部丢失。
 
+> 此外，`v1.1.0` 标准版已内置自托管自动更新清单（https://clever-inbox.mymemosync.com/downloads/updates.json）。后续发布新版本后，Thunderbird 会自动检测并平滑静默升级，无需手动重新下载安装包。
+
 ### 4.2 多机备份与迁移
 
 升级前或更换电脑时，建议先导出不含密钥的配置存档：
@@ -92,7 +94,7 @@ npm run build && npm run package:xpi
 - 路径一：`设置 → 清洗与简报指令 → 全局配置存档`，点击 **「导出当前配置」**。
 - 路径二：`数据中心 → 工作区配置备份与迁移`，点击 **「导出工作区配置 (.json)」**。
 
-在新设备上：安装 `clever-inbox-v1.0.7.xpi` → 填入 API Key → 导入该 `.json` 存档，即可还原全部规则、三阶段指令、记忆便笺、追踪项目与锁定修改。存档文件会自动剥离所有密钥，可安全分享。
+在新设备上：安装 `clever-inbox-v1.1.0.xpi` → 填入 API Key → 导入该 `.json` 存档，即可还原全部规则、三阶段指令、记忆便笺、追踪项目与锁定修改。存档文件会自动剥离所有密钥，可安全分享。
 
 ### 4.3 彻底卸载与新建隔离 Profile 测试
 

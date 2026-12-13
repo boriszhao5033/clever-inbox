@@ -2,7 +2,7 @@
 
 [English](./CONFIGURATION_GUIDE.en-US.md) | [简体中文](./CONFIGURATION_GUIDE.zh-CN.md) | [门户首页](../README.zh-CN.md) | [安装指南](./INSTALL_GUIDE.zh-CN.md) | [内置使用手册](../src/docs/MANUAL.zh-CN.md) | [架构与长期维护](./ARCHITECTURE_AND_MAINTENANCE.zh-CN.md) | [AI 接口规范](./AI_INTERFACE_SPEC.md)
 
-> 适用版本：**v1.0.7**。本指南严格对照真实设置页 UI 标签，帮助你在 10 分钟内完成从初装到精调的全流程配置，并在文末附录中提供 Thunderbird 邮箱接入与 DeepSeek 密钥申请的完整攻略。
+> 适用版本：**v1.1.0**。本指南严格对照真实设置页 UI 标签，帮助你在 10 分钟内完成从初装到精调的全流程配置，并在文末附录中提供 Thunderbird 邮箱接入与 DeepSeek 密钥申请的完整攻略。
 
 ## 1. 首次启动 4 步初装向导
 
@@ -32,6 +32,8 @@
 - 点击 **「下载空白密钥模板」**，得到 `clever-inbox.keys.json` 模板。
 - 在离线环境中用任意文本编辑器填写各槽位的地址、密钥与模型名。
 - 将填好的文件 **拖入或点击选择** 导入区域，即可一次写入多个槽位的密钥。密钥仅保存在本机。
+
+> 你也可以直接访问官方门户 https://clever-inbox.mymemosync.com 中的「100% 浏览器本地 DeepSeek 密钥配置文件生成器」，一键下载填好的 `clever-inbox.keys.json` 再导入；开源代码见 https://github.com/Boriszhao5033/clever-inbox 。
 
 ### 2.4 可选并发加速池
 

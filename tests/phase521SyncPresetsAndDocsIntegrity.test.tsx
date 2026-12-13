@@ -419,15 +419,15 @@ describe("Phase 5.21 bilingual manual purity, mirror parity and Copilot read_man
     }
   });
 
-  it("drops legacy changelog blocks while keeping the 1.0.7 marker, six chapters and plain language", () => {
+  it("drops legacy changelog blocks while keeping the 1.1.0 marker, six chapters and plain language", () => {
     const zh = readUtf8("src/docs/MANUAL.zh-CN.md");
     const en = readUtf8("src/docs/MANUAL.en-US.md");
     for (const legacy of ["新增内容", "延续自 v0.", "What's New"]) {
       expect(zh).not.toContain(legacy);
       expect(en).not.toContain(legacy);
     }
-    expect(zh).toContain("v1.0.7");
-    expect(en).toContain("v1.0.7");
+    expect(zh).toContain("v1.1.0");
+    expect(en).toContain("v1.1.0");
     const zhChapters = [
       "第 1 章：3 分钟快速上手",
       "第 2 章：首页工作台详解",
@@ -493,7 +493,7 @@ describe("Phase 5.21 bilingual delivery docs integrity and zero dead links", () 
       const text = readFileSync(fullPath, "utf8");
       expect(text.includes("\uFFFD")).toBe(false);
       expect(text.includes("---#")).toBe(false);
-      expect(text).toContain("1.0.7");
+      expect(text).toContain("1.1.0");
       for (const term of BANNED_TERMS) expect(text).not.toContain(term);
     }
   });

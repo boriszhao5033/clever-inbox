@@ -1,6 +1,6 @@
 # Clever Inbox — AI Interface Specification / AI 接口规范总纲
 
-**Version / 版本:** v1.0.7
+**Version / 版本:** v1.1.0
 **Status / 状态:** Authoritative runtime contract for the built-in Copilot, the local AI pipeline, and external AI knowledge bases. / 内置 Copilot、本地 AI 流水线与外部 AI 知识库的权威运行时契约。  
 **Audience / 读者:** built-in Copilot, pipeline prompt designers, external LLM integrators, and human maintainers. / 内置 Copilot、流水线提示词设计者、外部大模型集成者与人类维护者。
 
@@ -239,6 +239,12 @@ interface PromptPolicyRecord {
 - **Documentation integrity gate.** `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` verifies the 8-tier presets, the bilingual documentation set, UTF-8 decoding with no replacement characters, the absence of dev-harness literals, the 20-tool heading parity in this document, and version consistency across `package.json`, `public/manifest.json`, and the packaged artifact.
 - **Pure ASCII manifest and version.** `public/manifest.json` keeps `name` / `short_name` / `action.default_title` as `"Clever Inbox"`, `version` `1.0.7`, and visible ASCII for `name`, `short_name`, `description`, and `action.default_title`.
 - **Packaging.** Packaging produces `clever-inbox-v1.0.7.xpi`.
+### 1.23 v1.0.7 -> v1.1.0 Official Release & Self-Hosted Update / v1.0.7 -> v1.1.0 正式首发与自托管更新
+
+- **Official portal.** The bilingual release and documentation portal is `https://clever-inbox.mymemosync.com`, offering an online 100% browser-local DeepSeek key configuration generator and the latest download; the open-source repository is `https://github.com/Boriszhao5033/clever-inbox`.
+- **Self-hosted auto-update.** `public/manifest.json` sets version `1.1.0` and adds `browser_specific_settings.gecko.update_url = "https://clever-inbox.mymemosync.com/downloads/updates.json"`, keeping `gecko.id = "clever-inbox@local.extension"`.
+- **Dual-channel packaging.** `scripts/package-xpi.mjs` defaults to `selfhosted` (keeps and validates `update_url`, emits `clever-inbox-v1.1.0.xpi`); `--channel=atn` strips `update_url` in packaging memory only and emits `clever-inbox-v1.1.0-atn.xpi` without mutating disk manifests.
+- **Test alignment.** `tests/phase5Packaging.test.ts`, `tests/phase520SyncCoverageResilienceAndOnboarding.test.tsx`, and `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` are aligned to `1.1.0`.
 ## 2. Registered Copilot Tools and Exact Contracts / 已注册工具与精确契约
 
 The registry is a single source of truth in `src/ui/copilot/copilotToolSpecs.ts`, exported as `COPILOT_TOOL_SPECS`. The system prompt and the tool-name allowlist are both derived from this registry. There are exactly **20** registered tools: 7 read-only tools and 13 propose-then-confirm tools.

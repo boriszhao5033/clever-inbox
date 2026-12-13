@@ -1,8 +1,8 @@
 # Clever Inbox
 
-[English](./README.md) | [简体中文](./README.zh-CN.md) | [Install Guide](./docs/INSTALL_GUIDE.en-US.md) | [Configuration Guide](./docs/CONFIGURATION_GUIDE.en-US.md) | [User Manual](./src/docs/MANUAL.en-US.md) | [Architecture & Maintenance](./docs/ARCHITECTURE_AND_MAINTENANCE.en-US.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md)
+[English](./README.md) | [简体中文](./README.zh-CN.md) | [Install Guide](./docs/INSTALL_GUIDE.en-US.md) | [Configuration Guide](./docs/CONFIGURATION_GUIDE.en-US.md) | [User Manual](./src/docs/MANUAL.en-US.md) | [Architecture & Maintenance](./docs/ARCHITECTURE_AND_MAINTENANCE.en-US.md) | [AI Interface Spec](./docs/AI_INTERFACE_SPEC.md) | [Official Website](https://clever-inbox.mymemosync.com) | [GitHub Releases](https://github.com/Boriszhao5033/clever-inbox/releases)
 
-![Version](https://img.shields.io/badge/version-v1.0.7-4C6FFF) ![Runtime](https://img.shields.io/badge/runtime-Thunderbird%20128%2B%20Manifest%20V3-0F766E) ![Mode](https://img.shields.io/badge/mode-Local--First-111827) ![Keys](https://img.shields.io/badge/keys-BYOK-7C3AED) ![Safety](https://img.shields.io/badge/mail%20safety-100%25%20Read--Only-059669)
+![Version](https://img.shields.io/badge/version-v1.1.0-4C6FFF) ![Runtime](https://img.shields.io/badge/runtime-Thunderbird%20128%2B%20Manifest%20V3-0F766E) ![Mode](https://img.shields.io/badge/mode-Local--First-111827) ![Keys](https://img.shields.io/badge/keys-BYOK-7C3AED) ![Safety](https://img.shields.io/badge/mail%20safety-100%25%20Read--Only-059669)
 
 > **The AI-native mail governance workspace for Thunderbird 128+.** Local-first, bring-your-own-key, 100% physically read-only on your original mail, and every feature reachable through natural language.
 
@@ -63,7 +63,7 @@ The recommended model is **`deepseek-flash`**: a 1M-token context window, native
 
 ## 3-Step Quick Start
 
-1. **Install the extension.** Download `clever-inbox-v1.0.7.xpi`, open Thunderbird → `Tools → Add-ons and Themes` → gear ⚙️ → **Install Add-on From File…**, and click **Add**. Full steps are in the [Install Guide](./docs/INSTALL_GUIDE.en-US.md).
+1. **Install the extension.** Get the latest build from the [official website](https://clever-inbox.mymemosync.com) or [GitHub Releases](https://github.com/Boriszhao5033/clever-inbox/releases). Download `clever-inbox-v1.1.0.xpi`, open Thunderbird → `Tools → Add-ons and Themes` → gear ⚙️ → **Install Add-on From File…**, and click **Add**. Full steps are in the [Install Guide](./docs/INSTALL_GUIDE.en-US.md).
 2. **Connect your AI service.** In the first-run wizard, pick your interface language, paste your API key and base URL, then click **Save & Test Connection**. The primary model is reused for all 10 task slots by default.
 3. **Choose a sync scope and start.** Select your mailbox and a recent time span (start with `7d` or `1m`), then click **Start Sync & Organize** — or **Skip, Enter Workspace First** to explore before syncing.
 
@@ -94,25 +94,33 @@ npm run dev          # local offline demo workspace (Vite)
 npm run typecheck    # strict TypeScript, zero errors
 npm test             # full Vitest suite, including packaging gates
 npm run build        # emit a clean MV3 dist/ directory
-npm run package:xpi  # build and write clever-inbox-v1.0.7.xpi to the project root
+npm run package:xpi  # build and write clever-inbox-v1.1.0.xpi to the project root
 ```
 
-`npm run package:xpi` produces a **zero-dev-residue** `clever-inbox-v1.0.7.xpi`. The packaged bundle contains no test harness, no local fixtures, and no development proxy material.
+`npm run package:xpi` produces a **zero-dev-residue** `clever-inbox-v1.1.0.xpi`. The packaged bundle contains no test harness, no local fixtures, and no development proxy material.
 
-### Source tree at a glance (v1.0.7)
+`npm run build:site` compiles the standalone portal into `site-dist/` (physically isolated from the extension `dist/`) and emits `updates.json`, `_headers`, `SHA256SUMS.txt` and byte-identical XPI copies whose SHA-256 is compiled into the portal bundle.
+
+### Source tree at a glance (v1.1.0)
 
 ```text
 clever-inbox/
 ├── public/
-│   └── manifest.json                # Thunderbird MV3 manifest (v1.0.7, gecko.id kept stable)
+│   └── manifest.json                # Thunderbird MV3 manifest (v1.1.0, gecko.id kept stable)
 ├── docs/
 │   ├── AI_INTERFACE_SPEC.md         # Authoritative AI contract
 │   ├── AI_REACHABILITY_REPORT.zh-CN.md
 │   ├── INSTALL_GUIDE.*.md
 │   ├── CONFIGURATION_GUIDE.*.md
 │   └── ARCHITECTURE_AND_MAINTENANCE.*.md
+├── site/                            # Standalone bilingual release portal (isolated from dist/)
+├── .github/workflows/
+│   ├── ci.yml                       # Typecheck, tests and site-build quality gate
+│   └── release.yml                  # Tag-driven GitHub Release with dual-channel XPI
 ├── scripts/
-│   └── package-xpi.mjs              # Builds clever-inbox-v1.0.7.xpi
+│   ├── build-site.mjs               # Builds site-dist/, updates.json, _headers and SHA256SUMS.txt
+│   └── package-xpi.mjs              # Builds clever-inbox-v1.1.0.xpi
+├── vite.site.config.ts              # Site-only Vite config writing to the isolated site-dist/
 ├── src/
 │   ├── background/                  # MV3 entry, store + adapter + engine binding
 │   ├── core/                        # Cleaner, engine facade, LLM client, extraction, exports
@@ -120,7 +128,7 @@ clever-inbox/
 │   ├── i18n/                        # Core dictionaries + UI copy (zh-CN / en-US)
 │   ├── types/                       # Config, email, adapter, and i18n contracts
 │   └── ui/                          # React workspace, pages, services, state, copilot
-└── tests/                           # Vitest: core, pipeline, UI, copilot, packaging
+└── tests/                           # Vitest: core, pipeline, UI, copilot, packaging, release site
 ```
 
 ### Version milestones
@@ -132,7 +140,8 @@ clever-inbox/
 | v1.0.4 | Cross-tab refresh bus, dynamic multi-row radar, scoped acknowledgement. |
 | v1.0.5 | Server-side bulk filter engine, empty-filter circuit breaker, checkpoint file I/O. |
 | v1.0.6 | `sync_coverage` gap backfill, hard call timeouts, body-refetch degradation/upgrade. |
-| **v1.0.7** | **Eight-tier sync presets, sealed bilingual documentation portal, and a single polished `clever-inbox-v1.0.7.xpi`.** |
+| v1.0.7 | Eight-tier sync presets, sealed bilingual documentation portal, and a single polished `clever-inbox-v1.0.7.xpi`. |
+| **v1.1.0** | **Bilingual official release portal at clever-inbox.mymemosync.com, a purely local key generator, Thunderbird self-hosted auto-update, and a dual-channel packaging pipeline.** |
 
 ## Non-Negotiable Guarantees
 

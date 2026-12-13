@@ -1,8 +1,8 @@
 # 智件箱 Clever Inbox
 
-[English](./README.md) | [简体中文](./README.zh-CN.md) | [安装指南](./docs/INSTALL_GUIDE.zh-CN.md) | [配置指南](./docs/CONFIGURATION_GUIDE.zh-CN.md) | [内置使用手册](./src/docs/MANUAL.zh-CN.md) | [架构与长期维护](./docs/ARCHITECTURE_AND_MAINTENANCE.zh-CN.md) | [AI 接口规范](./docs/AI_INTERFACE_SPEC.md)
+[English](./README.md) | [简体中文](./README.zh-CN.md) | [安装指南](./docs/INSTALL_GUIDE.zh-CN.md) | [配置指南](./docs/CONFIGURATION_GUIDE.zh-CN.md) | [内置使用手册](./src/docs/MANUAL.zh-CN.md) | [架构与长期维护](./docs/ARCHITECTURE_AND_MAINTENANCE.zh-CN.md) | [AI 接口规范](./docs/AI_INTERFACE_SPEC.md) | [官方网站](https://clever-inbox.mymemosync.com) | [GitHub Releases](https://github.com/Boriszhao5033/clever-inbox/releases)
 
-![版本](https://img.shields.io/badge/version-v1.0.7-4C6FFF) ![运行环境](https://img.shields.io/badge/runtime-Thunderbird%20128%2B%20Manifest%20V3-0F766E) ![模式](https://img.shields.io/badge/mode-Local--First-111827) ![密钥](https://img.shields.io/badge/keys-BYOK-7C3AED) ![安全](https://img.shields.io/badge/mail%20safety-100%25%20Read--Only-059669)
+![版本](https://img.shields.io/badge/version-v1.1.0-4C6FFF) ![运行环境](https://img.shields.io/badge/runtime-Thunderbird%20128%2B%20Manifest%20V3-0F766E) ![模式](https://img.shields.io/badge/mode-Local--First-111827) ![密钥](https://img.shields.io/badge/keys-BYOK-7C3AED) ![安全](https://img.shields.io/badge/mail%20safety-100%25%20Read--Only-059669)
 
 > **面向 Thunderbird 128+ 的 AI 原生邮件治理工作台。** 本地优先、自带密钥、原邮件 100% 物理只读，且全站功能均可通过自然语言全可达。
 
@@ -63,7 +63,7 @@
 
 ## 快速开始三步走
 
-1. **安装扩展。** 下载 `clever-inbox-v1.0.7.xpi`，在 Thunderbird 中打开 `工具 → 附加组件和主题` → 齿轮 ⚙️ → **从文件安装附加组件…** → 点击 **添加**。完整步骤见[安装指南](./docs/INSTALL_GUIDE.zh-CN.md)。
+1. **安装扩展。** 从[官方网站](https://clever-inbox.mymemosync.com)或 [GitHub Releases](https://github.com/Boriszhao5033/clever-inbox/releases)获取最新版，下载 `clever-inbox-v1.1.0.xpi`，在 Thunderbird 中打开 `工具 → 附加组件和主题` → 齿轮 ⚙️ → **从文件安装附加组件…** → 点击 **添加**。完整步骤见[安装指南](./docs/INSTALL_GUIDE.zh-CN.md)。
 2. **连接 AI 服务。** 在初装向导中选择界面语言，填入接口地址与密钥，点击 **保存并测试连通性**。默认会将主模型复用至全部 10 个任务槽位。
 3. **选择同步范围并开始。** 勾选邮箱账户并选择近期时间跨度（建议首次选 `7天` 或 `1个月`），点击 **开始同步整理**；也可点 **跳过，先进入工作台** 先浏览再同步。
 
@@ -94,25 +94,33 @@ npm run dev          # 本地离线演示工作台（Vite）
 npm run typecheck    # 严格 TypeScript，零错误
 npm test             # 完整 Vitest 测试，含打包门禁
 npm run build        # 产出干净的 MV3 dist/ 目录
-npm run package:xpi  # 构建并生成 clever-inbox-v1.0.7.xpi 到项目根目录
+npm run package:xpi  # 构建并生成 clever-inbox-v1.1.0.xpi 到项目根目录
 ```
 
-`npm run package:xpi` 会生成**零开发残留**的 `clever-inbox-v1.0.7.xpi`。打包产物不含任何测试靶场、本地固定数据集或开发代理物料。
+`npm run package:xpi` 会生成**零开发残留**的 `clever-inbox-v1.1.0.xpi`。打包产物不含任何测试靶场、本地固定数据集或开发代理物料。
 
-### v1.0.7 源码目录速览
+`npm run build:site` 会把独立发布站编译到 `site-dist/`（与扩展 `dist/` 物理隔离），并生成 `updates.json`、`_headers`、`SHA256SUMS.txt` 与字节完全一致的 XPI 副本，其 SHA-256 会编译进站点 JS 包。
+
+### v1.1.0 源码目录速览
 
 ```text
 clever-inbox/
 ├── public/
-│   └── manifest.json                # Thunderbird MV3 清单（v1.0.7，保持 gecko.id 稳定）
+│   └── manifest.json                # Thunderbird MV3 清单（v1.1.0，保持 gecko.id 稳定）
 ├── docs/
 │   ├── AI_INTERFACE_SPEC.md         # AI 权威契约
 │   ├── AI_REACHABILITY_REPORT.zh-CN.md
 │   ├── INSTALL_GUIDE.*.md
 │   ├── CONFIGURATION_GUIDE.*.md
 │   └── ARCHITECTURE_AND_MAINTENANCE.*.md
+├── site/                            # 独立双语发布门户（与 dist/ 物理隔离）
+├── .github/workflows/
+│   ├── ci.yml                       # 类型检查、测试与站点构建质量门禁
+│   └── release.yml                  # 标签驱动的 GitHub Release 双渠道打包
 ├── scripts/
-│   └── package-xpi.mjs              # 构建 clever-inbox-v1.0.7.xpi
+│   ├── build-site.mjs               # 生成 site-dist/、updates.json、_headers 与 SHA256SUMS.txt
+│   └── package-xpi.mjs              # 构建 clever-inbox-v1.1.0.xpi
+├── vite.site.config.ts              # 站点专属 Vite 配置，输出隔离的 site-dist/
 ├── src/
 │   ├── background/                  # MV3 入口，绑定 store + adapter + engine
 │   ├── core/                        # 清洗器、引擎门面、LLM 客户端、提取与导出
@@ -120,7 +128,7 @@ clever-inbox/
 │   ├── i18n/                        # 核心字典与 UI 文案（zh-CN / en-US）
 │   ├── types/                       # 配置、邮件、适配器与 i18n 契约
 │   └── ui/                          # React 工作台、页面、服务、状态与 Copilot
-└── tests/                           # Vitest：核心、流水线、UI、Copilot 与打包
+└── tests/                           # Vitest：核心、流水线、UI、Copilot、打包与发布站
 ```
 
 ### 版本里程碑
@@ -132,7 +140,8 @@ clever-inbox/
 | v1.0.4 | 跨标签页刷新总线、动态多行雷达、精确范围消警。 |
 | v1.0.5 | 服务端批量筛选引擎、空筛选熔断、配置存档文件导入导出。 |
 | v1.0.6 | `sync_coverage` 区间差集回补、硬超时、正文降级与自动回补升级。 |
-| **v1.0.7** | **8 档同步预设、封板双语文档门户，以及单一精致的 `clever-inbox-v1.0.7.xpi`。** |
+| v1.0.7 | 8 档同步预设、封板双语文档门户，以及单一精致的 `clever-inbox-v1.0.7.xpi`。 |
+| **v1.1.0** | **双语官方发布引导站 clever-inbox.mymemosync.com、纯本地密钥生成器、Thunderbird 自托管自动更新与双渠道打包流水线。** |
 
 ## 不可妥协的保证
 

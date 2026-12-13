@@ -1,6 +1,6 @@
 # 智件箱 Clever Inbox 长期维护与深度架构圣经（中文）
 
-> 版本：v1.0.7（Phase 5.21 封板）｜适用运行时：Thunderbird 128+ MailExtension / Manifest V3
+> 版本：v1.1.0（Phase 5.22 正式首发版）｜适用运行时：Thunderbird 128+ MailExtension / Manifest V3
 > English mirror: [ARCHITECTURE_AND_MAINTENANCE.en-US.md](./ARCHITECTURE_AND_MAINTENANCE.en-US.md)
 
 ## 文档导航 / Documentation Map
@@ -15,6 +15,7 @@
 - 项目自述：[README.md](../README.md) ｜ [README.zh-CN.md](../README.zh-CN.md)
 
 > 本文档面向长期维护者与二次开发者：它不是营销材料，而是“当代码与文档冲突时以 `src/` 可执行代码为准”的工程事实汇编。任何人改动数据表、工具注册表、核心常量或安全红线时，必须在同一次提交内同步本文档。
+> 发布与分发：项目的独立双语发布门户站位于仓库内的 `site/` 目录，与插件构建产物 `dist/` 物理隔离。打包脚本 `scripts/package-xpi.mjs` 支持双渠道：默认 `selfhosted` 渠道保留 `browser_specific_settings.gecko.update_url`（自托管自动更新清单 https://clever-inbox.mymemosync.com/downloads/updates.json ），`--channel=atn` 渠道仅在打包内存中剥离该字段。官方门户为 https://clever-inbox.mymemosync.com ，开源仓库为 https://github.com/Boriszhao5033/clever-inbox 。
 
 ---
 

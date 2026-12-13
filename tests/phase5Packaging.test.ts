@@ -3,12 +3,13 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
+import { withBuildLock } from "../scripts/buildLock.mjs";
 import { CleverInboxStore, ThunderbirdAdapter } from "../src/index";
 import { bootstrapBackground, type BackgroundMessenger } from "../src/background/index";
 import { detectMailClient } from "../src/ui/services/runtime";
 
 const ROOT = process.cwd();
-const VERSION = "1.0.7";
+const VERSION = "1.1.0";
 const XPI_NAME = `clever-inbox-v${VERSION}.xpi`;
 const REQUIRED = ["manifest.json", "background.js", "dashboard.html", "dashboard.js", "prompts/factory-prompts.backup.md", "prompts/readonly-factory-backup.html"];
 
@@ -27,7 +28,7 @@ interface ManifestShape {
   short_name: string;
   description: string;
   action: { default_title: string };
-  browser_specific_settings: { gecko: { id: string; strict_min_version: string } };
+  browser_specific_settings: { gecko: { id: string; strict_min_version: string; update_url?: string } };
   background: { scripts: string[] };
 }
 
@@ -86,7 +87,7 @@ function distManifestVersion(): string | null {
   }
 }
 
-function ensureArchive(): Buffer {
+function buildArchive(): Buffer {
   if (distManifestVersion() !== VERSION) {
     execSync("npm run build", { cwd: ROOT, stdio: "ignore", env: { ...process.env, NODE_ENV: "production" } });
   }
@@ -96,7 +97,7 @@ function ensureArchive(): Buffer {
   } catch {
     packagingFailed = true;
   }
-  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6"]) {
+  for (const staleVersion of ["0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7"]) {
     const stale = join(ROOT, `clever-inbox-v${staleVersion}.xpi`);
     if (existsSync(stale)) { try { rmSync(stale); } catch { /* keep locked older archive */ } }
   }
@@ -105,6 +106,10 @@ function ensureArchive(): Buffer {
     throw new Error("xpi packaging failed and no usable existing archive is available");
   }
   return archive;
+}
+
+function ensureArchive(): Buffer {
+  return withBuildLock(buildArchive);
 }
 
 function createMessenger(): {
@@ -201,6 +206,7 @@ describe("Phase 5 xpi packaging", () => {
     expect(manifest.version).toBe(VERSION);
     expect(manifest.browser_specific_settings.gecko.id).toBe("clever-inbox@local.extension");
     expect(manifest.browser_specific_settings.gecko.strict_min_version).toBe("128.0");
+    expect(manifest.browser_specific_settings.gecko.update_url).toBe("https://clever-inbox.mymemosync.com/downloads/updates.json");
     expect(manifest.background.scripts).toEqual(["background.js"]);
     expect(manifest.name).toBe("Clever Inbox");
     expect(manifest.short_name).toBe("Clever Inbox");
@@ -212,7 +218,30 @@ describe("Phase 5 xpi packaging", () => {
     expect(dashboard).toMatch(/<script[^>]*type="module"[^>]*src="\.\/dashboard\.js"/);
   });
 
-  it("ships zero U+FFFD replacement characters in sources, dist, and packaged text entries", () => {
+  it("strips update_url in the atn channel without mutating disk manifests", () => {
+    withBuildLock(() => {
+      const atnName = `clever-inbox-v${VERSION}-atn.xpi`;
+      const atnPath = join(ROOT, atnName);
+      execFileSync(process.execPath, [join(ROOT, "scripts", "package-xpi.mjs"), "--channel=atn"], { cwd: ROOT, stdio: "ignore" });
+      try {
+        expect(existsSync(atnPath)).toBe(true);
+        const atnArchive = readFileSync(atnPath);
+        const atnEntries = readCentralDirectory(atnArchive);
+        const manifestEntry = atnEntries.find((entry) => entry.name === "manifest.json");
+        expect(manifestEntry).toBeDefined();
+        if (manifestEntry === undefined) return;
+        const packaged = JSON.parse(extract(atnArchive, manifestEntry).toString("utf8")) as ManifestShape;
+        expect(packaged.version).toBe(VERSION);
+        expect(packaged.browser_specific_settings.gecko.update_url).toBeUndefined();
+        for (const diskManifest of [join(ROOT, "public", "manifest.json"), join(ROOT, "dist", "manifest.json")]) {
+          const disk = JSON.parse(readFileSync(diskManifest, "utf8")) as ManifestShape;
+          expect(disk.browser_specific_settings.gecko.update_url).toBe("https://clever-inbox.mymemosync.com/downloads/updates.json");
+        }
+      } finally {
+        if (existsSync(atnPath)) rmSync(atnPath, { force: true });
+      }
+    });
+  });  it("ships zero U+FFFD replacement characters in sources, dist, and packaged text entries", () => {
     for (const target of [join(ROOT, "public"), join(ROOT, "src"), join(ROOT, "dashboard.html")]) {
       for (const file of collectTextFiles(target)) assertNoReplacement(file);
     }

@@ -1,6 +1,6 @@
 # Clever Inbox Long-Term Maintenance & Deep Architecture Bible (English)
 
-> Version: v1.0.7 (Phase 5.21 seal) | Runtime: Thunderbird 128+ MailExtension / Manifest V3
+> Version: v1.1.0 (Phase 5.22 first official release) | Runtime: Thunderbird 128+ MailExtension / Manifest V3
 > Chinese mirror: [ARCHITECTURE_AND_MAINTENANCE.zh-CN.md](./ARCHITECTURE_AND_MAINTENANCE.zh-CN.md)
 
 ## Documentation Map
@@ -15,6 +15,7 @@
 - Project readme: [README.md](../README.md) | [README.zh-CN.md](../README.zh-CN.md)
 
 > This is a long-term maintainer and second-developer document, not marketing. When this document and the code disagree, `src/` is the executable truth. Any change to data tables, the tool registry, core constants, or safety red lines must update this document in the same commit.
+> Release and distribution: the standalone bilingual release portal lives in the `site/` directory inside the repo and is physically isolated from the extension build output `dist/`. The packaging script `scripts/package-xpi.mjs` supports two channels: the default `selfhosted` channel keeps `browser_specific_settings.gecko.update_url` (self-hosted auto-update manifest https://clever-inbox.mymemosync.com/downloads/updates.json), while the `--channel=atn` channel strips that field in packaging memory only. The official portal is https://clever-inbox.mymemosync.com and the open-source repository is https://github.com/Boriszhao5033/clever-inbox.
 
 ---
 

@@ -2,12 +2,13 @@
   "manifest_version": 3,
   "name": "Clever Inbox",
   "short_name": "Clever Inbox",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "description": "Local-first, schema-driven BYOK AI email intelligence engine for Thunderbird.",
   "browser_specific_settings": {
     "gecko": {
       "id": "clever-inbox@local.extension",
-      "strict_min_version": "128.0"
+      "strict_min_version": "128.0",
+      "update_url": "https://clever-inbox.mymemosync.com/downloads/updates.json"
     }
   },
   "permissions": [

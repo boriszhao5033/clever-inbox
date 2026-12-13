@@ -1,6 +1,6 @@
-# 智件箱 v1.0.7｜「数据不上云，AI 全可达」能力与安全边界清单
+# 智件箱 v1.1.0｜「数据不上云，AI 全可达」能力与安全边界清单
 
-> 适用版本：v1.0.7（Phase 5.21）。
+> 适用版本：v1.1.0（Phase 5.22）。
 > 审计基准：`src/` 当前工作区源码、`src/ui/copilot/copilotToolSpecs.ts` 运行时工具注册表（20 个注册工具）、`docs/AI_INTERFACE_SPEC.md`、`tests/uiPhase4a.test.tsx` 与 `tests/phase5Packaging.test.ts`。
 > 阅读结构：第一部分面向客户，只使用自然语言，不出现开发者术语；第二部分面向项目负责人，给出精确源码位置、函数/类型名与安全审查结论。
 
@@ -389,10 +389,22 @@
 | 文档完整性门禁 | 校验 8 档预设、双语文档集齐全、UTF-8 解码零 `U+FFFD`、无开发靶场字面量、本文档 20 工具标题对齐，以及 `package.json` / `public/manifest.json` / 打包产物版本一致。 | `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` |
 | 清单与版本 | `public/manifest.json` 保持 `"Clever Inbox"` 与纯可见 ASCII，版本 `1.0.7`。 | `tests/phase5Packaging.test.ts` |
 | 打包产物 | 根目录生成 `clever-inbox-v1.0.7.xpi`，生产包零开发靶场残留、零 `U+FFFD`。 | `tests/phase5Packaging.test.ts` |
-# 附录：v1.0.7（Phase 5.21）版本与打包
+### 5.13 v1.1.0（Phase 5.22）增量清点
 
-- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.0.7`。
-- 打包产物：`clever-inbox-v1.0.7.xpi`（`*.xpi` 已被 `.gitignore` 忽略）。
+| 项目 | 说明 | 覆盖测试 |
+| --- | --- | --- |
+| 官方门户与密钥生成器 | 位于 `https://clever-inbox.mymemosync.com` 的双语发布与文档门户（源码 `site/`，站点专属配置 `vite.site.config.ts`），支持在线生成 100% 浏览器本地 DeepSeek 密钥配置文件并下载最新版；开源仓库 `https://github.com/Boriszhao5033/clever-inbox`。 | `tests/phase522ReleaseSiteAndAutoUpdate.test.ts` |
+| 站点同构构建器 | `scripts/build-site.mjs` 一次完成类型检查、扩展构建、自托管打包、站点构建，并生成 `site-dist/downloads/updates.json`、防劫持 `site-dist/_headers`、`SHA256SUMS.txt` 与 `release-meta.json`；`site-dist/` 与扩展 `dist/` 物理隔离，站点包内嵌真实 XPI 的 SHA-256。 | `tests/phase522ReleaseSiteAndAutoUpdate.test.ts` |
+| 浏览器密钥互操作 | 站点本地密钥生成器与真实 `src/ui/services/keyFile.ts` 的 10 槽位导入器无损互操作，`clever-inbox.keys.json` 文件名一致，主键命名为 `Primary`，其余槽位复用主模型。 | `tests/phase522ReleaseSiteAndAutoUpdate.test.ts` |
+| CI 与发布流水线 | `.github/workflows/ci.yml` 覆盖 `npm ci`、类型检查、全量测试与站点构建；`.github/workflows/release.yml` 在标签推送时校验版本、生成双渠道 XPI 与 `SHA256SUMS.txt` 并通过 `softprops/action-gh-release@v2` 发布。 | `tests/phase522ReleaseSiteAndAutoUpdate.test.ts` |
+| 自托管自动更新 | `public/manifest.json` 版本 `1.1.0`，新增 `browser_specific_settings.gecko.update_url = "https://clever-inbox.mymemosync.com/downloads/updates.json"`，`gecko.id` 保持 `clever-inbox@local.extension`。 | `tests/phase5Packaging.test.ts` |
+| 双渠道打包 | `scripts/package-xpi.mjs` 默认 `selfhosted` 渠道保留并校验 `update_url`，产出 `clever-inbox-v1.1.0.xpi`；`--channel=atn` 仅在打包内存中剥离 `update_url`，产出 `clever-inbox-v1.1.0-atn.xpi`，不改动磁盘清单。 | `tests/phase5Packaging.test.ts`、`tests/phase522ReleaseSiteAndAutoUpdate.test.ts` |
+| 版本对齐 | `tests/phase520SyncCoverageResilienceAndOnboarding.test.tsx` 与 `tests/phase521SyncPresetsAndDocsIntegrity.test.tsx` 的版本断言更新为 `1.1.0`。 | 上述测试 |
+
+# 附录：v1.1.0（Phase 5.22）版本与打包
+
+- 版本号已同步：`package.json`、`public/manifest.json` 与 `tests/phase5Packaging.test.ts` 均为 `1.1.0`。
+- 打包产物：默认自托管渠道生成 `clever-inbox-v1.1.0.xpi`，附加组件渠道生成 `clever-inbox-v1.1.0-atn.xpi`（剥离自动更新字段）（`*.xpi` 已被 `.gitignore` 忽略）。
 - 隐私隔离：本地隐私样例目录与 `*.local.json` 已被 `.gitignore` 忽略，任何隐私邮件或临时密钥均不入库。
 - 编码红线：所有文件 UTF-8 无 BOM，生产包零 `U+FFFD`，零开发靶场残留。
 
@@ -405,6 +417,7 @@
 - `npx vitest run tests/uiPhase4a.test.tsx tests/phase5Packaging.test.ts`
 - `npx vitest run tests/phase519BulkFilterRadarAndCheckpointIo.test.tsx tests/phase5Packaging.test.ts`
 - `npx vitest run tests/phase521SyncPresetsAndDocsIntegrity.test.tsx`
+- `npx vitest run tests/phase522ReleaseSiteAndAutoUpdate.test.ts`
 
 ---
 

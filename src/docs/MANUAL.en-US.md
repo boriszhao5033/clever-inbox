@@ -1,6 +1,6 @@
 # Clever Inbox · Built-In User Manual
 
-> Current version: v1.0.7 · This manual ships with the extension and works offline. The right-hand Global Assistant can also read it anytime to answer your usage questions.
+> Current version: v1.1.0 · This manual ships with the extension and works offline. The right-hand Global Assistant can also read it anytime to answer your usage questions.
 
 Clever Inbox is a local-first workspace for your mail. It connects to your own AI service, automatically screens, extracts, and categorizes hundreds of messages, and turns them into a daily briefing you can scan at a glance. All analysis and organization happen on your own computer, and it **never deletes, moves, or changes a single original message in your Thunderbird mailbox**.
 
@@ -183,3 +183,8 @@ When something goes wrong, a plain-language diagnostic card explains the cause a
 ### 6.7 100% Read-Only Privacy Promise for Original Mail
 
 All of Clever Inbox's analysis, organizing, ignoring, and local cache cleanup work only on this computer's extension storage, with no third-party relay server. At the permission level, it never deletes, never moves, and never modifies a single original message in your Thunderbird mailbox. Your mail always belongs only to you.
+
+### 6.8 Official Portal & Open-Source Repository
+
+- Official portal: https://clever-inbox.mymemosync.com — generate a local key configuration file and download the latest build right in your browser, with all key generation happening on your own computer.
+- Open-source repository: https://github.com/Boriszhao5033/clever-inbox — read release notes, report issues, or contribute improvements.
